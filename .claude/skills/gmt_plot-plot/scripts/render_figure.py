@@ -97,10 +97,13 @@ def colorbar_position(el, fw, fh):
       * ``-Dj``/``-DJ`` + ``+o`` do NOT mean "the bar's corner sits at
         frame+offset"; only ``-Dx`` with ``+jBL`` does, and it reproduces the
         plan bbox to 0.00 cm for every corner.
-      * annotations and the unit label default to the *right* of a vertical
-        bar and *above* a horizontal one, i.e. they land on the map whenever
-        the bar is on the left/bottom. ``+mal`` flips both; ``+ma+ml`` does not
-        parse (only ``+ma`` takes effect).
+      * with the plan's fonts and ``-H`` the default side is fixed:
+        annotations+label sit to the *right* of a vertical bar and *below* a
+        horizontal one.  A bar on the left (vertical) or on top (horizontal)
+        therefore gets its labels on the map side and needs ``+mal``.
+        ``+ma+ml`` does not parse -- only ``+ma`` takes effect.
+      * that default side also drifts with GMT's font auto-scaling, so this
+        rule only holds together with ``H=True`` below.
       * ``+w`` is ``<length>/<thickness>``; ``+h`` selects horizontal.
     """
     x0, y0, x1, y1 = element_bbox(el, fw, fh)
@@ -108,16 +111,32 @@ def colorbar_position(el, fw, fh):
     vertical = h >= w
     length, thick = (h, w) if vertical else (w, h)
     pos = f"x{_g(x0)}c/{_g(y0)}c+jBL+w{_g(length)}c/{_g(thick)}c"
-    if not vertical:                      # horizontal bar: flip labels below
+    if not vertical:
         pos += "+h"
-        if (y0 + y1) / 2 < fh / 2:
+        if (y0 + y1) / 2 > fh / 2:   # bar above the frame: labels would fall inside
             pos += "+mal"
-    elif (x0 + x1) / 2 < fw / 2:   # vertical bar on the left: flip labels left
+    elif (x0 + x1) / 2 < fw / 2:     # bar on the left: labels would fall inside
         pos += "+mal"
     return pos
 
 
-def draw_layer(fig, layer):
+def resolve_cpt(spec, cache_dir, key):
+    """str -> built-in name or path; dict -> makecpt into build/cpt/<key>.cpt.
+
+    Plans need a CPT with a real data range (depth 0-700 km, magnitude 5-8);
+    a bare built-in name would annotate 0-1 or the CPT's own default range.
+    """
+    if not isinstance(spec, dict):
+        return spec
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = cache_dir / f"{key}.cpt"
+    pygmt.makecpt(cmap=spec.get("base", "geo"), series=spec["range"],
+                  continuous=spec.get("continuous", True),
+                  reverse=spec.get("reverse", False), output=str(path))
+    return str(path)
+
+
+def draw_layer(fig, layer, cpt_dir):
     kind = layer["type"]
     common = {}
     if "region" in layer:
@@ -125,15 +144,21 @@ def draw_layer(fig, layer):
     if "projection" in layer:
         common["projection"] = layer["projection"]
     if kind == "grdimage":
-        fig.grdimage(grid=layer["grid"], cmap=layer.get("cmap", "geo"),
+        fig.grdimage(grid=layer["grid"],
+                     cmap=resolve_cpt(layer.get("cmap", "geo"), cpt_dir, layer.get("id", "grid")),
                      shading=layer.get("shading"), **common)
     elif kind == "coast":
         fig.coast(shorelines=layer.get("shorelines"),
                   water=layer.get("water"), land=layer.get("land"),
                   borders=layer.get("borders"), **common)
     elif kind == "plot":
-        fig.plot(data=layer["data"], style=layer.get("style", "c0.2c"),
-                 fill=layer.get("fill"), pen=layer.get("pen"), **common)
+        # no style == a line; passing style="" sends an empty -S and GMT draws
+        # nothing at all (silently -- the axis frame still comes out fine).
+        kw = {}
+        if layer.get("style"):
+            kw["style"] = layer["style"]
+        fig.plot(data=layer["data"], fill=layer.get("fill"),
+                 pen=layer.get("pen"), **kw, **common)
     elif kind == "text":
         fig.text(x=layer["x"], y=layer["y"], text=layer["text"],
                  font=layer.get("font", "8p,Helvetica,black"),
@@ -144,12 +169,15 @@ def draw_layer(fig, layer):
         raise ValueError(f"unsupported layer type: {kind}")
 
 
-def draw_element(fig, el, region, projection, fw, fh):
+def draw_element(fig, el, region, projection, fw, fh, cpt_dir):
     kind = el["type"]
     if kind == "colorbar":
-        fig.colorbar(cmap=el.get("cpt", "geo"),
+        fig.colorbar(cmap=resolve_cpt(el.get("cpt", "geo"), cpt_dir, el["id"]),
                      position=colorbar_position(el, fw, fh),
-                     frame=el.get("frame", "af"))
+                     frame=el.get("frame", "af"),
+                     # GMT >= 6.5 auto-scales colorbar fonts by bar length (a
+                     # 5 cm bar lands at 4 pt); -H keeps the plan's typography.
+                     H=True)
     elif kind == "text":
         fig.text(x=el["x"], y=el["y"], text=el["text"],
                  font=el.get("font", "8p,Helvetica,black"),
@@ -177,7 +205,7 @@ def draw_element(fig, el, region, projection, fw, fh):
             for layer in el.get("layers", []):
                 layer.setdefault("region", el["region"])
                 layer.setdefault("projection", el["projection"])
-                draw_layer(fig, layer)
+                draw_layer(fig, layer, cpt_dir)
     else:
         raise ValueError(f"unsupported element type: {kind}")
 
@@ -193,6 +221,7 @@ def main():
     outdir = pathlib.Path(args.outdir)
     steps = outdir / "steps"
     steps.mkdir(parents=True, exist_ok=True)
+    cpt_dir = outdir / "cpt"
 
     base = plan["figure"].get("base_font_pt", 8)
     title = plan["figure"].get("title_pt", round(base * 1.25, 1))
@@ -221,14 +250,15 @@ def main():
     for layer in plan.get("layers", []):
         layer.setdefault("region", region)
         layer.setdefault("projection", projection)
-        draw_layer(fig, layer)
+        draw_layer(fig, layer, cpt_dir)
         idx += 1
         snapshot(idx, layer.get("id", layer["type"]), layer["type"])
 
     # frame last among structure so annotations sit on top of the data
     draw_layer(fig, {"type": "frame", "region": region,
                      "projection": projection,
-                     "frame": plan["map"].get("frame", ["af", "WSne"])})
+                     "frame": plan["map"].get("frame", ["af", "WSne"])},
+               cpt_dir)
     idx += 1
     snapshot(idx, "frame", "frame")
 
@@ -241,7 +271,7 @@ def main():
             print(f"  skip {el['id']}: {el['type']} renderer not implemented yet",
                   file=sys.stderr)
             continue
-        draw_element(fig, el, region, projection, fw, fh)
+        draw_element(fig, el, region, projection, fw, fh, cpt_dir)
         idx += 1
         snapshot(idx, el["id"], el["type"])
 

@@ -1,0 +1,5 @@
+{
+  "preflight": "ok",
+  "render": "unsupported",
+  "gap": "render_figure.py 没有 subplot 分支：多面板必须手工写 PyGMT，measure 的逐步快照也要按面板命名"
+}

@@ -1,0 +1,27 @@
+{
+  "case": "subplot_4panel",
+  "figure": {"width_cm": 17.5, "media": "A4", "dpi": 300, "base_font_pt": 8},
+  "map": {
+    "region": [105, 120, 3, 15],
+    "projection": "M7c",
+    "frame_cm": [7.0, 7.94],
+    "color_layers": 0,
+    "frame": ["af", "WSne"]
+  },
+  "layers": [
+    {
+      "id": "panels",
+      "type": "subplot",
+      "nrows": 2,
+      "ncols": 2,
+      "panels": [
+        {"id": "a", "layer": {"type": "coast", "shorelines": "0.4p,black", "water": "lightblue"}},
+        {"id": "b", "layer": {"type": "coast", "shorelines": "0.4p,black", "water": "lightblue"}},
+        {"id": "c", "layer": {"type": "coast", "shorelines": "0.4p,black", "water": "lightblue"}},
+        {"id": "d", "layer": {"type": "coast", "shorelines": "0.4p,black", "water": "lightblue"}}
+      ]
+    }
+  ],
+  "elements": [],
+  "note": "已知缺口：render_figure.py 没有 subplot 分支。这条计划用来钉住当前状态 —— 实现多面板后 expect.json 要跟着改，测试会立刻提醒。"
+}

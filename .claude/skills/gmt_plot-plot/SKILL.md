@@ -21,8 +21,11 @@ python3 scripts/render_figure.py plan.json --outdir build
 - **所有修饰组件的位置都由 anchor/offset_cm/size_cm 推导，不要手写位置字符串**。四条实测出来的 GMT 反直觉行为（GMT 6.7，每条都做过对照实验）：
   - 色标：只有 `-Dx<x>/<y>+jBL` 能保证图框 cm 坐标精确（实测 0.00 cm）；`-Dj/-DJ` 的 `+o` 语义随 `+j` 变化，不要用
   - 色标 `+w` 是 `<length>/<thickness>`，默认竖排，`+h` 才横排
-  - 色标注记默认在竖标的**右侧**、横标的**上方**，也就是左侧/底部放置时会盖住地图；要用 `+mal` 翻面（`+ma+ml` 解析不了，只有 `+ma` 生效）
+  - 色标注记默认在竖标的**右侧**、横标的**下方**；所以色标放左边（竖）或上方（横）时标注会压在地图上，必须 `+mal` 翻面（`+ma+ml` 解析不了，只有 `+ma` 生效）
+  - GMT ≥6.5 会按色标长度自动缩放字号（5cm 的尺只剩 4pt），渲染器统一加 `-H`，字号以 plan 为准
   - 图例/比例尺/指北针/插图用 `Position(cstype="plotcoords", anchor=...)` 直接给绝对 cm 点，绕开 `+o` 的正负问题
+  - 色标 CPT 可写 `{"base": "seis", "range": [0, 700, 100]}`，渲染器用 `makecpt` 落成文件；只写内置名字会按 CPT 自身区间标注（常常是 0–1）
+  - `plot` 图层不写 `style` 就是画线；**不要写 `style: ""`**，空字符串会发出空 `-S`，GMT 静默不画
 - 目前支持 layer：grdimage / coast / plot / text / frame；element：colorbar / legend / scalebar / northarrow / inset / text
 - 写完脚本后仍需按下面的规范自查；渲染器只是把"计划 → 代码"这一步机械化，不代替判断
 

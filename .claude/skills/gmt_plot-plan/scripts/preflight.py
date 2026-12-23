@@ -107,6 +107,13 @@ def intersects(a, b, tol=0.0):
             and a[1] < b[3] - tol and a[3] > b[1] + tol)
 
 
+def rect_gap(a, b):
+    """两个矩形之间的最短距离；相交或相切为 0。"""
+    dx = max(b[0] - a[2], a[0] - b[2], 0.0)
+    dy = max(b[1] - a[3], a[1] - b[3], 0.0)
+    return math.hypot(dx, dy)
+
+
 def nice_number(v):
     if v <= 0:
         return False
@@ -231,12 +238,19 @@ def run(plan):
             km, span = el.get("length_km"), m.get("span_km")
             if km and span:
                 ratio = float(km) / float(span)
-                if not 0.25 <= ratio <= 0.35:
+                # 0.20–0.40 is the hard range; the 0.25–0.35 sweet spot is a WARN
+                # because some spans have no nice number inside it at all
+                # (span 2224 km: 500 km = 22%, 1000 km = 45%).
+                if not 0.20 <= ratio <= 0.40:
                     r.add("FAIL", "R6", eid,
                           f"比例尺 {km}km 占图幅跨度 {span}km 的 {ratio:.0%}",
+                          "20–40%", f"{ratio:.0%}")
+                elif not 0.25 <= ratio <= 0.35:
+                    r.add("WARN", "R6", eid,
+                          f"比例尺 {km}km 占图幅跨度 {span}km 的 {ratio:.0%}，不在 25–35%",
                           "25–35%", f"{ratio:.0%}")
                 if not nice_number(float(km)):
-                    r.add("WARN", "R6", eid, f"比例尺 {km}km 不是 1/2/5×10^n",
+                    r.add("FAIL", "R6", eid, f"比例尺 {km}km 不是 1/2/5×10^n",
                           "取整到 1/2/5", km)
             else:
                 r.add("WARN", "R6", eid, "缺少 length_km 或 map.span_km，比例尺长度无法校验")
@@ -284,6 +298,13 @@ def run(plan):
     # ---- R9 inside margins ----------------------------------------------
     for el in inside:
         x0, y0, x1, y1 = bboxes[el["id"]]
+        if not intersects((x0, y0, x1, y1), (0.0, 0.0, fw, fh), tol=0.05):
+            # 整块在框外：不查边距，只查不能压框/贴框
+            gap = rect_gap((x0, y0, x1, y1), (0.0, 0.0, fw, fh))
+            if gap < 0.2 - 1e-9:
+                r.add("FAIL", "R9", el["id"],
+                      f"框外元素贴框/压框：间隙 {gap:.2f}cm", ">= 0.20cm", round(gap, 2))
+            continue
         bad = []
         if x0 < margin - 1e-9:
             bad.append(f"左边距 {x0:.2f}cm")
@@ -321,7 +342,12 @@ def run(plan):
 
     # ---- R14 CPT semantics ----------------------------------------------
     bars = [e for e in els if e.get("type") == "colorbar"]
-    cpts = {e.get("cpt") for e in bars if e.get("cpt")}
+    def cpt_key(v):
+        if isinstance(v, dict):
+            return f"{v.get('base', 'geo')}:{v.get('range')}"
+        return v
+
+    cpts = {cpt_key(e.get("cpt")) for e in bars if e.get("cpt")}
     if len(cpts) > 2:
         r.add("FAIL", "R14", None, f"图中 {len(cpts)} 个不同 CPT", "<= 2", sorted(cpts))
     if (m.get("color_layers") or 0) > 0 and not bars:

@@ -1,0 +1,48 @@
+{
+  "case": "profile_section",
+  "figure": {
+    "width_cm": 14.0,
+    "media": "A4",
+    "dpi": 300,
+    "base_font_pt": 8
+  },
+  "map": {
+    "region": [
+      0,
+      600,
+      0,
+      3500
+    ],
+    "projection": "X12c/6c",
+    "frame_cm": [
+      12.0,
+      6.0
+    ],
+    "color_layers": 0,
+    "frame": [
+      "xaf+lDistance (km)",
+      "yaf+lElevation (m)",
+      "WSne"
+    ]
+  },
+  "layers": [
+    {
+      "id": "profile",
+      "type": "plot",
+      "data": "profile.txt",
+      "pen": "1p,black"
+    }
+  ],
+  "elements": [
+    {
+      "id": "ann_peak",
+      "type": "text",
+      "x": 220,
+      "y": 2750,
+      "text": "Peak 2600 m",
+      "font": "8p,Helvetica,black",
+      "justify": "CB"
+    }
+  ],
+  "note": "剖面图用线性投影 X12c/6c。渲染器目前只认图件的 region/projection，所以这条路径能不能通，取决于它是否真的与地图无关 —— 这也是测试点。"
+}

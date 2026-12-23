@@ -77,7 +77,20 @@ def frame_rect(page, min_side=40):
                 candidates.append((x0, y0, x1, y1))
     candidates = [r for r in candidates if min(r[2] - r[0], r[3] - r[1]) >= min_side]
     if not candidates:
-        return None
+        # Curved / non-rectangular frames (Robinson, Mollweide, azimuthal, ...)
+        # are emitted as one long path of short segments, so no four straight
+        # edges exist.  That path's rect IS the plot bounding box, and it is
+        # also the largest drawing on the page (the border encloses the data).
+        best = None
+        for d in page.get_drawings():
+            r = d["rect"]
+            if min(r.width, r.height) < min_side:
+                continue
+            if best is None or r.width * r.height > best.width * best.height:
+                best = r
+        if best is None:
+            return None
+        return (best.x0, best.y0, best.x1, best.y1)
     return max(candidates, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
 
 
@@ -230,6 +243,10 @@ def dense_fraction(bbox, fr, dense, n=GRID):
 
 
 SIZE_TOL_CM = 0.25
+# Which axes of each embellishment does the renderer size explicitly?
+# legend: width only (height is GMT's); scalebar: neither (length is in km).
+CTRL_SIZE = {"legend": (True, False), "scalebar": (False, False),
+             "northarrow": (True, True), "inset": (True, True)}
 
 
 def check_embellishment(d, el, sid, new_draws, fr, fw, fh, plan):
@@ -255,12 +272,15 @@ def check_embellishment(d, el, sid, new_draws, fr, fw, fh, plan):
 
     exp = anchor_point(el, fw, fh)
     got = corner_of(obs, anchor)
-    dist = math.hypot(got[0] - exp[0], got[1] - exp[1])
-    if anchor[1] == "C" or anchor[0] == "M":
-        d.add("WARN", "G4", sid,
-              f"{kind} 锚点含居中分量 {anchor}，尺寸自动时中点不可信：Δ={dist:.2f}cm",
-              [round(v, 2) for v in exp], [round(v, 2) for v in got])
-    elif dist > TOL_CM:
+    # A coordinate is only comparable where the element's edge is pinned: the
+    # anchor's own corner, or an axis whose size the renderer sets explicitly.
+    ctrl_x, ctrl_y = CTRL_SIZE[kind]
+    tx = ctrl_x or anchor[1] in "LR"
+    ty = ctrl_y or anchor[0] in "TB"
+    dist = math.hypot(got[0] - exp[0] if tx else 0.0, got[1] - exp[1] if ty else 0.0)
+    if not (tx or ty):
+        return
+    if dist > TOL_CM:
         d.add("FAIL", "G4", sid,
               f"{kind} 锚点 {anchor} 与计划相差 {dist:.2f}cm",
               [round(v, 2) for v in exp], [round(v, 2) for v in got])

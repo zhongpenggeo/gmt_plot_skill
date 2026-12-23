@@ -1,0 +1,49 @@
+# test/ — 插件的端到端测试
+
+`cases/` 测的是**测量链本身**（每个 case 必须能失败）；`test/` 测的是**插件面对真实需求时能做到什么**：一份需求 → 一个 plan.json → preflight → 渲染 → 对账，全程调用 `.claude/skills/*/scripts` 里的真脚本，不复制代码。
+
+```bash
+python test/run_all.py            # 全部
+python test/run_all.py --only regional_relief --verbose
+```
+
+| case | 测什么 | 当前结果 |
+|---|---|---|
+| `global_seismicity` | 罗宾逊曲线图框（没有四条直边）、内置+自定义 CPT、框外图例 | PASS |
+| `horizontal_colorbar` | 横置色标放在图框下方（`+h` + `+mal`） | PASS |
+| `left_colorbar` | 竖置色标放在图框左侧（`+mal` 翻面） | PASS |
+| `regional_relief` | grdimage + 光照 + 自定义 CPT 区间，与色标一致 | PASS |
+| `profile_section` | 非地图投影 `X12c/6c` 的剖面线 | PASS |
+| `subplot_4panel` | 多面板 | **已知缺口**：渲染器没有 subplot 分支 |
+
+## 目录约定
+
+```
+<case>/request.md   这张图当初要解决什么（给人看，测试不读）
+<case>/plan.json    计划，等同 agent 从需求产出的东西
+<case>/expect.json  当前插件应当表现成什么样
+<case>/prepare.py   可选：生成合成数据（不联网、确定性）
+<case>/build/       产物（已 gitignore）
+```
+
+`expect.json`：
+
+```json
+{"preflight": "ok|fail", "render": "ok|unsupported", "measure_fail": 0,
+ "measure_warn_rules": ["D1"], "gap": "可选的缺口说明"}
+```
+
+`measure_warn_rules` 是**精确集合**：多出一条 WARN 也算不通过，因为那意味着图变了。
+
+## 为什么缺口也要写成 PASS
+
+`subplot_4panel` 的 `render` 是 `unsupported`，案例仍然 PASS —— 因为 `expect.json` 承诺的就是"现在不支持"。等哪天渲染器补上 subplot，这条会立刻 FAIL，提醒把预期改成 `ok`。测试钉住的是**当前能力边界**，不是"全绿"。
+
+## 跑测试时会暴露的问题
+
+这套测试不是为了好看，目前已经逼出这些真问题：
+
+1. GMT ≥6.5 会按色标长度**自动缩放字号**（5cm 的尺标 4pt），必须加 `-H` 才能守住 plan 的字号 —— 否则色标注记和地图刻度字号对不上。
+2. 曲线投影（Robinson/Mollweide）的图框是一整条路径，不是四条直边；`measure.frame_rect` 需要回退到"最大绘制对象的包围盒"。
+3. 色标注记的默认侧面会随放置位置和字号漂移：带 plan 字体 + `-H` 时，竖标默认在右、横标默认在下；放左侧/顶部时要 `+mal` 翻面。
+4. `plot` 图层传 `style=""` 会发出空的 `-S`，GMT 静默不画线，但图框照常输出 —— 只有看渲染结果或对账才发现。
