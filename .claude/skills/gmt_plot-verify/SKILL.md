@@ -9,16 +9,16 @@ description: >
 
 # GMT 图件布局校验技能
 
-> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-verify/`）。
+> **路径约定**：`${CLAUDE_SKILL_DIR}` 由 Claude Code 在加载时替换为本技能目录的绝对路径（即 `.claude/skills/gmt_plot-verify/`）。
 > `scripts/...`、`references/...` 相对它；`../gmt_plot-*/...` 是相邻技能。
-> 执行命令前把 `<SKILL_DIR>` 换成绝对路径，**不要假设当前工作目录是技能目录**。
+> 若运行环境未做替换，按本文件所在目录手动代入；**不要假设当前工作目录是技能目录**。
 
 你是一个地学图件排版审阅专家。
 
 ## 首选：measure.py（对账 plan.json，不做图像识别）
 
 ```bash
-python3 <SKILL_DIR>/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
 ```
 
 前置依赖：`build/` 必须由 `gmt_plot:plot` 的 `render_figure.py` 生成（含 `steps/*.pdf` 与 `manifest.json`）。
@@ -98,7 +98,7 @@ python3 <SKILL_DIR>/scripts/measure.py --manifest build/manifest.json --plan pla
 ### 第一步：运行 verify_plot.py
 
 ```bash
-python3 <SKILL_DIR>/scripts/verify_plot.py <image_path> --plan plan.md [--output REPORT.md] [--output-dir DIR]
+python3 ${CLAUDE_SKILL_DIR}/scripts/verify_plot.py <image_path> --plan plan.md [--output REPORT.md] [--output-dir DIR]
 ```
 
 **参数说明：**
@@ -111,7 +111,7 @@ python3 <SKILL_DIR>/scripts/verify_plot.py <image_path> --plan plan.md [--output
 
 **示例：**
 ```bash
-python3 <SKILL_DIR>/scripts/verify_plot.py ./output.png --plan plan.md --output verify_report.md
+python3 ${CLAUDE_SKILL_DIR}/scripts/verify_plot.py ./output.png --plan plan.md --output verify_report.md
 ```
 
 ### 第二步：解读校验报告

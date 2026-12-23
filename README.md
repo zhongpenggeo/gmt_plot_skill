@@ -86,9 +86,11 @@ gmt_plot_skill/
 
 **Packaging.** Skills are project-level and must work when `.claude/skills/` is copied on its own:
 every path a SKILL.md mentions is relative to its own directory (`.claude/skills/<skill>/`),
-never to the repo root or the agent's cwd. Therefore the plans an agent reads at runtime live in
-`gmt_plot-plan/references/plan-examples/`, not in `test/`. `cases/`, `test/` and `GMT_demo/` are
-developer artifacts and are not required by any skill.
+never to the repo root or the agent's cwd. Commands use `${CLAUDE_SKILL_DIR}`, which Claude Code
+substitutes with the skill's absolute directory at load time (sibling scripts are reached as
+`${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/...`). Therefore the plans an agent reads at runtime
+live in `gmt_plot-plan/references/plan-examples/`, not in `test/`. `cases/`, `test/` and `GMT_demo/`
+are developer artifacts and are not required by any skill.
 
 ### Workflow Files
 
@@ -217,7 +219,9 @@ gmt_plot_skill/
 
 **分发约定。** 技能是项目级、按目录独立分发的：把 `.claude/skills/` 单独拷走也必须能用。
 所以 SKILL.md 里提到的所有路径都以**该技能自己的目录**为基准（`.claude/skills/<skill>/`），
-既不是仓库根，也不是 agent 的工作目录。plan 阶段运行时引用的范例因此放在
+既不是仓库根，也不是 agent 的工作目录。命令里统一写 `${CLAUDE_SKILL_DIR}`，由 Claude Code
+在加载时替换成该技能目录的绝对路径；相邻技能写成
+`${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/...`。plan 阶段运行时引用的范例因此放在
 `gmt_plot-plan/references/plan-examples/`，而不是 `test/`；
 `cases/`、`test/`、`GMT_demo/` 是开发期产物，任何技能都不依赖它们。
 

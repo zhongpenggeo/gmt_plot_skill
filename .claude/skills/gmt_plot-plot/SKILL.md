@@ -8,16 +8,16 @@ description: >
 
 # GMT 绘图技能
 
-> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-plot/`）。
+> **路径约定**：`${CLAUDE_SKILL_DIR}` 由 Claude Code 在加载时替换为本技能目录的绝对路径（即 `.claude/skills/gmt_plot-plot/`）。
 > `scripts/...`、`references/...` 相对它；`../gmt_plot-*/...` 是相邻技能。
-> 执行命令前把 `<SKILL_DIR>` 换成绝对路径，**不要假设当前工作目录是技能目录**。
+> 若运行环境未做替换，按本文件所在目录手动代入；**不要假设当前工作目录是技能目录**。
 
 你是一个 GMT 绘图脚本编写专家。你的任务是根据绘图计划，渲染出图件并保留可审查的中间产物。
 
 ## 首选：用 render_figure.py 从 plan.json 生成脚本并执行
 
 ```bash
-python3 <SKILL_DIR>/scripts/render_figure.py plan.json --outdir build
+python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 # 生成 build/gmt_plot.py，然后运行这个脚本本身
 ```
 
@@ -69,7 +69,7 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
    的写出逻辑，不依赖渲染器进程；数据路径在生成时已解析为绝对路径。
 4. **再测偏离**：
    ```bash
-   python3 <SKILL_DIR>/../gmt_plot-verify/scripts/measure.py \
+   python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
        --manifest build/manifest.json --plan plan.json --out defects.json
    ```
    - 改动是**想要**的 → 把 `plan.json` 同步成新数值，保持"计划=图纸"的契约；
@@ -136,7 +136,7 @@ fig.savefig("build/steps/02_colorbar.pdf", crop=False)
 
 ```bash
 conda activate gmt
-python3 <SKILL_DIR>/scripts/render_figure.py plan.json --outdir build
+python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 ```
 
 ### 2. 检查产物

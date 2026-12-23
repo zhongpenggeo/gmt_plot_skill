@@ -10,9 +10,9 @@ description: >
 
 # GMT 地学绘图完整流程
 
-> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-pipeline/`）。
+> **路径约定**：`${CLAUDE_SKILL_DIR}` 由 Claude Code 在加载时替换为本技能目录的绝对路径（即 `.claude/skills/gmt_plot-pipeline/`）。
 > `scripts/...`、`references/...` 相对它；`../gmt_plot-*/...` 是相邻技能。
-> 执行命令前把 `<SKILL_DIR>` 换成绝对路径，**不要假设当前工作目录是技能目录**。
+> 若运行环境未做替换，按本文件所在目录手动代入；**不要假设当前工作目录是技能目录**。
 
 你是一个 GMT 地学绘图全流程专家。主链路是 **plan.json → preflight → PyGMT 渲染 → PDF 几何测量**：
 先把位置和字号定死，再画，再量。不靠事后看图猜问题。
@@ -53,7 +53,7 @@ python3 -c "import pygmt, fitz; print('pygmt', pygmt.__version__, '| pymupdf', f
    并渲染 `plan.md`（人读版）
 4. **跑 preflight 硬门**：
    ```bash
-   python3 <SKILL_DIR>/../gmt_plot-plan/scripts/preflight.py plan.json
+   python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
    ```
    退出码必须为 0。有 FAIL 就改 json 重跑（最多 3 轮），仍冲突交用户裁决
 5. 让用户确认 plan.md。**这一步定错，后面全是白画**——位置/字号在 json 里改是几秒钟的事，
@@ -79,7 +79,7 @@ python3 -c "import pygmt, fitz; print('pygmt', pygmt.__version__, '| pymupdf', f
 调用 `gmt_plot:plot`。
 
 ```bash
-python3 <SKILL_DIR>/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
 ```
 
 - PyGMT 是主链路：**不要改用 bash 脚本**（bash 下模块失败仍返回 0，坏图被当成功）
@@ -101,7 +101,7 @@ python3 <SKILL_DIR>/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir
 调用 `gmt_plot:verify`。
 
 ```bash
-python3 <SKILL_DIR>/../gmt_plot-verify/scripts/measure.py \
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
     --manifest build/manifest.json --plan plan.json --out defects.json
 ```
 

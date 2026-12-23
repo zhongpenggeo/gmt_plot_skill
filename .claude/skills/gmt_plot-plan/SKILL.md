@@ -11,9 +11,9 @@ description: >
 
 # GMT 绘图计划技能
 
-> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-plan/`）。
+> **路径约定**：`${CLAUDE_SKILL_DIR}` 由 Claude Code 在加载时替换为本技能目录的绝对路径（即 `.claude/skills/gmt_plot-plan/`）。
 > 文中 `scripts/...`、`references/...` 都相对它；`../gmt_plot-*/...` 是相邻技能。
-> 执行命令前先把 `<SKILL_DIR>` 换成绝对路径——**不要假设当前工作目录是技能目录**。
+> 若运行环境未做替换，按本文件所在目录手动代入；**不要假设当前工作目录是技能目录**。
 
 你是一个 GMT 地学绘图专家。你的任务是分析用户的绘图需求，制定完整、可执行的绘图方案。
 
@@ -24,7 +24,7 @@ description: >
 如果用户在需求中附带了一张或多张风格参考图件（例如 "参考这张图的风格"、"用类似这样的配色"、"模仿这个图件的排版"），则先调用 `scripts/extract_style.py` 脚本对参考图件进行风格提取：
 
 ```bash
-python3 <SKILL_DIR>/scripts/extract_style.py <style_image> --output STYLE.md --output-dir <输出目录>
+python3 ${CLAUDE_SKILL_DIR}/scripts/extract_style.py <style_image> --output STYLE.md --output-dir <输出目录>
 ```
 
 **参数说明：**
@@ -306,7 +306,7 @@ EOF
 写完后渲染成人读版本（**不要手改 plan.md**）：
 
 ```bash
-python3 <SKILL_DIR>/scripts/render_plan.py plan.json --output plan.md
+python3 ${CLAUDE_SKILL_DIR}/scripts/render_plan.py plan.json --output plan.md
 ```
 
 将以上分析汇总，生成一个结构化的计划。计划格式如下：
@@ -430,7 +430,7 @@ python3 <SKILL_DIR>/scripts/render_plan.py plan.json --output plan.md
 ### 第九步：preflight 硬门（必做，不通过不许进入 plot）
 
 ```bash
-python3 <SKILL_DIR>/scripts/preflight.py plan.json --json preflight.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json --json preflight.json
 ```
 
 - **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。

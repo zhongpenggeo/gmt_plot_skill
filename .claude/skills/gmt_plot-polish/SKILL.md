@@ -8,9 +8,9 @@ description: >
 
 # GMT 图件修饰技能
 
-> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-polish/`）。
+> **路径约定**：`${CLAUDE_SKILL_DIR}` 由 Claude Code 在加载时替换为本技能目录的绝对路径（即 `.claude/skills/gmt_plot-polish/`）。
 > `scripts/...`、`references/...` 相对它；`../gmt_plot-*/...` 是相邻技能。
-> 执行命令前把 `<SKILL_DIR>` 换成绝对路径，**不要假设当前工作目录是技能目录**。
+> 若运行环境未做替换，按本文件所在目录手动代入；**不要假设当前工作目录是技能目录**。
 
 你的任务是接收反馈，**改 plan.json → 重渲染 → 重测量**，产出改进后的图件。
 主链路是 PyGMT（`render_figure.py`），所以绝大多数修改只是改 json 里的数值，
@@ -85,8 +85,9 @@ size_cm/frame_cm）的改动 → 仍要走 plan.json，否则 measure 拿 plan �
 
 ## 诊断 Agent（涉及 GMT/PyGMT 参数不确定时）
 
-本技能带一个诊断 Agent（`agents/gmt-diagnose.md`）：定位 plan 字段 → 对应 PyGMT 参数 →
-查官方文档 → 给出精确改法。
+本技能带一个诊断 Agent 提示词（`${CLAUDE_SKILL_DIR}/agents/gmt-diagnose.md`）：定位 plan 字段 →
+对应 PyGMT 参数 → 查官方文档 → 给出精确改法。它放在技能目录里以保持技能自包含，**不是** Claude Code
+注册的子代理——必须让 `general-purpose` agent 读取这个文件并按其中流程工作。
 
 启动时机：
 - 反馈涉及 PyGMT 参数而你不确定名称/语法
@@ -98,7 +99,7 @@ size_cm/frame_cm）的改动 → 仍要走 plan.json，否则 measure 拿 plan �
 ```
 Agent(
   description: "诊断: <一句话>",
-  prompt: "读取 agents/gmt-diagnose.md 并按其流程诊断。
+  prompt: "读取 ${CLAUDE_SKILL_DIR}/agents/gmt-diagnose.md 并按其流程诊断。
 ## 输入
 - feedback: <单条反馈>
 - plan_path: plan.json
@@ -138,9 +139,9 @@ cp defects.json defects_v$v.json 2>/dev/null || true
 ### 4. 改 json 并重跑全链路
 
 ```bash
-python3 <SKILL_DIR>/../gmt_plot-plan/scripts/preflight.py plan.json   # 必须先过
-python3 <SKILL_DIR>/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
-python3 <SKILL_DIR>/../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json   # 必须先过
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
 ```
 
 preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字、比例尺长度），**以 preflight 为准调整**。

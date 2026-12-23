@@ -1,7 +1,8 @@
 # 走查：中国南海地形图，从需求到 defects.json
 
-一次完整流程的最小示例。所有命令都以 `<SKILL_DIR>` = 本技能目录（`.claude/skills/gmt_plot-pipeline/`）为基准；
-执行前换成绝对路径。工作目录是一个空的工程目录。
+一次完整流程的最小示例。命令中的 `${CLAUDE_SKILL_DIR}` 指本技能目录（`.claude/skills/gmt_plot-pipeline/`）。
+SKILL.md 正文里该变量由 Claude Code 在加载时替换；本文件是引用文档，若原样显示变量，就按这个目录手动代入绝对路径。
+工作目录是一个空的工程目录。
 
 ## 0. 需求
 
@@ -44,7 +45,7 @@ pygmt grdinfo relief_scs_05m.grd   # 或用 gmt grdinfo，确认范围与单位
 ## 3. preflight
 
 ```bash
-python3 <SKILL_DIR>/../gmt_plot-plan/scripts/preflight.py plan.json
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
 # -> no issues   (exit 0)
 ```
 
@@ -59,7 +60,7 @@ python3 <SKILL_DIR>/../gmt_plot-plan/scripts/preflight.py plan.json
 ## 4. 渲染
 
 ```bash
-python3 <SKILL_DIR>/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
 # -> 生成 build/gmt_plot.py，再执行它 -> 5 steps -> build/out.pdf
 ```
 
@@ -78,7 +79,7 @@ anchor / offset_cm / size_cm 的来源，手改时先 `cp build/gmt_plot.py gmt_
 ## 5. 测量
 
 ```bash
-python3 <SKILL_DIR>/../gmt_plot-verify/scripts/measure.py \
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
     --manifest build/manifest.json --plan plan.json --out defects.json
 ```
 

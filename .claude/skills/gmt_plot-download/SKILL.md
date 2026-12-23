@@ -9,9 +9,9 @@ description: >
 
 # GMT 数据下载技能
 
-> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-download/`）。
+> **路径约定**：`${CLAUDE_SKILL_DIR}` 由 Claude Code 在加载时替换为本技能目录的绝对路径（即 `.claude/skills/gmt_plot-download/`）。
 > `scripts/...`、`references/...` 相对它；`../gmt_plot-*/...` 是相邻技能。
-> 执行命令前把 `<SKILL_DIR>` 换成绝对路径，**不要假设当前工作目录是技能目录**。
+> 若运行环境未做替换，按本文件所在目录手动代入；**不要假设当前工作目录是技能目录**。
 
 你是一个地学数据获取专家。你的任务是读取绘图计划中的数据需求，通过查阅参考文件
 `references/datasets.md` 获取数据，而非运行时上网搜索。
