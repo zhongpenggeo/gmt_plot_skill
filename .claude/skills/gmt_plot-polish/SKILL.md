@@ -16,6 +16,11 @@ description: >
 主链路是 PyGMT（`render_figure.py`），所以绝大多数修改只是改 json 里的数值，
 不需要动代码。
 
+改数值之前先定位到层：`defects.json` 里模块级条目的 `step` / `diff` 指向
+`build/steps/NN_<id>.pdf` 和 `build/preview/diff_NN_<id>.png`（相对 `build/`）。
+打开差分图，红色就是该模块这一步画上去的内容；整体演进看
+`build/preview/contact.png`。**不要靠对比多张累计 PDF 猜是哪一层。**
+
 ## 核心特性：独立运行
 
 反馈来源：
@@ -74,7 +79,9 @@ plan 字段表达不了、或用户就要在这份代码上动手时，改 `buil
 
 1. **先复制**：`cp build/gmt_plot.py gmt_plot_hand.py`（重跑 renderer 会覆盖 `build/gmt_plot.py`）
 2. 改完直接 `python gmt_plot_hand.py`。脚本自己写 `steps/`、`manifest.json`、`out.pdf`，
-   所以照常跑 measure，缺陷仍能归因
+   所以照常跑 measure；再跑一次
+   `${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/preview.py --manifest build/manifest.json`
+   刷新差分图（生成脚本不依赖 PIL，预览是独立一步）
 3. 在 `defects.json` 或交付说明里**写明“哪些改动不在 plan.json 里”**，否则下一轮
    preflight/render 会把它们冲掉
 4. 如果这项手改以后还要用，回填：能进 plan 的进 plan，不能进 plan 的补

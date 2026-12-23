@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""P0 contract guards for the renderer / preflight.
+"""Contract guards for the renderer / preflight / preview chain.
 
-These are the three fixes that came out of the five evaluation cases, kept as
-machine checks so they cannot silently regress:
+These are the fixes that came out of the five evaluation cases and the trace
+analysis, kept as machine checks so they cannot silently regress:
 
 1. generated scripts force ``MAP_FRAME_TYPE='plain'`` (GMT 6.7's fancy
    default draws a checkerboard frame on rectangular projections);
 2. ``media="auto"`` produces the page recorded in manifest.json, and a fixed
    A4 page still uses A4 with the content centred;
 3. Chinese figure text is rejected by preflight R16 unless
-   ``figure.cjk_ready`` + ``figure.cjk_font`` are declared.
+   ``figure.cjk_ready`` + ``figure.cjk_font`` are declared;
+4. every rendered build has preview/index.json, contact.png, and one PNG plus
+   one diff for every manifest step (the adjustment loop's input).
 
     python test/check_contract.py
 
@@ -94,12 +96,42 @@ def check_cjk_gate():
     return [], "CJK gate"
 
 
+def check_previews():
+    """Every rendered build must expose the contact sheet and per-step diffs."""
+    bad, seen = [], 0
+    for manifest_path in sorted((ROOT / "test").glob("*/build/manifest.json")):
+        build = manifest_path.parent
+        name = build.parent.name
+        pdir = build / "preview"
+        index_path = pdir / "index.json"
+        if not index_path.exists():
+            bad.append(f"{name}: missing preview/index.json")
+            continue
+        seen += 1
+        manifest = json.loads(manifest_path.read_text())
+        index = json.loads(index_path.read_text())
+        if not (pdir / str(index.get("contact", ""))).exists():
+            bad.append(f"{name}: missing preview/contact.png")
+        entries = index.get("steps", [])
+        if len(entries) != len(manifest.get("steps", [])):
+            bad.append(f"{name}: {len(entries)} previews vs "
+                       f"{len(manifest.get('steps', []))} steps")
+        for e in entries:
+            for key in ("png", "diff"):
+                fname = e.get(key)
+                if not fname or not (pdir / fname).exists():
+                    bad.append(f"{name}: missing {key} for step {e.get('index')}")
+                    break
+    return bad, f"{seen} builds"
+
+
 def main():
     renderer = load_renderer()
     tests = [("plain frame", check_plain_frame()),
              ("auto page", check_auto_page(renderer)),
              ("fixed page", check_fixed_page(renderer)),
-             ("CJK gate", check_cjk_gate())]
+             ("CJK gate", check_cjk_gate()),
+             ("previews", check_previews())]
     bad = 0
     for name, (errs, note) in tests:
         if errs:
@@ -109,7 +141,7 @@ def main():
                 print(f"     {e}")
         else:
             print(f"ok   {name} ({note})")
-    print(f"P0 contract: {'PASS' if not bad else 'FAIL'} ({bad} problem(s))")
+    print(f"contract: {'PASS' if not bad else 'FAIL'} ({bad} problem(s))")
     return 0 if not bad else 1
 
 

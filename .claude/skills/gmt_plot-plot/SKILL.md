@@ -27,6 +27,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 不是另有一份等价逻辑）。
 
 - plan.json → **PyGMT**；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
+- 渲染后自动跑 `preview.py`：`build/preview/contact.png` 是全部快照的接触表，`diff_NN_<id>.png` 把上一步压成浅灰、本步新增墨迹标红——**调图时先看这一张差分图，而不是对比 N 张 PDF**
 - 强制 `crop=False`：裁边会改变页面原点，测量就失去绝对坐标
 - 页面由 `figure.media` 决定：`"auto"`（默认）= 图框与元素包围盒 + `page_margin_cm`（默认 1.5）每边；`"A4"`/`"letter"` = 固定纸张但把内容**居中**。渲染器用 `fig.shift_origin` 抵消 GMT 默认的一英寸页边距，所以页面原点仍是已知的绝对坐标
 - 必须 `pygmt.config(MAP_FRAME_TYPE="plain")`。GMT 6.7 的默认值是 `fancy`，在 Mercator/线性投影 + `frame=["af","WSne"]` 下会画出黑白棋盘格边框（案例 04 的实测缺陷）
@@ -69,11 +70,14 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
    重跑 `render_figure.py` 会覆盖 `build/gmt_plot.py`，不会管副本。
 3. **直接运行**：`python build/gmt_plot.py`。脚本自带 `steps/`、`manifest.json`、`out.pdf`
    的写出逻辑，不依赖渲染器进程；数据路径在生成时已解析为绝对路径。
-4. **再测偏离**：
+4. **再测偏离并看图**：
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
        --manifest build/manifest.json --plan plan.json --out defects.json
+   python3 ${CLAUDE_SKILL_DIR}/scripts/preview.py --manifest build/manifest.json
    ```
+   `defects.json` 的每条模块级缺陷都带 `step` 和 `diff`（相对 `build/`），
+   直接打开 `diff_NN_<id>.png` 确认改动是否发生在想改的那一层。
    - 改动是**想要**的 → 把 `plan.json` 同步成新数值，保持"计划=图纸"的契约；
      否则以后每轮测量都会报同一条 FAIL。
    - 只是**试验** → 接受 defects，但在交付说明里写清楚哪些偏差是有意的。
@@ -148,7 +152,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 
 - `build/out.pdf` 与 `build/manifest.json` 存在且非空
 - `build/steps/` 的 PDF 数量 = manifest 条目数 = plan 中图层数 + 元素数（快照完整才能归因）
-- 转 PNG 后目视一遍明显错误（空白图、位置飞出页面）：
+- `build/preview/contact.png` 存在，先整体扫一眼；需要定位单层时看 `diff_NN_<id>.png`
+- 最终外观仍转一张 PNG 目视（差分图会淡化其他层，不适合整体审美）：
   ```bash
   pdftoppm -png -r 150 -singlefile build/out.pdf build/out
   ```
@@ -180,6 +185,7 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 - 主图件: build/out.pdf（+ build/out.png 预览）
 - 清单: build/manifest.json
 - 逐模块快照: build/steps/（N 个）
+- 预览: build/preview/contact.png + diff_NN_<id>.png
 - 数据准备: build/cpt/, build/data/（如有）
 
 ### 使用的图层/元素

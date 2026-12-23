@@ -91,7 +91,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 - 渲染器不支持某个图层/元素时，在 render_figure.py 里补分支，或手写 PyGMT 片段；
   bash 版本只在用户明确索要时作为副本产出
 - 产物：`build/gmt_plot.py`（**生成脚本，交付**）、`build/out.pdf`、`build/manifest.json`、
-  `build/steps/NN_*.pdf`（逐模块快照）、`build/cpt/`
+  `build/steps/NN_*.pdf`（逐模块快照）、`build/preview/`（接触表 + 单层差分图）、`build/cpt/`
 - 需要目视时转一张 PNG：
   ```bash
   pdftoppm -png -r 150 -singlefile build/out.pdf build/out
@@ -121,12 +121,20 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 - **D1** 文字是否压在高数据密度格上（8×8 网格，仅看数据图层墨迹）
 
 结果分 FAIL（几何不符，必须修）与 WARN（可疑，报给用户）。**0 FAIL 才可交付**。
-每个缺陷都带模块归属（用 steps 快照差分定位），所以能直接改到 json 的对应字段。
+每个模块级缺陷都带 `step`（`steps/NN_<id>.pdf`）和 `diff`（`preview/diff_NN_<id>.png`），
+路径相对 `build/`。调整动作固定为：
+
+1. 打开 `defects.json` 里这条缺陷的 `diff` —— 红色就是该模块这一步画上去的东西；
+2. 需要看整体演进时打开 `build/preview/contact.png`（所有快照的接触表）；
+3. 改 `plan.json` 对应字段，重跑阶段三、四。
+
+**不要靠对 N 张累计 PDF 做心算定位**，也不要把生成脚本当第一修改现场（脚本用于核对参数或用户明确要手改时）。
 
 ## 阶段五：修饰
 
 有 FAIL 或用户提出意见时，调用 `gmt_plot:polish`：改 plan.json（位置、字号、颜色、图层顺序），
-重跑阶段三、四，直到 0 FAIL 或用户接受剩余 WARN。
+重跑阶段三、四，直到 0 FAIL 或用户接受剩余 WARN。每轮先看 `defects.json` 指向的
+`preview/diff_NN_<id>.png`，确认改动只影响目标图层。
 
 这是半自动流程：**不看图的自动审美判断只做到几何与密度这一层**，内容是否正确、风格是否合适由用户看图决定。
 （v1 曾试过 VLM 反馈，效果差且贵，已从主链路移除。）
@@ -134,7 +142,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 ## 重要原则
 
 1. **阶段之间让用户确认**：计划确认后才下载，数据核对后才渲染，校验报告给用户看
-2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`defects.json`
+2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`build/preview/`、`defects.json`
    都要留在工作目录。不保留 PS——审查读 PDF
 3. **安全性优先**：互联网下载和本地搜索必须获用户同意
 4. **文档查询**：不确定模块参数时查文档，而不是猜

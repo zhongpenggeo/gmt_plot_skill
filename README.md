@@ -102,6 +102,8 @@ are developer artifacts and are not required by any skill.
 | `build/gmt_plot.py` | plot | **Generated PyGMT source — the deliverable users hand-edit** |
 | `build/out.pdf` | plot | Final figure (uncropped). `media:"auto"` page = content + margins; fixed paper is centred |
 | `build/steps/NN_*.pdf` | plot | Per-module snapshots for defect attribution |
+| `build/preview/contact.png` | plot | Every snapshot tiled, labelled; one look at the whole build-up |
+| `build/preview/diff_NN_*.png` | plot | Only what module NN added (red) over the faded previous step |
 | `build/manifest.json` | plot | Step → layer/element mapping consumed by measure |
 | `defects.json` | verify | FAIL/WARN findings with check id and owner |
 
@@ -123,6 +125,10 @@ The PDF is treated as a structured document, not a picture:
    (preflight R16), or use English labels.
 4. **Contract.** FAIL means geometry contradicts `plan.json` and must be fixed; WARN means suspicious
    or auto-sized and is reported to the user. Only 0 FAIL may ship.
+5. **Adjustment loop.** `preview.py` (run automatically after rendering) rasterises the snapshots
+   into `build/preview/`: a contact sheet plus one diff per step (previous step faded grey, new ink
+   red). Every module-level defect in `defects.json` carries `step` and `diff` paths relative to
+   `build/`, so locating a defect is one image read, not a comparison of N cumulative PDFs.
 
 Full algorithm, tolerances and known limits: see the 中文 section **实现原理**.
 
@@ -134,7 +140,8 @@ The script is standalone — `python build/gmt_plot.py` reproduces the figure (w
 perfect, so the intended hand-off is: read the generated code (one commented block per layer and
 element), copy it (`cp build/gmt_plot.py gmt_plot_hand.py`), and tweak it. Re-running the renderer
 overwrites `build/gmt_plot.py`, so record any hand edit that is meant to persist — either back-port it
-to `plan.json` or add a renderer branch — otherwise the next run silently drops it.
+to `plan.json` or add a renderer branch — otherwise the next run silently drops it. After running a
+hand-edited copy, re-run `preview.py --manifest build/manifest.json` to refresh the step diffs.
 
 ### Available Data Sources
 
@@ -238,6 +245,8 @@ gmt_plot_skill/
 | `build/gmt_plot.py` | plot | **生成的 PyGMT 源码，交付物，用户手改的就是它** |
 | `build/out.pdf` | plot | 最终图（未裁边）。`media:"auto"` 页面=内容+边距；固定纸张居中 |
 | `build/steps/NN_*.pdf` | plot | 逐模块快照，用于缺陷归因 |
+| `build/preview/contact.png` | plot | 全部快照的接触表，一眼看完整演进 |
+| `build/preview/diff_NN_*.png` | plot | 上一步淡灰、本步新增墨迹标红，单层定位 |
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
 
@@ -261,9 +270,10 @@ plan.json
    ▼
 render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
    │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
+   │                  → preview.py 栅格化：contact.png + diff_NN_<id>.png
    ▼
 measure.py            PyMuPDF 读 PDF 结构，按 manifest 逐步差分
-   │                  → defects.json（FAIL/WARN + rule + element）
+   │                  → defects.json（FAIL/WARN + rule + element + step/diff）
    ▼
 polish               改 plan 字段 → 重跑上面三步
 ```
@@ -300,6 +310,7 @@ for el in plan["elements"]:
 - `pygmt.config(MAP_FRAME_TYPE="plain")`：GMT 6.7 默认 `fancy`，矩形投影 + `af` 会画出棋盘格边框；这是 eval 案例 04 的直接缺陷。
 - 中文预检：GMT 6.7 不会自动支持中文（只换字体仍乱码）。plan 的图上文字含中文时，必须声明 `figure.cjk_ready=true` + `figure.cjk_font`，否则 preflight R16 FAIL；内置范例改用英文标签。
 - `manifest.json` 记录 `{plan, final, page_cm, steps:[{index,id,kind,file}]}`，measure 只认这个清单，不猜文件名。
+- **快照的消费端**：渲染完自动调用 `preview.py`，把每一版栅格化，并以上一版为底生成差分图（新增墨迹红色、消失蓝色）。所有快照共用同一个 `PS_MEDIA`，页面尺寸完全一致，差分不需要配准。`build/preview/index.json` 是 `steps` 文件名到 PNG 的映射，measure 用它给缺陷附上 `diff` 路径。生成脚本本身不依赖 PIL；手改脚本后单独再跑一次 `preview.py`。
 
 #### 3. 测量：把 PDF 当数据库
 
@@ -313,6 +324,10 @@ for el in plan["elements"]:
 
 坐标统一用 `to_frame_cm()` 从 PDF 的「左上原点、y 向下」换到「图框左下原点、y 向上、cm」，
 之后所有断言都在同一坐标系里做加减。
+
+`defects.json` 里模块级条目还会带上 `step`（`steps/NN_<id>.pdf`）和 `diff`
+（`preview/diff_NN_<id>.png`），路径相对 `build/`。这样“哪条缺陷 → 哪一层 → 看哪张图”
+是一条直接链接，不需要对多张累计 PDF 做心算。
 
 #### 4. 图框定位（G2 的前置）
 

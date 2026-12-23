@@ -24,9 +24,11 @@ python test/run_all.py --only regional_relief --verbose
 `render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
 （不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
 
-`check_contract.py` 另外守住三条 P0 契约：生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
+`check_contract.py` 另外守住四条契约：生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
 `media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；含中文的 plan 必须被 preflight R16
-拒绝，声明 `cjk_ready` + `cjk_font` 后才放行。`run_all.py` 最后会自动调用它。
+拒绝，声明 `cjk_ready` + `cjk_font` 后才放行；每个渲染成功的 build 都必须有
+`preview/index.json`、`contact.png`，且 PNG/差分图数量与 manifest 快照一致。
+`run_all.py` 最后会自动调用它。
 
 ## 目录约定
 

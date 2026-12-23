@@ -13,6 +13,8 @@ writes the same step snapshots + manifest that measure.py consumes.
 Writes:
     build/gmt_plot.py                 the script (executed by this command)
     build/steps/NN_<id>.pdf           cumulative snapshots, one per module
+    build/preview/contact.png         all snapshots tiled; diff_NN_<id>.png
+                                      shows only what module NN added
     build/manifest.json               id/kind/file per step
     build/out.pdf                     final figure (uncropped; auto page = content + margin)
 
@@ -22,6 +24,7 @@ Re-running overwrites build/gmt_plot.py.  Keep hand edits as a separate copy
 import argparse
 import json
 import pathlib
+import subprocess
 import sys
 
 PLAN_ONLY = set()
@@ -373,11 +376,13 @@ HEADER = '''#!/usr/bin/env python3
 plan     : {plan_path}
 figure   : {final_path}
 snapshots: {steps_dir}/NN_<id>.pdf
+previews : {preview_dir}/contact.png + diff_NN_<id>.png (via preview.py)
 
 This is plain PyGMT and meant to be edited.  Re-running render_figure.py
 regenerates it (overwriting your changes); keep hand edits as a separate
 copy if you want both.  After editing, run measure.py against manifest.json
-to see how far the figure has drifted from plan.json.
+to see how far the figure has drifted from plan.json, and preview.py on the
+same manifest to see which step changed.
 """
 import io
 import json
@@ -499,6 +504,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     header = HEADER.format(plan_path=str(pathlib.Path(plan_path).resolve()),
                            final_path=str(final.resolve()),
                            steps_dir=str(outdir.resolve() / "steps"),
+                           preview_dir=str(outdir.resolve() / "preview"),
                            out_expr=out_expr,
                            config_lines="\n".join(cfg),
                            frame_cm=f"{fw:g} x {fh:g} cm",
@@ -517,6 +523,8 @@ def main():
     ap.add_argument("--final", default="out.pdf")
     ap.add_argument("--script", default=None,
                     help="path of the generated script (default: <outdir>/gmt_plot.py)")
+    ap.add_argument("--no-preview", action="store_true",
+                    help="do not rasterise steps into <outdir>/preview/")
     args = ap.parse_args()
 
     plan_path = pathlib.Path(args.plan)
@@ -535,6 +543,22 @@ def main():
     code = compile(text, str(script), "exec")
     exec(code, {"__name__": "__main__", "__file__": str(script)})
     print(f"script: {script}")
+
+    if not args.no_preview:
+        preview = pathlib.Path(__file__).with_name("preview.py")
+        manifest = outdir / "manifest.json"
+        if preview.exists() and manifest.exists():
+            r = subprocess.run([sys.executable, str(preview),
+                                "--manifest", str(manifest.resolve())],
+                               capture_output=True, text=True)
+            if r.returncode == 0:
+                print(r.stdout.strip() or "preview: ok")
+            else:
+                tail = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+                print(f"preview: skipped ({tail})", file=sys.stderr)
+        else:
+            print("preview: skipped (preview.py or manifest.json missing)",
+                  file=sys.stderr)
 
 
 if __name__ == "__main__":

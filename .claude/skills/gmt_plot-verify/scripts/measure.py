@@ -2,7 +2,9 @@
 """Measure a rendered figure against plan.json, using step snapshots.
 
 Inputs:  build/manifest.json + build/steps/*.pdf (from render_figure.py)
-Outputs: defects.json + stdout summary
+         build/preview/index.json (optional; adds a diff image to each defect)
+Outputs: defects.json (step-level defects carry step/diff, relative to build/)
+         + stdout summary
 
 Identity: the k-th snapshot minus the (k-1)-th contains exactly what the k-th
 module call drew, so every new text span / image belongs to manifest[k]["id"].
@@ -511,6 +513,31 @@ def main():
                 d.add("FAIL", "T2", None,
                       f"文本重叠 {area:.0f}pt²：{a['text']!r} × {b['text']!r}",
                       "面积 0", round(area, 1))
+
+    # Point every defect at the snapshot that introduced it, and at the
+    # preview diff when render_figure.py produced one.  Paths are relative to
+    # the build directory (manifest.json's parent), so they survive moving the
+    # workspace as a whole.
+    step_by_id = {}
+    for s in manifest["steps"]:
+        step_by_id.setdefault(s["id"], s)
+    preview_dir = pathlib.Path(args.manifest).parent / "preview"
+    preview_by_file = {}
+    index_path = preview_dir / "index.json"
+    if index_path.exists():
+        try:
+            preview_by_file = {e["file"]: e for e in
+                               json.loads(index_path.read_text()).get("steps", [])}
+        except (json.JSONDecodeError, KeyError, TypeError):
+            preview_by_file = {}
+    for item in d.items:
+        s = step_by_id.get(item.get("element"))
+        if not s:
+            continue
+        item["step"] = f"steps/{s['file']}"
+        p = preview_by_file.get(s["file"])
+        if p and p.get("diff") and (preview_dir / p["diff"]).exists():
+            item["diff"] = f"preview/{p['diff']}"
 
     result = {"plan": manifest["plan"], "fail": len(d.fails()),
               "warn": len([x for x in d.items if x["severity"] == "WARN"]),

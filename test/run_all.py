@@ -135,9 +135,9 @@ def main():
     print(f"\n{len(rows) - len(bad)}/{len(rows)} cases match expectations, "
           f"{len(gaps)} known gap(s)")
 
-    # P0 contract guards (plain frame / auto page / CJK preflight).
+    # Contract guards (plain frame / auto page / CJK preflight / previews).
     code2, out2 = run([sys.executable, str(HERE / "check_contract.py")], HERE)
-    print(f"P0 contract:   {'PASS' if code2 == 0 else 'FAIL'}")
+    print(f"contract:      {'PASS' if code2 == 0 else 'FAIL'}")
     if code2 != 0 and args.verbose:
         print(out2)
 
