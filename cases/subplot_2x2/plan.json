@@ -1,0 +1,26 @@
+{
+  "case": "subplot_2x2",
+  "note": "2x2 subplot regression case. Catches the silent failure where a wrong subplot frame spec (e.g. \"lrtb\") renders four empty frames with no annotations and raises no error.",
+  "canvas": {"media": "A4", "dpi": 300},
+  "subplot": {
+    "nrows": 2,
+    "ncols": 2,
+    "figsize_cm": [12, 8],
+    "frame": ["af", "WSne"]
+  },
+  "panels": [
+    {"id": "a", "region": [105, 115, 3, 13], "expected_min_spans": 4},
+    {"id": "b", "region": [115, 125, 3, 13], "expected_min_spans": 4},
+    {"id": "c", "region": [105, 115, 13, 23], "expected_min_spans": 4},
+    {"id": "d", "region": [115, 125, 13, 23], "expected_min_spans": 4}
+  ],
+  "elements": [
+    {
+      "id": "colorbar_main",
+      "type": "colorbar",
+      "position": "JBC+o0c/1.0c+w10c/0.3c+h",
+      "frame": "af+lElevation (m)",
+      "label_text": "Elevation (m)"
+    }
+  ]
+}
