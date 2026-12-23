@@ -78,7 +78,23 @@
       ],
       "size_cm": [
         4.0,
-        3.0
+        1.4
+      ],
+      "items": [
+        {
+          "symbol": "c",
+          "size_cm": 0.25,
+          "fill": "red",
+          "pen": "0.5p",
+          "text": "Epicenter"
+        },
+        {
+          "symbol": "t",
+          "size_cm": 0.25,
+          "fill": "blue",
+          "pen": "0.5p",
+          "text": "Station"
+        }
       ],
       "cells": [
         [
@@ -138,6 +154,22 @@
       "size_cm": [
         3.5,
         3.0
+      ],
+      "region": [
+        105,
+        125,
+        10,
+        25
+      ],
+      "projection": "M3.5c",
+      "layers": [
+        {
+          "id": "inset_coast",
+          "type": "coast",
+          "shorelines": "0.3p,black",
+          "water": "white",
+          "land": "lightgray"
+        }
       ]
     },
     {

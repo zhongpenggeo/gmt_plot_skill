@@ -94,6 +94,21 @@ def image_items(page):
     return out
 
 
+def drawing_items(page):
+    """Vector drawings (rects/lines/paths) keyed by rounded bbox, for diffing."""
+    out = {}
+    for d in page.get_drawings():
+        r = d["rect"]
+        bbox = tuple(round(v, 1) for v in (r.x0, r.y0, r.x1, r.y1))
+        out.setdefault(bbox, {"bbox": bbox, "items": len(d["items"])})
+    return out
+
+
+def union_bbox(bboxes):
+    return (min(b[0] for b in bboxes), min(b[1] for b in bboxes),
+            max(b[2] for b in bboxes), max(b[3] for b in bboxes))
+
+
 def to_frame_cm(bbox, fr):
     """PDF top-left bbox -> frame coordinates in cm (origin lower-left, y up)."""
     x0, y0, x1, y1 = bbox
@@ -125,10 +140,88 @@ def expected_bbox(el, fw, fh):
     return (ax - fx * ew, ay - fy * eh, ax - fx * ew + ew, ay - fy * eh + eh)
 
 
+def anchor_point(el, fw, fh):
+    """The frame-cm point the element's anchor corner is supposed to reach."""
+    anchor = el.get("anchor", "MC").upper()
+    dx, dy = el.get("offset_cm", [0.0, 0.0])
+    ax = {"L": 0.0, "C": fw / 2, "R": fw}[anchor[1]] + dx
+    ay = {"B": 0.0, "M": fh / 2, "T": fh}[anchor[0]] + dy
+    return (ax, ay)
+
+
+def corner_of(bbox, anchor):
+    x = {"L": bbox[0], "C": (bbox[0] + bbox[2]) / 2, "R": bbox[2]}[anchor[1]]
+    y = {"B": bbox[1], "M": (bbox[1] + bbox[3]) / 2, "T": bbox[3]}[anchor[0]]
+    return (x, y)
+
+
 def overlap_area(a, b):
     dx = min(a[2], b[2]) - max(a[0], b[0])
     dy = min(a[3], b[3]) - max(a[1], b[1])
     return dx * dy if dx > 0 and dy > 0 else 0.0
+
+
+SIZE_TOL_CM = 0.25
+
+
+def check_embellishment(d, el, sid, new_draws, fr, fw, fh, plan):
+    """G4/G5: placed corner and size of legend/scalebar/northarrow/inset.
+
+    The anchor corner is the one point the renderer controls exactly, so it is
+    the FAIL-level assertion; auto-sized dimensions are only WARNed.
+    """
+    kind = el["type"]
+    anchor = el["anchor"].upper()
+    draws = [x["bbox"] for x in new_draws]
+    if not draws:
+        d.add("FAIL", "G4", sid, f"{kind} 没有产生任何矢量绘制",
+              "至少 1 个矢量对象", 0)
+        return
+    if kind == "scalebar":
+        # GMT pads the scalebar box well outside the bar itself; drop the
+        # outer rect so the measured corner is the bar's corner.
+        draws.sort(key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        if el.get("box", True) and len(draws) > 2:
+            draws = draws[:-1]
+    obs = to_frame_cm(union_bbox(draws), fr)
+
+    exp = anchor_point(el, fw, fh)
+    got = corner_of(obs, anchor)
+    dist = math.hypot(got[0] - exp[0], got[1] - exp[1])
+    if anchor[1] == "C" or anchor[0] == "M":
+        d.add("WARN", "G4", sid,
+              f"{kind} 锚点含居中分量 {anchor}，尺寸自动时中点不可信：Δ={dist:.2f}cm",
+              [round(v, 2) for v in exp], [round(v, 2) for v in got])
+    elif dist > TOL_CM:
+        d.add("FAIL", "G4", sid,
+              f"{kind} 锚点 {anchor} 与计划相差 {dist:.2f}cm",
+              [round(v, 2) for v in exp], [round(v, 2) for v in got])
+    else:
+        print(f"  [ok] {sid}: {kind} anchor Δ {dist:.2f} cm")
+
+    ow, oh = obs[2] - obs[0], obs[3] - obs[1]
+    pw, ph = el["size_cm"]
+    if kind == "legend":
+        if pw and abs(ow - pw) > TOL_CM:
+            d.add("FAIL", "G5", sid, f"图例宽度实测 {ow:.2f}cm",
+                  f"{pw}cm", f"{ow:.2f}cm")
+        if ph and abs(oh - ph) > max(0.5, 0.25 * ph):
+            d.add("WARN", "G5", sid,
+                  f"图例高度实测 {oh:.2f}cm（高度自适应，计划值只是估算）",
+                  f"{ph}cm", f"{oh:.2f}cm")
+    elif kind in {"inset", "northarrow"}:
+        if pw and abs(ow - pw) > SIZE_TOL_CM:
+            d.add("FAIL", "G5", sid, f"{kind} 宽度实测 {ow:.2f}cm", f"{pw}cm", f"{ow:.2f}cm")
+        if ph and abs(oh - ph) > SIZE_TOL_CM:
+            d.add("FAIL", "G5", sid, f"{kind} 高度实测 {oh:.2f}cm", f"{ph}cm", f"{oh:.2f}cm")
+    elif kind == "scalebar":
+        span = plan["map"].get("span_km")
+        if el.get("length_km") and span:
+            want = el["length_km"] / span * fw
+            if want and abs(ow - want) > 0.10 * want:
+                d.add("WARN", "G5", sid,
+                      f"比例尺长度实测 {ow:.2f}cm，按 span {span}km 应为 {want:.2f}cm"
+                      "（plan 的 span_km 可能不准）", f"{want:.2f}cm", f"{ow:.2f}cm")
 
 
 def main():
@@ -173,16 +266,22 @@ def main():
                   f"（投影高度估算错误？）", f"{plan_fh}cm", f"{fh:.2f}cm")
 
     # per-step diff
-    prev_spans, prev_images = {}, {}
+    prev_spans, prev_images, prev_draws = {}, {}, {}
     prev_path = None
     for step in manifest["steps"]:
         path = steps_dir / step["file"]
         page = pymupdf.open(path)[0]
         cur_spans, cur_images = text_items(page), image_items(page)
-        prev_spans = text_items(pymupdf.open(prev_path)[0]) if prev_path else {}
-        prev_images = image_items(pymupdf.open(prev_path)[0]) if prev_path else {}
+        cur_draws = drawing_items(page)
+        if prev_path:
+            prev_page = pymupdf.open(prev_path)[0]
+            prev_spans, prev_images = text_items(prev_page), image_items(prev_page)
+            prev_draws = drawing_items(prev_page)
+        else:
+            prev_spans, prev_images, prev_draws = {}, {}, {}
         new_spans = [v for k, v in cur_spans.items() if k not in prev_spans]
         new_images = [v for k, v in cur_images.items() if k not in prev_images]
+        new_draws = [v for k, v in cur_draws.items() if k not in prev_draws]
         prev_path = path
 
         el_by_id = {e["id"]: e for e in plan.get("elements", [])}
@@ -207,8 +306,9 @@ def main():
             else:
                 print(f"  [ok] {step['id']}: colorbar delta "
                       + ", ".join(f"{v:+.2f}" for v in deltas) + " cm")
-            if el.get("cpt") and el.get("label"):
-                pass
+            # G4/G5 embellishments
+        if el and el.get("type") in {"legend", "scalebar", "northarrow", "inset"} and fr:
+            check_embellishment(d, el, step["id"], new_draws, fr, fw, fh, plan)
 
         # T1 font sizes
         if new_spans:

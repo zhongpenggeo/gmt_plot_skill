@@ -14,36 +14,107 @@ Writes:
     build/out.pdf                     final figure (uncropped)
 """
 import argparse
+import io
 import json
 import pathlib
 import sys
 
 import pygmt
+from pygmt.params import Position
 
-SKIP_TYPES = {"legend", "scalebar", "northarrow", "inset"}
+SKIP_TYPES = set()
+# declared for preflight (R12 symbol size / coverage) -- the markers themselves
+# come from a `plot` layer, there is nothing to place here.
+PLAN_ONLY = {"symbol"}
 
 
 def _g(v):
     return f"{0.0 if abs(v) < 1e-9 else v:g}"
 
 
-def colorbar_position(el):
-    """Derive a GMT -D string from anchor / offset_cm / size_cm.
+def _cm(v):
+    """Plan lengths are plain numbers in cm; GMT wants a unit suffix."""
+    return f"{_g(v)}c"
 
-    Three GMT behaviours are counter-intuitive and were verified empirically
-    (GMT 6.7): +o is positive **inward**, so the plan's right/up convention is
-    negated here; +w is <length>/<thickness>; the bar is vertical unless +h.
-    Never hand-write the position string -- let this function build it.
+
+def plot_position(el, fw, fh):
+    """Place an embellishment at an explicit point of the frame (cm, y up).
+
+    The plan's coordinate convention is Cartesian: the anchor code names the
+    corner of the *element* that goes to `frame corner + offset_cm`, with
+    offset positive right/up.  GMT's own +o offset is not Cartesian (positive
+    is inward, see ``colorbar_position``), so instead of translating signs we
+    bypass +o entirely and hand GMT the absolute point through
+    ``cstype="plotcoords"``.  Verified to reproduce the plan bbox to 0.00 cm
+    for legend, inset and scalebar.
     """
     anchor = el["anchor"].upper()
-    if anchor[1] not in "LR":
-        raise ValueError(f"colorbar anchor must be on a L/R side, got {anchor}")
+    dx, dy = (el.get("offset_cm") or [0.0, 0.0])[:2]
+    fx = {"L": 0.0, "C": 0.5, "R": 1.0}[anchor[1]]
+    fy = {"B": 0.0, "M": 0.5, "T": 1.0}[anchor[0]]
+    return Position(refpoint=(fx * fw + dx, fy * fh + dy),
+                    cstype="plotcoords", anchor=anchor)
+
+
+def legend_spec(el):
+    """plan items -> GMT legend spec text (modern format).
+
+    ``S [<dx1>] <symbol> <size> <fill> <pen> [<dx2>] <text>``
+    """
+    gap1 = el.get("symbol_gap_cm", 0.15)
+    gap2 = el.get("text_gap_cm", 0.2)
+    lines = []
+    for it in el["items"]:
+        sym = it.get("symbol", "c")
+        size = _cm(it.get("size_cm", 0.25))
+        fill = it.get("fill", "black")
+        pen = it.get("pen", "0.5p")
+        lines.append(f"S {_cm(gap1)} {sym} {size} {fill} {pen} {_cm(gap2)} {it['text']}")
+    return "\n".join(lines) + "\n"
+
+
+def element_bbox(el, fw, fh):
+    """Plan anchor/offset/size -> (x0, y0, x1, y1) in frame cm, y up.
+
+    Must stay identical to preflight.element_bbox and measure.expected_bbox:
+    the anchor code names the corner of the *element* that lands on
+    frame-corner + offset_cm.
+    """
+    anchor = el["anchor"].upper()
     dx, dy = (el.get("offset_cm") or [0.0, 0.0])[:2]
     w, h = el["size_cm"]
-    vertical = anchor[1] in "LR"
+    fx = {"L": 0.0, "C": 0.5, "R": 1.0}[anchor[1]]
+    fy = {"B": 0.0, "M": 0.5, "T": 1.0}[anchor[0]]
+    ax = fx * fw + dx
+    ay = fy * fh + dy
+    return (ax - fx * w, ay - fy * h, ax - fx * w + w, ay - fy * h + h)
+
+
+def colorbar_position(el, fw, fh):
+    """Derive a GMT -D string from the plan bbox.
+
+    Verified counter-intuitive GMT 6.7 behaviours (each cost an experiment):
+      * ``-Dj``/``-DJ`` + ``+o`` do NOT mean "the bar's corner sits at
+        frame+offset"; only ``-Dx`` with ``+jBL`` does, and it reproduces the
+        plan bbox to 0.00 cm for every corner.
+      * annotations and the unit label default to the *right* of a vertical
+        bar and *above* a horizontal one, i.e. they land on the map whenever
+        the bar is on the left/bottom. ``+mal`` flips both; ``+ma+ml`` does not
+        parse (only ``+ma`` takes effect).
+      * ``+w`` is ``<length>/<thickness>``; ``+h`` selects horizontal.
+    """
+    x0, y0, x1, y1 = element_bbox(el, fw, fh)
+    w, h = el["size_cm"]
+    vertical = h >= w
     length, thick = (h, w) if vertical else (w, h)
-    pos = f"j{anchor}+o{_g(-dx)}c/{_g(-dy)}c+w{_g(length)}c/{_g(thick)}c"
-    return pos if vertical else pos + "+h"
+    pos = f"x{_g(x0)}c/{_g(y0)}c+jBL+w{_g(length)}c/{_g(thick)}c"
+    if not vertical:                      # horizontal bar: flip labels below
+        pos += "+h"
+        if (y0 + y1) / 2 < fh / 2:
+            pos += "+mal"
+    elif (x0 + x1) / 2 < fw / 2:   # vertical bar on the left: flip labels left
+        pos += "+mal"
+    return pos
 
 
 def draw_layer(fig, layer):
@@ -73,16 +144,40 @@ def draw_layer(fig, layer):
         raise ValueError(f"unsupported layer type: {kind}")
 
 
-def draw_element(fig, el, region, projection):
+def draw_element(fig, el, region, projection, fw, fh):
     kind = el["type"]
     if kind == "colorbar":
-        fig.colorbar(cmap=el.get("cpt", "geo"), position=colorbar_position(el),
+        fig.colorbar(cmap=el.get("cpt", "geo"),
+                     position=colorbar_position(el, fw, fh),
                      frame=el.get("frame", "af"))
     elif kind == "text":
         fig.text(x=el["x"], y=el["y"], text=el["text"],
                  font=el.get("font", "8p,Helvetica,black"),
                  justify=el.get("justify", "CM"),
                  region=region, projection=projection)
+    elif kind == "legend":
+        w = el["size_cm"][0]
+        fig.legend(spec=io.StringIO(legend_spec(el)),
+                   position=plot_position(el, fw, fh),
+                   width=_cm(w), box=el.get("box", True))
+    elif kind == "scalebar":
+        length = el.get("length", f"{_g(el['length_km'])}k")
+        fig.scalebar(length=length, position=plot_position(el, fw, fh),
+                     fancy=el.get("fancy", True), box=el.get("box", True),
+                     label=el.get("label", False))
+    elif kind == "northarrow":
+        fig.directional_rose(position=plot_position(el, fw, fh),
+                             width=_cm(el["size_cm"][0]),
+                             fancy=el.get("fancy", 1),
+                             labels=el.get("labels", False))
+    elif kind == "inset":
+        w, h = el["size_cm"]
+        with fig.inset(position=plot_position(el, fw, fh), width=_cm(w),
+                       height=_cm(h), box=el.get("box", True)):
+            for layer in el.get("layers", []):
+                layer.setdefault("region", el["region"])
+                layer.setdefault("projection", el["projection"])
+                draw_layer(fig, layer)
     else:
         raise ValueError(f"unsupported element type: {kind}")
 
@@ -120,6 +215,7 @@ def main():
 
     region = plan["map"]["region"]
     projection = plan["map"]["projection"]
+    fw, fh = plan["map"]["frame_cm"]
 
     idx = 0
     for layer in plan.get("layers", []):
@@ -139,11 +235,13 @@ def main():
     for el in plan.get("elements", []):
         if not el.get("on", True):
             continue
+        if el["type"] in PLAN_ONLY:
+            continue
         if el["type"] in SKIP_TYPES:
             print(f"  skip {el['id']}: {el['type']} renderer not implemented yet",
                   file=sys.stderr)
             continue
-        draw_element(fig, el, region, projection)
+        draw_element(fig, el, region, projection, fw, fh)
         idx += 1
         snapshot(idx, el["id"], el["type"])
 

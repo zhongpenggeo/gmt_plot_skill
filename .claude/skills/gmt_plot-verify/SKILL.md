@@ -18,8 +18,15 @@ python3 scripts/measure.py --manifest build/manifest.json --plan plan.json --out
 
 前置依赖：`build/` 必须由 `gmt_plot:plot` 的 `render_figure.py` 生成（含 `steps/*.pdf` 与 `manifest.json`）。
 
-- 元素身份来自**逐步快照差分**：第 k 版 PDF 减第 k-1 版，新增的文本/图像就属于第 k 个模块，不需要猜
-- 检查项：页面尺寸与 PS_MEDIA、主图框实测尺寸 vs `map.frame_cm`、色标 bbox vs anchor/offset/size（Δ 以 cm 报告）、字号偏差、文本两两重叠
+- 元素身份来自**逐步快照差分**：第 k 版 PDF 减第 k-1 版，新增的文本/图像/矢量就属于第 k 个模块，不需要猜
+- 检查项：
+  - G1 页面尺寸 vs PS_MEDIA
+  - G2 主图框实测尺寸 vs `map.frame_cm`
+  - G3 色标 bbox vs anchor/offset/size（四个边的 Δ 以 cm 报告，容差 0.20 cm）
+  - G4 图例/比例尺/指北针/插图的**锚点角**是否落在计划位置（容差 0.20 cm）；测的是渲染器唯一能精确控制的那一个点
+  - G5 尺寸：图例宽度 FAIL、高度只 WARN（高度由 GMT 自适应，计划值只是估算）；插图/指北针宽高 FAIL；比例尺长度 WARN（依赖 `map.span_km` 的准确性）
+  - T1 字号偏差、T2 文本两两重叠
+- 比例尺的锚点测量会先剔除最外层矩形：GMT 给比例尺画的框比尺身大一圈，不剔除会整体偏 0.4 cm 左右
 - 输出 `defects.json`：每条带 `element_id / rule / expected / observed`，可直接交给 `gmt_plot:polish` 做定向修改
 - 只读 `crop=False` 的 PDF。**不要读 PNG/JPG 做测量**，也不要把 PS 文本喂给模型
 

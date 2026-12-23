@@ -18,8 +18,12 @@ python3 scripts/render_figure.py plan.json --outdir build
 
 - plan.json → PyGMT；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
 - 强制 `crop=False` + `PS_MEDIA`：裁边会改变页面原点，测量就失去绝对坐标
-- **色标位置由 anchor/offset/size 推导，不要手写 `-D` 字符串**。GMT 有两个反直觉行为：`+o` 的正方向是**朝图框内侧**，`+w` 是 `<length>/<thickness>`（默认竖排、`+h` 才横排）
-- 目前支持 layer：grdimage / coast / plot / text / frame；element：colorbar / text。legend / scalebar / northarrow / inset 会跳过并警告，需要手工补代码或扩展渲染器
+- **所有修饰组件的位置都由 anchor/offset_cm/size_cm 推导，不要手写位置字符串**。四条实测出来的 GMT 反直觉行为（GMT 6.7，每条都做过对照实验）：
+  - 色标：只有 `-Dx<x>/<y>+jBL` 能保证图框 cm 坐标精确（实测 0.00 cm）；`-Dj/-DJ` 的 `+o` 语义随 `+j` 变化，不要用
+  - 色标 `+w` 是 `<length>/<thickness>`，默认竖排，`+h` 才横排
+  - 色标注记默认在竖标的**右侧**、横标的**上方**，也就是左侧/底部放置时会盖住地图；要用 `+mal` 翻面（`+ma+ml` 解析不了，只有 `+ma` 生效）
+  - 图例/比例尺/指北针/插图用 `Position(cstype="plotcoords", anchor=...)` 直接给绝对 cm 点，绕开 `+o` 的正负问题
+- 目前支持 layer：grdimage / coast / plot / text / frame；element：colorbar / legend / scalebar / northarrow / inset / text
 - 写完脚本后仍需按下面的规范自查；渲染器只是把"计划 → 代码"这一步机械化，不代替判断
 
 ## 前提条件
