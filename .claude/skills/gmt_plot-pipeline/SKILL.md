@@ -35,14 +35,15 @@ gmt --version
 
 ## 阶段一：需求分析与计划制定
 
-调用 `gmt_plot:plan` 技能制定绘图计划`plan.md`。
+调用 `gmt_plot:plan` 技能制定绘图计划。
 
 具体流程：
 1. 仔细分析用户的绘图需求
 2. 用websearch从网络上搜索相关的经验
 3. 如果需要更多信息，主动向用户提问澄清
-4. 制定完整的绘图计划（数据、模块、色标、排版）
-5. 计划保存为 `plan.md` 到当前工作目录
+4. 制定完整的绘图计划（数据、模块、色标、排版），写成 `plan.json` 并渲染出 `plan.md`
+5. **跑 preflight 硬门**：`python3 ../gmt_plot-plan/scripts/preflight.py plan.json`，退出码必须为 0 才进入阶段二；有 FAIL 就改 json 重跑（最多 3 轮），仍冲突则交用户裁决
+6. 两个文件都保存到当前工作目录
 
 参考文件：
 - 读取 `../gmt_plot-download/references/datasets.md` 了解所有可用数据集（GMT 远程数据 + 中文社区数据）

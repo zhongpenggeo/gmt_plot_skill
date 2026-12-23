@@ -272,6 +272,25 @@ chmod +x reference_plot_1.sh
 
 ### 第八步：输出计划
 
+**先写 `plan.json`，再由它渲染 `plan.md`。** `plan.json` 是唯一的机器可读真源，`plan.md` 只是给人看的视图。字段结构见 `references/plan.example.json`：
+
+- `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`media`、`dpi`
+- `map`：`region`、`projection`、**`frame_cm`（主图框宽高，必须显式声明）**、`span_km`、`oblique`、`color_layers`
+- `layout`：`grid`（如 4×4）与 `blank_cells`（声明为空白的格子）
+- `elements[]`：每个元素必须有 `id`、`type`、`on`、`anchor`、`offset_cm`、`size_cm`，并按需给 `cells`
+
+三条容易写错的约定：
+
+1. **`anchor` 是 GMT 两字符对齐码，先垂直后水平**（`MR` = 中右、`TR` = 右上、`BL` = 左下）。
+2. **`offset_cm` 正方向是右/上**，因此往图框**内侧**放元素用负偏移（`TR` 图例写 `[-0.4, -0.4]`），色标这类放在框外的用正的水平偏移。
+3. **`size_cm` 一律是 `[宽, 高]`**，色标也不例外（竖直色标 `[0.3, 10.5]`）。
+
+写完后渲染成人读版本（**不要手改 plan.md**）：
+
+```bash
+python3 scripts/render_plan.py plan.json --output plan.md
+```
+
 将以上分析汇总，生成一个结构化的计划。计划格式如下：
 
 ```
@@ -387,9 +406,21 @@ chmod +x reference_plot_1.sh
 - [需要注意的问题]
 ```
 
+### 第九步：preflight 硬门（必做，不通过不许进入 plot）
+
+```bash
+python3 scripts/preflight.py plan.json --json preflight.json
+```
+
+- **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。
+- WARN 可以带病前进，但要在计划里写明理由。
+- 规则 R1–R14 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义。
+- 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标太粗/太贴框""图例过大""字号与画幅不协调""组件压在数据密集区"。
+
 ## 重要提示
 
-- 输出计划后，保存到当前工作目录下的 `plan.md` 文件中，供后续技能（download、plot、verify 等）读取
+- 输出计划后，保存 `plan.json` 与由它渲染的 `plan.md` 到当前工作目录，供后续技能（download、plot、verify 等）读取；**下游一律读 `plan.json`，不解析 markdown**
+- 计划交付前必须跑过 `preflight.py` 且 0 FAIL
 - **组件排版分析（核心新增）**：必须执行第六步（内容密度分析）和第七步（组件位置分配），在计划中给出每个组件（色标、图例、比例尺、指北针、插图）的具体位置、GMT 参数和偏移距离，而不是笼统描述"放在合适位置"。后续 `gmt_plot:verify` 会逐项校验这些布局参数
 - 如果用户提供的信息不足以制定完整计划，应主动提问澄清
 - 投影选择原则：小区域用 UTM 或等距投影，大区域/全球用 Mollweide 或 Robinson，中国区域用 Lambert 等面积投影
