@@ -10,7 +10,12 @@ No image recognition, no guessing.
 
 Checks (v0):
   G1  page size matches PS_MEDIA             (else coordinates are meaningless)
-  G2  colorbar bar bbox vs plan anchor/offset/size, delta in cm
+  G2  map frame size vs plan map.frame_cm
+  G3  colorbar bar bbox vs plan anchor/offset/size, delta in cm
+  G4  legend/scalebar/northarrow/inset anchor corner vs plan (0.20 cm)
+  G5  their sizes; auto-sized dimensions (legend height, scalebar length)
+      are WARN only
+  D1  text drawn on top of the densest 20% of an 8x8 ink grid (WARN)
   T1  text span font size vs figure.base_font_pt
   T2  text span pairwise overlap
 """
@@ -161,6 +166,69 @@ def overlap_area(a, b):
     return dx * dy if dx > 0 and dy > 0 else 0.0
 
 
+GRID = 8               # cells per side over the map frame
+DENSE_Q = 0.80         # a cell is "dense" above this quantile of cell counts
+DENSE_MIN = 5          # ...and above this absolute count (else the check abstains)
+DENSE_FRACTION = 0.5   # share of a label's area that may sit on dense cells
+
+
+def density_grid(page, fr, n=GRID):
+    """Vector/text ink per cell of the map frame (PDF coords, y down).
+
+    Only what the *data* steps drew is counted, so a legend or inset added
+    later cannot inflate the grid. Each object counts once, at its bbox centre:
+    cheap, robust, and it needs no pixel rendering.
+    """
+    x0, y0, x1, y1 = fr
+    cw, ch = (x1 - x0) / n, (y1 - y0) / n
+    cells = [[0] * n for _ in range(n)]
+    objs = [d["bbox"] for d in drawing_items(page).values()]
+    objs += [s["bbox"] for s in text_items(page).values()]
+    for b in objs:
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        if not (x0 <= cx <= x1 and y0 <= cy <= y1):
+            continue
+        j = min(n - 1, int((cx - x0) / cw))
+        i = min(n - 1, int((cy - y0) / ch))
+        cells[i][j] += 1
+    return cells
+
+
+def dense_cell_set(cells):
+    """Top-quantile cells, with an absolute floor.
+
+    A quantile rather than mean+sigma because ink is heavily skewed: coastlines
+    pile into a few cells, and mean+sigma then selects nothing at all on a
+    normal map. On a flat figure the quantile is < DENSE_MIN and the check
+    abstains instead of flagging everything.
+    """
+    vals = sorted(v for row in cells for v in row)
+    thr = max(vals[int(DENSE_Q * (len(vals) - 1))], DENSE_MIN)
+    dense = {(i, j) for i, row in enumerate(cells) for j, v in enumerate(row) if v > thr}
+    return dense, thr
+
+
+def dense_fraction(bbox, fr, dense, n=GRID):
+    """Share of a bbox's area that falls inside dense cells."""
+    x0, y0, x1, y1 = fr
+    cw, ch = (x1 - x0) / n, (y1 - y0) / n
+    bx0, by0, bx1, by1 = bbox
+    area = max(bx1 - bx0, 1e-6) * max(by1 - by0, 1e-6)
+    hit = 0.0
+    i0 = max(0, int((by0 - y0) / ch)); i1 = min(n - 1, int((by1 - y0) / ch))
+    j0 = max(0, int((bx0 - x0) / cw)); j1 = min(n - 1, int((bx1 - x0) / cw))
+    if not (x0 <= bx1 and bx0 <= x1 and y0 <= by1 and by0 <= y1):
+        return 0.0
+    for i in range(i0, i1 + 1):
+        for j in range(j0, j1 + 1):
+            if (i, j) not in dense:
+                continue
+            hit += overlap_area((bx0, by0, bx1, by1),
+                                (x0 + j * cw, y0 + i * ch,
+                                 x0 + (j + 1) * cw, y0 + (i + 1) * ch))
+    return hit / area
+
+
 SIZE_TOL_CM = 0.25
 
 
@@ -265,6 +333,17 @@ def main():
                   f"实测图框高 {fh:.2f}cm 与计划 {plan_fh}cm 不符"
                   f"（投影高度估算错误？）", f"{plan_fh}cm", f"{fh:.2f}cm")
 
+    # D1 needs the ink distribution of the data steps only (frame = last data step)
+    cells = None
+    if fr:
+        fps = [s for s in manifest["steps"] if s["kind"] == "frame"]
+        if fps:
+            frame_pdf = pymupdf.open(steps_dir / fps[-1]["file"])[0]
+            cells = density_grid(frame_pdf, fr)
+            dense, thr = dense_cell_set(cells)
+            print(f"density: {GRID}x{GRID}, threshold {thr:.1f}, "
+                  f"{len(dense)} dense cells of {GRID * GRID}")
+
     # per-step diff
     prev_spans, prev_images, prev_draws = {}, {}, {}
     prev_path = None
@@ -309,6 +388,22 @@ def main():
             # G4/G5 embellishments
         if el and el.get("type") in {"legend", "scalebar", "northarrow", "inset"} and fr:
             check_embellishment(d, el, step["id"], new_draws, fr, fw, fh, plan)
+
+        # D1 text over dense data
+        if el and new_spans and cells is not None and not el.get("dense_ok"):
+            dense, _ = dense_cell_set(cells)
+            hits = []
+            for s in new_spans:
+                frac = dense_fraction(s["bbox"], fr, dense)
+                if frac > DENSE_FRACTION:
+                    hits.append((frac, s["text"]))
+            if hits:
+                hits.sort(reverse=True)
+                worst = hits[0]
+                more = f" 等 {len(hits)} 处" if len(hits) > 1 else ""
+                d.add("WARN", "D1", step["id"],
+                      f"文本 {worst[1]!r}{more} 有 {worst[0]:.0%} 面积压在高密度数据区",
+                      f"<{DENSE_FRACTION:.0%}", f"{worst[0]:.0%}")
 
         # T1 font sizes
         if new_spans:

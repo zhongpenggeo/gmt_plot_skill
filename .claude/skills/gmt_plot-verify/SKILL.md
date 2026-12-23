@@ -25,6 +25,7 @@ python3 scripts/measure.py --manifest build/manifest.json --plan plan.json --out
   - G3 色标 bbox vs anchor/offset/size（四个边的 Δ 以 cm 报告，容差 0.20 cm）
   - G4 图例/比例尺/指北针/插图的**锚点角**是否落在计划位置（容差 0.20 cm）；测的是渲染器唯一能精确控制的那一个点
   - G5 尺寸：图例宽度 FAIL、高度只 WARN（高度由 GMT 自适应，计划值只是估算）；插图/指北针宽高 FAIL；比例尺长度 WARN（依赖 `map.span_km` 的准确性）
+  - D1 文本是否压在高密度数据区：把主图框切成 8×8，只统计**数据步**（图层+图框那一版快照）的矢量/文本墨迹，取数量最高的 20% 格子为"密集格"；某个文本有超过一半面积落在密集格上就 WARN。纯栅格底图（没有矢量要素）时格子数值都很低，检查自动闭嘴，不会乱报
   - T1 字号偏差、T2 文本两两重叠
 - 比例尺的锚点测量会先剔除最外层矩形：GMT 给比例尺画的框比尺身大一圈，不剔除会整体偏 0.4 cm 左右
 - 输出 `defects.json`：每条带 `element_id / rule / expected / observed`，可直接交给 `gmt_plot:polish` 做定向修改
