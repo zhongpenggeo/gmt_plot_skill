@@ -136,6 +136,28 @@ def resolve_cpt(spec, cache_dir, key):
     return str(path)
 
 
+def normalize_frame(frame):
+    """plan frame list -> what PyGMT actually accepts.
+
+    PyGMT maps a *list* of frame items to separate -B calls; a standalone
+    "+t<title>" item then arrives without an axes prefix and GMT rejects the
+    whole -B ("Offending option -BWSne").  The title/subtitle modifiers belong
+    to one -B invocation, so merge every "+..." item into the last axis item:
+    ["af", "WSne", "+tT"] -> ["af", "WSne+tT"].  Verified against PyGMT 0.19.
+    """
+    if isinstance(frame, str):
+        return frame
+    frame = list(frame)
+    mods = [f for f in frame if f.startswith("+")]
+    axes = [f for f in frame if not f.startswith("+")]
+    if mods:
+        if axes:
+            axes[-1] = axes[-1] + "".join(mods)
+        else:
+            axes = ["".join(mods)]
+    return axes
+
+
 def draw_layer(fig, layer, cpt_dir):
     kind = layer["type"]
     common = {}
@@ -164,7 +186,8 @@ def draw_layer(fig, layer, cpt_dir):
                  font=layer.get("font", "8p,Helvetica,black"),
                  justify=layer.get("justify", "CM"), **common)
     elif kind == "frame":
-        fig.basemap(frame=layer.get("frame", ["af", "WSne"]), **common)
+        fig.basemap(frame=normalize_frame(layer.get("frame", ["af", "WSne"])),
+                    **common)
     else:
         raise ValueError(f"unsupported layer type: {kind}")
 

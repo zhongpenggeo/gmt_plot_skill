@@ -1,11 +1,14 @@
-# GMT 资源索引
+# GMT / PyGMT 资源索引
 
-> **数据下载参考**: 具体可用的数据集名称、分辨率和下载方式请查阅下载技能的 `../gmt_plot-download/references/datasets.md`。本文档聚焦 GMT 模块、CPT 和文档资源。
+> **数据下载参考**: 具体可用的数据集名称、分辨率和下载方式请查阅下载技能的 `../gmt_plot-download/references/datasets.md`。本文档聚焦模块、CPT 和文档资源。
+> **本流水线用 PyGMT 0.19 + GMT 6.7**：下表列出 PyGMT 调用；Python 参数名与 GMT 短选项一一对应，frame 字符串语法完全相同。
 
-## GMT 官方资源
+## 官方资源
 
-- **源代码**: https://github.com/genericmappingtools/gmt
-- **英文手册**: https://docs.generic-mapping-tools.org/latest/
+- **PyGMT 文档**（优先）: https://www.pygmt.org/latest/
+- **PyGMT 源码**: https://github.com/GenericMappingTools/pygmt
+- **GMT 源码**: https://github.com/GenericMappingTools/gmt
+- **GMT 英文手册**: https://docs.generic-mapping-tools.org/latest/
 - **远程数据集**: https://www.generic-mapping-tools.org/remote-datasets/
 - **GMT 官方论坛**: https://forum.generic-mapping-tools.org/
 
@@ -18,26 +21,24 @@
 
 ## 常用模块速查
 
-| 模块 | 功能 | 常用场景 |
-|------|------|----------|
-| `basemap` | 底图绘制 | 设置投影、边框、刻度 |
-| `coast` | 海岸线 | 添加海岸线、国界、河流 |
-| `grdimage` | 网格图像 | 绘制地形/重力等网格数据 |
-| `plot` | 点线绘制 | 绘制站点、断层线等 |
-| `text` | 文本标注 | 添加标签、标题 |
-| `colorbar` | 色标 | 添加颜色标尺 |
-| `meca` | 震源机制 | 绘制沙滩球 |
-| `psxy` | XY 绘图 | 折线图、散点图 |
-| `pscontour` | 等值线 | 绘制等值线图 |
-| `grdcontour` | 网格等值线 | 从网格提取等值线 |
-| `surface` | 网格化 | 离散点插值为网格 |
-| `triangulate` | 三角剖分 | Delaunay 三角剖分 |
-| `nearneighbor` | 近邻插值 | 最近邻网格化 |
-| `makecpt` | 色标制作 | 生成 CPT 色标文件 |
-| `grdview` | 三维视图 | 绘制三维地形图 |
-| `subplot` | 子图管理 | 多子图排版 |
-| `legend` | 图例 | 添加图例说明 |
-| `inset` | 插图 | 添加地理位置插图 |
+| PyGMT 调用 | GMT 模块 | 功能 | 渲染器支持 |
+|-----------|---------|------|-----------|
+| `fig.basemap` | `basemap` | 投影、边框、刻度 | ✅ frame 图层 |
+| `fig.coast` | `coast` | 海岸线、国界、河流 | ✅ |
+| `fig.grdimage` | `grdimage` | 网格渲染（地形/重力） | ✅ |
+| `fig.plot` | `plot` | 点、线、符号、断层 | ✅ |
+| `fig.text` | `text` | 文本标注 | ✅ |
+| `fig.colorbar` | `colorbar` | 色标 | ✅ element |
+| `fig.legend` | `legend` | 图例 | ✅ element |
+| `fig.basemap(map_scale=...)` | `basemap -L` | 比例尺 | ✅ element |
+| `fig.directional_rose` | `basemap -T` | 指北针 | ✅ element |
+| `fig.inset` | `inset` | 插图 | ✅ element |
+| `pygmt.makecpt` | `makecpt` | 生成 CPT | ✅（dict CPT） |
+| `fig.meca` | `meca` | 震源机制（沙滩球） | ✖ 手写 |
+| `fig.grdcontour` | `grdcontour` | 网格等值线 | ✖ 手写 |
+| `fig.grdview` | `grdview` | 三维地形 | ✖ 手写 |
+| `fig.subplot` | `subplot` | 多面板 | ✖ 手写（已知缺口） |
+| `pygmt.surface` / `triangulate` / `nearneighbor` | 同名 | 网格化 | 预处理 |
 
 ## CPT (色标) 常用选项
 
@@ -55,11 +56,21 @@ GMT 内置很多 CPT：
 - `haxby`: Haxby 海洋色标
 - `no_green`: 无绿色彩
 
-查看所有内置 CPT：`gmt makecpt -C` 然后 Tab 补全
+查看所有内置 CPT：`gmt makecpt -C` 后 Tab 补全，或 `gmt --show-datadir`/`ls $(gmt --show-sharedir)/cpt`。
+
+**在 plan.json 里写 CPT**：
+
+```jsonc
+// 只写名字：按 CPT 自身区间标注（内置 CPT 常常是 0–1，数值就不对了）
+"cmap": "geo"
+
+// 有明确数据范围：渲染器用 makecpt 生成文件，标注真实范围（推荐）
+"cpt": {"base": "geo", "range": [-8000, 8000, 1000]}
+```
 
 ## 获取最新文档
 
-对于 GMT 模块的具体用法和参数，请优先通过以下方式获取最新信息：
-1. 使用 Context7 查询 GMT 源码仓库获取 API 文档
-2. 使用 web_search 搜索 GMT 官方文档
-3. 使用 web_fetch 获取特定页面内容
+1. **Context7 查 PyGMT**（首选）：`resolve-library-id "PyGMT"` → `query-docs "/GenericMappingTools/pygmt"`
+2. Context7 查 GMT：`/GenericMappingTools/gmt`
+3. WebFetch：https://www.pygmt.org/latest/api/ 或 https://docs.generic-mapping-tools.org/latest/
+4. 拿不准时用 `verbose="d"` 让 PyGMT 打出底层 GMT 命令，再对照文档

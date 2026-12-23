@@ -1,0 +1,93 @@
+{
+  "case": "scs_relief",
+  "figure": {
+    "width_cm": 17.5,
+    "media": "A4",
+    "dpi": 300,
+    "base_font_pt": 9,
+    "title_pt": 12
+  },
+  "map": {
+    "region": [
+      105,
+      122,
+      2,
+      23
+    ],
+    "projection": "M14c",
+    "frame_cm": [
+      14.0,
+      17.83
+    ],
+    "span_km": 1846,
+    "color_layers": 1,
+    "frame": [
+      "af",
+      "WSne",
+      "+t中国南海及邻区地形图"
+    ]
+  },
+  "layers": [
+    {
+      "id": "relief",
+      "type": "grdimage",
+      "grid": "../../GMT_demo/case01_scs/relief_scs_05m.grd",
+      "cmap": {
+        "base": "etopo1",
+        "range": [
+          -8000,
+          9000,
+          500
+        ]
+      },
+      "shading": "+a135+nt0.6"
+    },
+    {
+      "id": "coast",
+      "type": "coast",
+      "shorelines": "0.5p,black",
+      "borders": "1/0.5p,black",
+      "land": "white"
+    }
+  ],
+  "elements": [
+    {
+      "id": "colorbar_elev",
+      "type": "colorbar",
+      "cpt": {
+        "base": "etopo1",
+        "range": [
+          -8000,
+          9000,
+          500
+        ]
+      },
+      "label": "高程 (m)",
+      "frame": "af+l高程 (m)",
+      "anchor": "BR",
+      "offset_cm": [
+        0.9,
+        0.4
+      ],
+      "size_cm": [
+        0.3,
+        11.0
+      ]
+    },
+    {
+      "id": "scalebar",
+      "type": "scalebar",
+      "anchor": "BL",
+      "offset_cm": [
+        0.8,
+        0.8
+      ],
+      "size_cm": [
+        3.4,
+        0.4
+      ],
+      "length_km": 500
+    }
+  ],
+  "note": "旧 GMT_demo 的 Bash 脚本改写为 PyGMT：grdimage 直接给 shading=\"+a135+nt0.6\"，省掉 grdgradient 中间文件。额外覆盖：带标题的 frame 列表（+t 必须并入某个轴项，单独一项会让 GMT 拒绝整条 -B）、双线图框的识别。"
+}

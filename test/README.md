@@ -3,6 +3,7 @@
 `cases/` 测的是**测量链本身**（每个 case 必须能失败）；`test/` 测的是**插件面对真实需求时能做到什么**：一份需求 → 一个 plan.json → preflight → 渲染 → 对账，全程调用 `.claude/skills/*/scripts` 里的真脚本，不复制代码。
 
 ```bash
+conda activate gmt                # 需要 pygmt + pymupdf
 python test/run_all.py            # 全部
 python test/run_all.py --only regional_relief --verbose
 ```
@@ -13,8 +14,12 @@ python test/run_all.py --only regional_relief --verbose
 | `horizontal_colorbar` | 横置色标放在图框下方（`+h` + `+mal`） | PASS |
 | `left_colorbar` | 竖置色标放在图框左侧（`+mal` 翻面） | PASS |
 | `regional_relief` | grdimage + 光照 + 自定义 CPT 区间，与色标一致 | PASS |
+| `scs_relief` | 带标题的 frame（`+t` 列表写法）、双线图框、真实海岸线数据 | PASS |
 | `profile_section` | 非地图投影 `X12c/6c` 的剖面线 | PASS |
 | `subplot_4panel` | 多面板 | **已知缺口**：渲染器没有 subplot 分支 |
+
+`scs_relief` 的 plan 与 `GMT_demo/case01_scs/plan.json` 同源（后者引用本地裁剪网格），
+用来保证演示案例和回归案例不会各自漂移。
 
 ## 目录约定
 
@@ -47,3 +52,10 @@ python test/run_all.py --only regional_relief --verbose
 2. 曲线投影（Robinson/Mollweide）的图框是一整条路径，不是四条直边；`measure.frame_rect` 需要回退到"最大绘制对象的包围盒"。
 3. 色标注记的默认侧面会随放置位置和字号漂移：带 plan 字体 + `-H` 时，竖标默认在右、横标默认在下；放左侧/顶部时要 `+mal` 翻面。
 4. `plot` 图层传 `style=""` 会发出空的 `-S`，GMT 静默不画线，但图框照常输出 —— 只有看渲染结果或对账才发现。
+5. `frame` 列表里的 `"+t标题"` 不能单独成项：PyGMT 会把列表拆成多次 `-B`，独立修饰项让 GMT 拒绝整条边框
+   （`Offending option -BWSne`）。必须并入轴项写成 `"WSne+t标题"`；渲染器已加 `normalize_frame` 兜底。
+6. 同时传 `af` 和 `WSne` 会把图框描两遍，两圈线相距约 0.1cm。`frame_rect` 原来只比较"相邻簇"，
+   被这对平行线卡住，退化到去找最大的填充多边形（量出 3.68cm 的假图框）；现在改成全组合配对，
+   并在近等面积候选里取内圈。
+7. GMT 会把图框边按刻度拆成多段（72→188.7、188.7→305.5…），原来的"必须有一条线贯穿全边"判定因此失效；
+   改为检查线段并集是否覆盖整条边。

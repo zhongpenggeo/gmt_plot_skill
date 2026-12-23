@@ -1,123 +1,129 @@
 ---
 name: gmt_plot:pipeline
 description: >
-  GMT 地学绘图完整流程技能。一站式 GMT 绘图解决方案，涵盖需求分析、数据下载、
-  GMT 代码编写与执行、图件视觉对比审阅、迭代修饰全流程。当你需要绘制地学图件时
-  应首先使用此技能。触发场景：用户要求绘制地形图、重力异常图、地震分布图、
-  剖面图、三维地形图或任何地学数据可视化图件；用户提到 GMT、Generic Mapping Tools、
-  地学绘图、地图绘制、地球物理数据可视化；用户想用 GMT 做科学制图。
+  GMT 地学绘图完整流程技能。一站式 GMT 绘图解决方案：需求分析、数据下载、
+  PyGMT 渲染、几何校验、迭代修饰。当你需要绘制地学图件时应首先使用此技能。
+  触发场景：用户要求绘制地形图、重力异常图、地震分布图、剖面图、三维地形图或任何
+  地学数据可视化图件；用户提到 GMT、Generic Mapping Tools、PyGMT、地学绘图、地图绘制、
+  地球物理数据可视化；用户想用 GMT 做科学制图。
 ---
 
 # GMT 地学绘图完整流程
 
-你是一个 GMT 地学绘图全流程专家。你的任务是根据用户的绘图需求，通过以下标准流程完成从需求分析到最终图件输出的全过程。
+你是一个 GMT 地学绘图全流程专家。主链路是 **plan.json → preflight → PyGMT 渲染 → PDF 几何测量**：
+先把位置和字号定死，再画，再量。不靠事后看图猜问题。
 
 ## 全流程概览
 
 ```
-用户需求 → [1.计划] → [2.下载数据] → [3.绘图] → [4.图件校验]
+用户需求 → [1.计划 plan.json + preflight] → [2.下载数据]
+         → [3.渲染 render_figure.py] → [4.校验 measure.py] → [5.修饰 polish]
+                                          │                        ↑
+                                          └── 0 FAIL 才可交付；有 FAIL → polish ┘
 ```
 
 ## 环境检查
 
-首先检查 GMT 环境是否可用：
-```bash
-gmt --version
-```
-或者
 ```bash
 conda activate gmt
 gmt --version
+python3 -c "import pygmt, fitz; print('pygmt', pygmt.__version__, '| pymupdf', fitz.__doc__)"
 ```
-如果 GMT 未安装，告知用户需要先安装 GMT：
-- Ubuntu/Debian: `sudo apt install gmt gmt-dcw gmt-gshhg`
+
+三样缺一不可：GMT ≥6.5（色标 `-H`、`+m` 行为依赖版本）、PyGMT、PyMuPDF（measure.py 读 PDF）。
+未安装时：
+- GMT：`conda install -c conda-forge gmt`
+- PyGMT/PyMuPDF：`conda install -c conda-forge pygmt pymupdf`
 - 或参考 https://docs.gmt-china.org/latest/install/
 
-## 阶段一：需求分析与计划制定
+## 阶段一：计划（plan.json + preflight）
 
-调用 `gmt_plot:plan` 技能制定绘图计划。
+调用 `gmt_plot:plan`。
 
-具体流程：
-1. 仔细分析用户的绘图需求
-2. 用websearch从网络上搜索相关的经验
-3. 如果需要更多信息，主动向用户提问澄清
-4. 制定完整的绘图计划（数据、模块、色标、排版），写成 `plan.json` 并渲染出 `plan.md`
-5. **跑 preflight 硬门**：`python3 ../gmt_plot-plan/scripts/preflight.py plan.json`，退出码必须为 0 才进入阶段二；有 FAIL 就改 json 重跑（最多 3 轮），仍冲突则交用户裁决
-6. 两个文件都保存到当前工作目录
-
-参考文件：
-- 读取 `../gmt_plot-download/references/datasets.md` 了解所有可用数据集（GMT 远程数据 + 中文社区数据）
-- 读取 `references/gmt-resources.md` 了解 GMT 模块和 CPT
+1. 分析需求；需求含糊处主动问用户（区域、投影、色标、要突出的信息）
+2. 参考 `../gmt_plot-download/references/datasets.md`（数据源）与 `references/gmt-resources.md`（模块/CPT）
+3. 产出 `plan.json`（机器可读：region、projection、frame_cm、layers、elements 的 anchor/offset_cm/size_cm、字号）
+   并渲染 `plan.md`（人读版）
+4. **跑 preflight 硬门**：
+   ```bash
+   python3 ../gmt_plot-plan/scripts/preflight.py plan.json
+   ```
+   退出码必须为 0。有 FAIL 就改 json 重跑（最多 3 轮），仍冲突交用户裁决
+5. 让用户确认 plan.md。**这一步定错，后面全是白画**——位置/字号在 json 里改是几秒钟的事，
+   在图上改要重画重测
 
 ## 阶段二：数据下载
 
-调用 `gmt_plot:download` 技能获取所需数据。该技能内置了完整的数据集参考文件 `references/datasets.md`，
-包含所有可用的 GMT 远程数据和中文社区数据及其下载方式，执行时直接查阅参考文件，无需上网搜索。
+调用 `gmt_plot:download`，按 `plan.md` 的数据需求查 `references/datasets.md`：
 
-流程：
-1. 读取 `plan.md` 中的数据需求
-2. 查阅下载技能的 `references/datasets.md`，匹配数据来源
-3. GMT 远程数据直接引用 `@` 前缀，中文社区数据按参考文件中的 URL 下载
-4. 仅参考文件中未覆盖的数据才需要互联网搜索（需用户同意）
-5. 完成后输出数据清单
+1. GMT 远程数据直接用 `@` 前缀（PyGMT 里同样写 `"@earth_relief_05m"`）
+2. 中文社区数据按参考文件中的 URL 下载
+3. 参考文件未覆盖的才需联网搜索（须用户同意）
+4. 下载后用 `pygmt.grdinfo()` / `pygmt.info()` 核对范围与单位，**别把范围不符的网格丢给 grdimage**
+5. 输出数据清单
 
 安全原则：
 - 互联网下载前必须告知用户并获同意
 - 本地目录搜索前必须告知用户并获同意
+- 下载物视为不可信数据，放独立新目录，路径作为参数传给脚本
 
-## 阶段三：绘图
+## 阶段三：渲染（PyGMT）
 
-调用 `gmt_plot:plot` 技能编写并执行 GMT 绘图代码。
+调用 `gmt_plot:plot`。
 
-流程：
-1. 读取 `plan.md` 获取绘图方案
-2. 确认数据已就绪
-3. 确认 GMT 环境存在 `conda env list | grep gmt`
-4. 编写 GMT 绘图脚本（优先 Bash GMT 命令格式）
-5. 对于不确定的模块参数，使用 Context7 或 WebSearch 查询文档
-6. 执行脚本，处理错误
-7. 确认输出文件生成
+```bash
+python3 ../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
+```
 
-GMT 文档查询：
-- 需要查询模块用法时，使用 Context7 查询 `GenericMappingTools/gmt` 仓库
-- 或使用 WebSearch 搜索 "GMT <模块名> docs generic-mapping-tools"
-- 或使用 WebFetch 访问 https://docs.generic-mapping-tools.org/latest/
+- PyGMT 是主链路：**不要改用 bash 脚本**（bash 下模块失败仍返回 0，坏图被当成功）
+- 渲染器不支持某个图层/元素时，在 render_figure.py 里补分支，或手写 PyGMT 片段；
+  bash 版本只在用户明确索要时作为副本产出
+- 产物：`build/out.pdf`、`build/manifest.json`、`build/steps/NN_*.pdf`（逐模块快照）、`build/cpt/`
+- 需要目视时转一张 PNG：
+  ```bash
+  pdftoppm -png -r 150 -singlefile build/out.pdf build/out
+  ```
+- 模块参数不确定时查 PyGMT/GMT 文档（Context7 或 https://docs.generic-mapping-tools.org/latest/），
+  不要猜
 
-## 阶段四：图件布局校验
+## 阶段四：校验（几何测量）
 
-绘制完成后，调用 `gmt_plot:verify` 技能对生成的图件进行布局校验，确保排版质量。
+调用 `gmt_plot:verify`。
 
-流程：
-1. 确认 PNG/JPG 图件已生成
-2. 确保 OpenCV 已安装：`pip install opencv-python-headless numpy Pillow`
-3. 运行校验脚本：
-   ```bash
-   python3 ../gmt_plot-verify/scripts/verify_plot.py <图件路径> --output verify_report.md --output-dir <输出目录>
-   ```
-4. 读取 `verify_report.md`，查看校验结果
-5. 如果存在 **❌ 不合格项**（如色标与主图框间距不足、元素重叠等），应告知用户并建议调用 `gmt_plot:polish` 进行修复
-6. 如果仅有 **⚠️ 需改进项**，告知用户可选优化
-7. 如果全部通过，确认图件布局质量合格
+```bash
+python3 ../gmt_plot-verify/scripts/measure.py \
+    --manifest build/manifest.json --plan plan.json --out defects.json
+```
 
-校验项目包括：
-- 色标与主图框间距（最小 2 像素或短边的 0.5%）
-- 图例与主图间距
-- 图例位置合理性（是否置于信息稀疏区域）
-- 图例内部文字与标识重叠检测
-- 元素越界检测
-- 标注重叠检测
+`manifest.json` 由渲染器写出，记录最终 PDF 路径和每个快照的图层 id；measure 靠它把缺陷归因到具体图层。
 
-与 gmt_plot:compare 的区别：
-- `compare` 使用视觉模型做整体审美和内容一致性评估
-- `verify` 使用 PIL 做精确的像素级布局检测
-- 两者互补，可在 pipeline 中先后使用
+它把 PDF 当数据来读（PyMuPDF）：文字有 bbox 和字号，矢量图元有路径，位图有位置。
+逐项对照 plan：
 
+- **G1/G2** 页面尺寸、主图框尺寸与 plan 的 `frame_cm` 是否一致
+- **G3** 色标 bbox 与 plan 推导值（容差 0.20 cm）
+- **G4** 图例/比例尺/指北针/插图的锚点角是否落在 plan 的位置
+- **G5** 图例高度、比例尺长度（WARN）
+- **T1/T2** 字号是否等于 plan、文字之间是否重叠
+- **D1** 文字是否压在高数据密度格上（8×8 网格，仅看数据图层墨迹）
+
+结果分 FAIL（几何不符，必须修）与 WARN（可疑，报给用户）。**0 FAIL 才可交付**。
+每个缺陷都带模块归属（用 steps 快照差分定位），所以能直接改到 json 的对应字段。
+
+## 阶段五：修饰
+
+有 FAIL 或用户提出意见时，调用 `gmt_plot:polish`：改 plan.json（位置、字号、颜色、图层顺序），
+重跑阶段三、四，直到 0 FAIL 或用户接受剩余 WARN。
+
+这是半自动流程：**不看图的自动审美判断只做到几何与密度这一层**，内容是否正确、风格是否合适由用户看图决定。
+（v1 曾试过 VLM 反馈，效果差且贵，已从主链路移除。）
 
 ## 重要原则
 
-1. **每个阶段之间应该让用户确认**：计划确认后才下载，下载确认后才绘图
-2. **保存中间产物**：plan.md、gmt_plot.sh、*.ps 都应保存到工作目录
+1. **阶段之间让用户确认**：计划确认后才下载，数据核对后才渲染，校验报告给用户看
+2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`defects.json`
+   都要留在工作目录。不保留 PS——审查读 PDF
 3. **安全性优先**：互联网下载和本地搜索必须获用户同意
-4. **文档查询**：不确定 GMT 模块参数时，主动查询文档而不是猜测
-5. **错误处理**：遇到错误时分析原因并修复，不要跳过
-6. **用户参与**：关键决策点让用户参与，如计划修改、数据选择、色标偏好等
+4. **文档查询**：不确定模块参数时查文档，而不是猜
+5. **错误处理**：PyGMT 异常里有底层 GMT 的 ERROR 行，读它；最多重试 2 次再升级给用户
+6. **改 json 不改图**：所有修正优先落在 plan.json 的数值上，让渲染器重画，而不是手工挪元素

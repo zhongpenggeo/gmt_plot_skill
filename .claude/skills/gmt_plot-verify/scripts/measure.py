@@ -61,20 +61,43 @@ def frame_rect(page, min_side=40):
 
     ys, xs = cluster([s[0] for s in H]), cluster([s[0] for s in V])
 
+    def covered(intervals, a, b, tol=1.0):
+        """True if the union of (start, end) intervals covers [a, b].
+
+        GMT splits a frame edge into one segment per tick/annotation interval
+        (e.g. 72->188.7, 188.7->305.5), so requiring a single spanning segment
+        made frame_rect miss perfectly straight frames and fall back to the
+        largest filled polygon.
+        """
+        cur = a
+        for s, e in sorted(intervals):
+            if s > cur + tol:
+                return False
+            cur = max(cur, e)
+            if cur >= b - tol:
+                return True
+        return cur >= b - tol
+
     def edge_h(y, x0, x1):
-        return any(abs(y - s[0]) <= 1.0 and s[1] <= x0 + 1 and s[2] >= x1 - 1 for s in H)
+        return covered([(s[1], s[2]) for s in H if abs(y - s[0]) <= 1.0], x0, x1)
 
     def edge_v(x, y0, y1):
-        return any(abs(x - s[0]) <= 1.0 and s[1] <= y0 + 1 and s[2] >= y1 - 1 for s in V)
+        return covered([(s[1], s[2]) for s in V if abs(x - s[0]) <= 1.0], y0, y1)
 
     candidates = list(rects)
-    for i in range(len(xs) - 1):
-        for j in range(len(ys) - 1):
-            x0, x1, y0, y1 = xs[i], xs[i + 1], ys[j], ys[j + 1]
-            if min(x1 - x0, y1 - y0) < min_side:
-                continue
-            if edge_h(y0, x0, x1) and edge_h(y1, x0, x1) and edge_v(x0, y0, y1) and edge_v(x1, y0, y1):
-                candidates.append((x0, y0, x1, y1))
+    # All pairs, not just adjacent clusters: a double-line frame puts two
+    # parallel edges ~3 pt apart, so the real left edge is never adjacent to
+    # the real right edge in the sorted cluster list.
+    for i in range(len(xs)):
+        for k in range(i + 1, len(xs)):
+            for j in range(len(ys)):
+                for m in range(j + 1, len(ys)):
+                    x0, x1, y0, y1 = xs[i], xs[k], ys[j], ys[m]
+                    if min(x1 - x0, y1 - y0) < min_side:
+                        continue
+                    if (edge_h(y0, x0, x1) and edge_h(y1, x0, x1)
+                            and edge_v(x0, y0, y1) and edge_v(x1, y0, y1)):
+                        candidates.append((x0, y0, x1, y1))
     candidates = [r for r in candidates if min(r[2] - r[0], r[3] - r[1]) >= min_side]
     if not candidates:
         # Curved / non-rectangular frames (Robinson, Mollweide, azimuthal, ...)
@@ -91,7 +114,15 @@ def frame_rect(page, min_side=40):
         if best is None:
             return None
         return (best.x0, best.y0, best.x1, best.y1)
-    return max(candidates, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+    # Several -B invocations can stroke the frame twice, ~0.1 cm apart; both
+    # rectangles then qualify.  The outer stroke is the one that grew, so
+    # among near-equal candidates (within 5 % area) take the smallest -- that
+    # is the line the projection actually maps to.
+    candidates.sort(key=lambda r: (r[2] - r[0]) * (r[3] - r[1]), reverse=True)
+    top = (candidates[0][2] - candidates[0][0]) * (candidates[0][3] - candidates[0][1])
+    near = [r for r in candidates
+            if (r[2] - r[0]) * (r[3] - r[1]) >= 0.95 * top]
+    return min(near, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
 
 
 def text_items(page):
@@ -409,8 +440,11 @@ def main():
         if el and el.get("type") in {"legend", "scalebar", "northarrow", "inset"} and fr:
             check_embellishment(d, el, step["id"], new_draws, fr, fw, fh, plan)
 
-        # D1 text over dense data
-        if el and new_spans and cells is not None and not el.get("dense_ok"):
+        # D1 text over dense data.  Only free-standing text: a scalebar's tick
+        # numbers (or a colorbar's labels) are inside a controlled element and
+        # say nothing about whether an independent label hides data.
+        if (el and el.get("type") == "text" and new_spans
+                and cells is not None and not el.get("dense_ok")):
             dense, _ = dense_cell_set(cells)
             hits = []
             for s in new_spans:
@@ -425,16 +459,22 @@ def main():
                       f"文本 {worst[1]!r}{more} 有 {worst[0]:.0%} 面积压在高密度数据区",
                       f"<{DENSE_FRACTION:.0%}", f"{worst[0]:.0%}")
 
-        # T1 font sizes
+        # T1 font sizes.  The plan may declare larger title/panel sizes;
+        # those are expected, not deviations.
         if new_spans:
+            allowed = [base_pt]
+            for key in ("title_pt", "panel_label_pt"):
+                if plan["figure"].get(key):
+                    allowed.append(float(plan["figure"][key]))
+            ref = "/".join(f"{v:g}" for v in allowed)
             counts = {}
             for s in new_spans:
                 counts[round(s["size"], 1)] = counts.get(round(s["size"], 1), 0) + 1
             for size, n in sorted(counts.items()):
-                if abs(size - base_pt) / base_pt > 0.20:
+                if all(abs(size - a) / a > 0.20 for a in allowed):
                     d.add("WARN", "T1", step["id"],
-                          f"{n} 处文本字号 {size}pt 偏离 base {base_pt:g}pt 超过 20%",
-                          f"{base_pt:g}pt", f"{size}pt × {n}")
+                          f"{n} 处文本字号 {size}pt 偏离基准 {ref}pt 超过 20%",
+                          f"{ref}pt", f"{size}pt × {n}")
 
     # T2 overlap
     final_spans = list(text_items(final).values())

@@ -7,7 +7,8 @@
 
 ## 一、GMT 内置远程数据
 
-GMT 远程数据通过 `@` 前缀引用，首次使用时自动下载并缓存。使用 `gmt grdinfo @数据集名` 查看数据信息。
+GMT 远程数据通过 `@` 前缀引用，首次使用时自动下载并缓存（PyGMT 里同样写 `"@earth_relief_01m"`）。
+用 `pygmt.grdinfo("@数据集名")` 查看数据信息。本文示例统一用 PyGMT；Bash 等价写法见 GMT 官方文档。
 完整列表：https://www.generic-mapping-tools.org/remote-datasets/
 
 ### 1.1 地球地形/高程数据
@@ -18,8 +19,9 @@ GMT 远程数据通过 `@` 前缀引用，首次使用时自动下载并缓存�
 | `@srtm_relief` | NASA SRTM | 01m, 03m | 仅陆地区域地形 |
 
 **使用示例：**
-```bash
-gmt grdimage @earth_relief_01m -R70/140/15/55 -JM15c -Cgeo -I+d
+```python
+fig.grdimage("@earth_relief_01m", region=[70, 140, 15, 55],
+             projection="M15c", cmap="geo", shading="+d")
 ```
 
 ### 1.2 地球重力/大地水准面数据
@@ -35,8 +37,9 @@ gmt grdimage @earth_relief_01m -R70/140/15/55 -JM15c -Cgeo -I+d
 | `@earth_wdmam` | WDMAM | 01m, 02m, 03m, 04m, 05m | 世界数字磁异常图 |
 
 **使用示例：**
-```bash
-gmt grdimage @earth_faa_01m -R70/140/15/55 -JM15c -Cpolar
+```python
+fig.grdimage("@earth_faa_01m", region=[70, 140, 15, 55],
+             projection="M15c", cmap="polar")
 ```
 
 ### 1.3 地球磁异常数据
@@ -107,7 +110,7 @@ gmt grdimage @earth_faa_01m -R70/140/15/55 -JM15c -Cpolar
 wget https://github.com/gmt-china/china-geospatial-data/releases/latest/download/china-geospatial-data-UTF8.zip
 unzip china-geospatial-data-UTF8.zip
 ```
-- **用法示例**：`gmt plot CN-border-La.gmt -W0.1p`
+- **用法示例**：`fig.plot(data="CN-border-La.gmt", pen="0.1p")`
 - **注意事项**：正式出版刊物中使用需要审图；科研用途可直接使用
 
 ### 2.2 CN-faults：中国断层数据
@@ -116,8 +119,12 @@ unzip china-geospatial-data-UTF8.zip
 - **下载地址**：https://github.com/gmt-china/china-geospatial-data/releases
 - **数据文件**：`CN-faults.gmt`
 - **数据属性**：`FN_Ch`(中文断层名)、`FN_En`(英文断层名)、`FZN_Ch`(断裂带中文名)、`AGE`(活动时代)、`RefE`(参考文献)
-- **用法示例**：`gmt plot CN-faults.gmt -W1p,red`
-- **按属性筛选**：`gmt convert CN-faults.gmt -S"FN_Ch=红河断裂" | gmt plot`
+- **用法示例**：`fig.plot(data="CN-faults.gmt", pen="1p,red")`
+- **按属性筛选**：PyGMT 没封装 `gmt convert`，作为预处理跑一次命令行，输出小文件再交给 `fig.plot`：
+  ```bash
+  gmt convert CN-faults.gmt -S"FN_Ch=红河断裂" > honghe.gmt
+  ```
+  （`-S` 是按段头文本检索；`pygmt.select` 的 `-a` 只是字段关联，不能替代它）
 
 ### 2.3 CN-block：中国大陆活动地块数据
 
@@ -135,7 +142,7 @@ unzip china-geospatial-data-UTF8.zip
 - **数据文件**：`geo3al.gmt`
 - **数据属性**：`TYPE`(岩性)、`GLG`(地质年代)、`GEN_GLG`(计算后的地质年代)
 - **推荐色标**：[geoage.cpt](https://docs.gmt-china.org/latest/_downloads/a897756861bc97cf016e193de18e8b53/geoage.cpt)
-- **用法示例**：`gmt plot geo3al.gmt -Cgeoage.cpt -aZ="GEN_GLG" -G+z`
+- **用法示例**：`fig.plot(data="geo3al.gmt", cmap="geoage.cpt", aspatial="Z=GEN_GLG", fill="+z")`
 
 ### 2.5 PB2002：全球板块边界数据
 
@@ -146,7 +153,7 @@ unzip china-geospatial-data-UTF8.zip
 - **下载方式二（分段边界）**：
   - `wget https://docs.gmt-china.org/latest/_downloads/75a2dd8fb85f0e6980091005c8f6f06f/PB2002_boundaries.dig.txt`
 - **说明**：`plates` 版分 52 段（每板块一边界），`boundaries` 版分 229 段（每板块对一边界）。绘图等效。
-- **用法示例**：`gmt plot PB2002_boundaries.dig.txt -W0.5p,red`
+- **用法示例**：`fig.plot(data="PB2002_boundaries.dig.txt", pen="0.5p,red")`
 - **引用**：Bird, P. (2003). GGG, 4(3). https://doi.org/10.1029/2001GC000252
 
 ### 2.6 global_tectonics：全球地质构造数据
@@ -159,9 +166,12 @@ unzip china-geospatial-data-UTF8.zip
   - 地质块体：`wget https://raw.githubusercontent.com/dhasterok/global_tectonics/master/plates%26provinces/gmt/global_gprv.gmt`
   - 海陆边界：`wget https://raw.githubusercontent.com/dhasterok/global_tectonics/master/plates%26provinces/gmt/oc_boundaries.gmt`
 - **板块边界类型**：spreading center(扩张中心)、extension zone(拉张带)、subduction zone(俯冲带)、collision zone(碰撞带)、dextral transform(右旋转换)、sinistral transform(左旋转换)、inferred(推断)
-- **用法示例**：
+- **用法示例**（先按段头筛出俯冲带，再用 PyGMT 绘制）：
 ```bash
-gmt convert boundaries.gmt -S"type=subduction zone" | gmt plot -W0.5p,black
+gmt convert boundaries.gmt -S"type=subduction zone" > subduction.gmt
+```
+```python
+fig.plot(data="subduction.gmt", pen="0.5p,black")
 ```
 
 ### 2.7 GADM：全球行政区划数据库
@@ -191,15 +201,15 @@ ogr2ogr -f OGR_GMT output.gmt input.shp
 
 ### 2.9 GSHHG：全球高分辨率海岸线
 
-- **说明**：GMT 内置的全球海岸线数据（也会在 `gmt coast` 中使用）
+- **说明**：GMT 内置的全球海岸线数据（由 `fig.coast` 使用）
 - **文档**：https://docs.gmt-china.org/latest/dataset/gshhg/
-- **使用**：通过 `gmt coast` 的 `-D` 选项选择精度（f/h/i/l/c）
+- **使用**：`fig.coast(resolution="f")` 选择精度（full/high/intermediate/low/crude）
 
 ### 2.10 DCW：世界数字图表
 
 - **说明**：Digital Chart of the World，GMT 内置的国界/州界等数据
 - **文档**：https://docs.gmt-china.org/latest/dataset/dcw/
-- **使用**：通过 `gmt coast` 的 `-E` 选项按国家代码提取国界
+- **使用**：`fig.coast(dcw="CN+g0.5p")` 按国家代码提取/绘制国界
 
 ---
 

@@ -61,11 +61,22 @@ python3 scripts/extract_style.py <style_image> --output STYLE.md --output-dir <�
 7. **风格参考**: 用户是否提供了风格参考图件？如果有，已提取的风格要素有哪些？
 8. **特殊要求**: 有什么特殊要求或约束？（特定投影、特定色标、多子图等）
 
-### 第二步：搜索网络参考资料
+### 第二步：检索参考（本地案例优先，网络次之）
 
-在制定详细方案之前，搜索网络上与用户需求相关的 GMT 绘图经验博客和教程，作为绘图参考。
+制定方案前先找同类图件的**已验证写法**。优先级：
 
-#### 搜索策略
+1. **本地案例**（首选）：`../../../cases/` 与 `../../../test/` 下的 `plan.json` + `expect.json`。
+   这些案例都跑过 preflight + 渲染 + 测量，位置、字号、CPT 的写法是验证过的
+   （如 `test/global_seismicity` 的 CPT 区间写法、`test/horizontal_colorbar` 的横标翻面、
+   `cases/layout_elements` 的四类修饰组件锚点）
+2. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
+3. **网络**（本地和文档都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
+
+> 注意：网上能搜到的 GMT 脚本绝大多数是 **Bash** 写法，而本流水线落笔是 PyGMT + plan.json。
+> 参考脚本只作**技法参考**（模块组合、参数取值、色标用法），不要直接沿用其 bash 写法或位置字符串；
+> 落到 plan.json 时用 `anchor/offset_cm/size_cm` 表达布局，由渲染器换算。
+
+#### 网络搜索策略
 
 1. **WebSearch 搜索**：使用多个搜索词组合，覆盖中文和英文资源
 
@@ -94,16 +105,16 @@ python3 scripts/extract_style.py <style_image> --output STYLE.md --output-dir <�
    - 常见错误和解决方案
    - 推荐的模块组合和参数配置
 
-2. **抽取绘图脚本**：从博客内容中识别并抽取以 `gmt` 命令开头的 Bash 绘图脚本。
+2. **抽取绘图脚本**：优先抽取 PyGMT 代码块；只有 Bash 脚本时也抽取，但标记为"仅技法参考"。
 
 **脚本识别规则：**
 
 博客中的 GMT 绘图脚本通常具有以下特征（满足任意一条即应抽取）：
-- 以 `gmt begin` 开头、`gmt end` 结尾的代码块（GMT 现代模式）
+- **PyGMT**：```python 代码块，含 `pygmt.Figure()` / `fig.grdimage(` / `fig.coast(` 等（**优先**）
+- 以 `gmt begin` 开头、`gmt end` 结尾的代码块（GMT 现代模式，Bash）
 - 包含 `gmt basemap`、`gmt grdimage`、`gmt coast`、`gmt plot` 等 GMT 命令的连续代码段
 - 以 `#!/bin/bash` 开头且包含 GMT 模块调用的代码块
 - 被包裹在 ```bash 或 ```sh 代码围栏中，且内容以 `gmt` 开头的段落
-- 被包裹在 ``` 代码围栏中，且上下文明确说明是 GMT 绘图脚本的段落
 
 **抽取方法：**
 
@@ -114,23 +125,22 @@ python3 scripts/extract_style.py <style_image> --output STYLE.md --output-dir <�
 #   2. 代码块构成一个完整或半完整的 GMT 绘图流程
 
 # 保存抽取的脚本
-# 文件命名：reference_plot_<序号>.sh（从 1 开始递增）
-cat > reference_plot_1.sh << 'EOF'
-#!/bin/bash
+# 文件命名：PyGMT 用 reference_plot_<序号>.py，Bash 用 .sh（从 1 开始递增）
+cat > reference_plot_1.py << 'EOF'
 # ==========================================
 # 来源: <博客URL>
 # 标题: <博客标题>
 # 说明: <脚本用途描述>
 # 关键技巧: <值得借鉴的要点，逐条列出>
+# 用法: 仅技法参考，不直接运行；布局要落到 plan.json 的 anchor/offset_cm/size_cm
 # ==========================================
-<从博客中抽取的完整 GMT 绘图脚本>
+<从博客中抽取的完整绘图脚本>
 EOF
-chmod +x reference_plot_1.sh
 ```
 
 **重要规则：**
 - **必须完整抽取**：不要删减脚本内容，保留原始脚本中的所有命令、参数和注释
-- **一对一保存**：每个独立的绘图脚本保存为一个 `reference_plot_<N>.sh` 文件
+- **一对一保存**：每个独立的绘图脚本保存为一个 `reference_plot_<N>.py`（PyGMT）或 `.sh`（Bash）文件
 - **杜绝捏造**：不要自行编写或修改脚本内容，只抽取博客中**实际存在**的代码
 - **标注来源**：每个脚本头部用注释清晰标注来源 URL、博客标题和关键技巧
 - **多条脚本**：如果一篇博客包含多个绘图示例，分别保存为不同的 `reference_plot_<N>.sh`
@@ -389,21 +399,24 @@ python3 scripts/render_plan.py plan.json --output plan.md
 
 #### 6.9 组件位置一览
 
-| 组件 | 是否绘制 | 位置 | GMT 关键参数 | 尺寸 |
-|------|---------|------|-------------|------|
-| 色标 | ✅/❌ | [位置] | [+oXc/Xc] | [长×宽 cm] |
-| 图例 | ✅/❌ | [位置] | [-DjXX+o...] | [宽 cm] |
-| 比例尺 | ✅/❌ | [位置] | [-LjXX+o...+w...] | — |
-| 指北针 | ✅/❌ | [位置] | [-TdjXX+o...+w...] | [尺寸 cm] |
-| 插图 | ✅/❌ | [位置] | [-DjXX+o...+w...] | [宽×高 cm] |
+| 组件 | 是否绘制 | anchor | offset_cm | size_cm |
+|------|---------|--------|-----------|---------|
+| 色标 | ✅/❌ | [如 BC] | [dx, dy] | [长, 厚] |
+| 图例 | ✅/❌ | [如 BC] | [dx, dy] | [宽, 高] |
+| 比例尺 | ✅/❌ | [如 BL] | [dx, dy] | — |
+| 指北针 | ✅/❌ | [如 TR] | [dx, dy] | [宽, 高] |
+| 插图 | ✅/❌ | [如 TL] | [dx, dy] | [宽, 高] |
+
+> offset_cm 是组件锚点角相对图框同侧角的位移。放在图框外时要把组件自身尺寸算进去
+> （如 1.0cm 高的图例放到图框下方 0.8cm 处：dy = -1.8，不是 -0.8）。
 
 #### 6.10 冲突检查
 ✅ 无冲突  /  ⚠️ [冲突描述及解决方案]
 
-### 7. 参考脚本路径
-- reference_plot_1.sh: [来源URL] — [用途描述]
-- reference_plot_2.sh: [来源URL] — [用途描述]
-- 使用建议: [在 plot 阶段应如何参考这些脚本]
+### 7. 参考来源
+- 本地案例: [cases/ 或 test/ 下同类 plan.json，借鉴了哪些写法]
+- 参考脚本: reference_plot_1.py / .sh: [来源URL] — [用途描述]（仅技法参考）
+- 使用建议: [哪些参数借鉴了它，最终如何落到 plan.json]
 
 ### 8. 注意事项
 - [需要注意的问题]

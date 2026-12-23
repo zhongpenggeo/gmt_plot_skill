@@ -3,3 +3,5 @@ __pycache__/
 .env
 cases/*/build/
 test/*/build/
+GMT_demo/*/build/
+GMT_demo/*/defects.json

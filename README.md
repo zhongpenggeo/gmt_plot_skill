@@ -1,6 +1,7 @@
 # gmt_plot — GMT Geoscience Plotting Skill Suite
 
-> A Claude Code skill suite for automated geoscience figure plotting using Generic Mapping Tools (GMT).
+> A Claude Code skill suite for automated geoscience figure plotting with GMT / PyGMT.
+> 计划先行、几何可测：plan.json → preflight → PyGMT 渲染 → PDF 测量。
 
 [中文](#中文) | English
 
@@ -10,111 +11,97 @@
 
 ### Overview
 
-`gmt_plot` is a skill pipeline for Claude Code that automates the entire workflow of creating geoscience figures with GMT. From requirements analysis, data downloading, GMT code generation, to visual review and iterative refinement — all in one flow.
+`gmt_plot` automates geoscience figure production: requirements → `plan.json` (every element's
+anchor, offset, size, font) → rule-based preflight → PyGMT rendering with per-module snapshots →
+geometric measurement of the output PDF (frame, colorbar, legend anchors, font sizes, text overlap,
+text-over-data density). Repairs edit `plan.json` numbers, not pixels.
 
 ### Skill Architecture
 
 ```
-User Input → [1. plan] → [2. download] → [3. plot] → [4. compare] → [5. polish]
-                                                            ↑                  |
-                                                            └─── up to 3 rounds ←──┘
+User Input → [1. plan + preflight] → [2. download] → [3. plot (PyGMT)]
+                                  → [4. verify (measure PDF)] → [5. polish]
+                                             │ FAIL ↑              │
+                                             └──── re-render ─────┘
 ```
 
-| Skill | Trigger | Purpose |
-|-------|---------|---------|
-| `gmt_plot:pipeline` | `/gmt_plot:pipeline` | Full workflow orchestrator |
-| `gmt_plot:plan` | `/gmt_plot:plan` | Requirement analysis & plan generation |
-| `gmt_plot:download` | `/gmt_plot:download` | Data acquisition (GMT remote, China datasets, local) |
-| `gmt_plot:plot` | `/gmt_plot:plot` | GMT script writing & execution |
-| `gmt_plot:compare` | `/gmt_plot:compare` | Visual review via vision model (calls `scripts/compare.py`) |
-| `gmt_plot:polish` | `/gmt_plot:polish` | Code modification based on feedback (standalone) |
+| Skill | Purpose |
+|-------|---------|
+| `gmt_plot:pipeline` | Full workflow orchestrator |
+| `gmt_plot:plan` | Requirement analysis → `plan.json` + `plan.md`, local cases first |
+| `gmt_plot:download` | Data acquisition (GMT remote, China datasets, local) |
+| `gmt_plot:plot` | PyGMT rendering via `render_figure.py`, per-module PDF snapshots |
+| `gmt_plot:verify` | PDF geometry measurement via `measure.py` → `defects.json` |
+| `gmt_plot:polish` | Feedback → edit `plan.json` → re-render → re-measure |
+| `gmt_plot:compare` | *Deprecated.* Vision-model review; kept for manual use only |
 
 ### Quick Start
 
 ```bash
-# 1. Enter the project directory
-cd /path/to/gmt_plot_skill
-
-# 2. Create .env with vision model config
-cp .env.example .env
-
-# 3. Install and Activate GMT (e.g., conda)
-conda install gmt -c conda-forge
+# 1. Environment (GMT >= 6.5, PyGMT, PyMuPDF)
+conda create -n gmt -c conda-forge gmt pygmt pymupdf python=3.12
 conda activate gmt
 
-# 4. Install Python dependencies
-conda install anthropic requests
+# 2. Render a plan and measure it
+python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
+python3 .claude/skills/gmt_plot-verify/scripts/measure.py \
+    --manifest build/manifest.json --plan plan.json --out defects.json
 
-# 5. Start plotting in Claude Code
+# 3. Run the regression suite
+python3 test/run_all.py
+
+# 4. Start plotting in Claude Code
 claude
-# /gmt_plot:pipeline plot topography of china sourth sea
+# /gmt_plot:pipeline plot topography of the South China Sea
 ```
 
 ### Prerequisites
 
-- **GMT 6.x**: `conda install -c conda-forge gmt` or `apt install gmt gmt-dcw gmt-gshhg`
-- **Python 3.10+**: with `anthropic` or `requests` for vision model calls
-- **Ghostscript** or **ImageMagick**: for PDF-to-PNG conversion during visual review (optional)
-- **Vision Model API Key**: at least one of Anthropic / OpenAI / Kimi / Gemini
+- **GMT 6.5+** with **PyGMT** and **PyMuPDF** (conda-forge)
+- **Python 3.10+**
+- **Poppler** (`pdftoppm`) or Ghostscript: PDF → PNG for eyeballing (optional)
+- Vision-model API key: only for the deprecated `compare` skill
 
 ### Directory Structure
 
 ```
 gmt_plot_skill/
 ├── .claude/skills/
-│   ├── gmt_plot-pipeline/           # Main orchestrator
-│   │   ├── SKILL.md
-│   │   └── references/
-│   │       └── gmt-resources.md     # GMT modules & CPT reference
+│   ├── gmt_plot-pipeline/           # Orchestrator + GMT module/CPT reference
 │   ├── gmt_plot-plan/
-│   │   └── SKILL.md
+│   │   └── scripts/{preflight.py, render_plan.py}
 │   ├── gmt_plot-download/
-│   │   ├── SKILL.md
-│   │   └── references/
-│   │       └── datasets.md          # ★ Complete data catalog
+│   │   └── references/datasets.md   # Data catalog
 │   ├── gmt_plot-plot/
-│   │   └── SKILL.md
-│   ├── gmt_plot-compare/
-│   │   ├── SKILL.md
-│   │   └── scripts/
-│   │       └── compare.py           # Vision model review script
-│   └── gmt_plot-polish/
-│       └── SKILL.md
-├── .env                             # Vision model config
+│   │   └── scripts/render_figure.py # plan.json → PyGMT, snapshots
+│   ├── gmt_plot-verify/
+│   │   └── scripts/measure.py       # PDF → defects.json
+│   ├── gmt_plot-polish/
+│   │   └── agents/gmt-diagnose.md
+│   └── gmt_plot-compare/            # Deprecated (vision model)
+├── cases/                           # Curated regression cases (passing)
+├── test/                            # End-to-end scenarios with expect.json
+├── GMT_demo/                        # Legacy bash demo (pre-PyGMT)
 └── README.md
 ```
 
-### Supported Vision Models
+### Workflow Files
 
-`scripts/compare.py` auto-detects the provider from model name:
-
-| Model name contains | Provider | Default API URL |
-|--------------------|----------|-----------------|
-| `claude` | Anthropic | `https://api.anthropic.com` |
-| `gpt` / `openai` | OpenAI | `https://api.openai.com/v1` |
-| `gemini` | Google | `https://generativelanguage.googleapis.com/v1beta` |
-| `kimi` / `moonshot` | Moonshot | `https://api.moonshot.cn/v1` |
-| other | OpenAI-compatible | set `VISION_API_BASE` |
-
-Use `VISION_API_BASE` in `.env` to route through a custom proxy/gateway.
+| File | Stage | Description |
+|------|-------|-------------|
+| `plan.json` | plan | Machine-readable plan (positions in cm, fonts in pt) |
+| `plan.md` | plan | Human-readable rendering of the plan |
+| `preflight.json` | plan | Rule report (hard failures block rendering) |
+| `build/out.pdf` | plot | Final figure (uncropped, absolute page coords) |
+| `build/steps/NN_*.pdf` | plot | Per-module snapshots for defect attribution |
+| `build/manifest.json` | plot | Step → layer/element mapping consumed by measure |
+| `defects.json` | verify | FAIL/WARN findings with check id and owner |
 
 ### Available Data Sources
 
 - **GMT Remote**: Earth relief, gravity, magnetics, crustal age, masks, satellite imagery, planetary data
-- **China Geoscience**: CN-border (boundaries), CN-faults, CN-block (tectonic blocks), geo3al (geological map), PB2002 (plate boundaries), global_tectonics, GADM (admin boundaries), WSM_2025 (stress map)
-- **Other**: See `datasets.md` for the full catalog with download URLs
-
-### Workflow Files
-
-Each plotting session creates these intermediate files:
-
-| File | Stage | Description |
-|------|-------|-------------|
-| `plan.md` | plan | Confirmed plotting plan |
-| `gmt_plot.sh` | plot | GMT bash script |
-| `output.pdf` / `.png` | plot | Generated figure |
-| `review_report.md` | compare | Vision model review |
-| `review_report_v1.md` | compare (round 2) | Review after first fix |
+- **China Geoscience**: CN-border, CN-faults, CN-block, geo3al, PB2002, global_tectonics, GADM, WSM_2025
+- **Other**: see `datasets.md` for the full catalog with download URLs
 
 ---
 
@@ -122,96 +109,90 @@ Each plotting session creates these intermediate files:
 
 ### 概述
 
-`gmt_plot` 是一套 Claude Code 技能流水线，用于利用 GMT (Generic Mapping Tools) 自动化地学图件绘制的全流程：从需求分析、数据下载、GMT 代码生成，到视觉模型审阅和迭代修饰。
+`gmt_plot` 自动化地学图件生产：需求 → `plan.json`（每个元素的锚点、偏移、尺寸、字号）→
+规则化 preflight → PyGMT 渲染（逐模块快照）→ 对输出 PDF 做几何测量（图框、色标、图例锚点、
+字号、文字重叠、文字压数据）。修改落在 plan.json 的数值上，而不是在图上挪像素。
 
 ### 技能架构
 
 ```
-用户输入 → [1.plan] → [2.download] → [3.plot] → [4.compare] → [5.polish]
-                                                       ↑                  |
-                                                       └── 最多 3 轮迭代 ←──┘
+用户输入 → [1.计划 plan.json + preflight] → [2.下载数据] → [3.渲染 PyGMT]
+         → [4.校验 measure PDF] → [5.修饰 polish]
+                    │ FAIL ↑            │
+                    └──── 重渲染 ←──────┘
 ```
 
-| 技能 | 触发方式 | 功能 |
-|------|----------|------|
-| `gmt_plot:pipeline` | `/gmt_plot:pipeline` | 全流程编排器 |
-| `gmt_plot:plan` | `/gmt_plot:plan` | 需求分析 & 绘图计划生成 |
-| `gmt_plot:download` | `/gmt_plot:download` | 数据获取（GMT 远程、中国数据集、本地） |
-| `gmt_plot:plot` | `/gmt_plot:plot` | GMT 脚本编写 & 执行 |
-| `gmt_plot:compare` | `/gmt_plot:compare` | 视觉模型审阅（调用 `scripts/compare.py`） |
-| `gmt_plot:polish` | `/gmt_plot:polish` | 基于反馈修改代码（可独立运行） |
+| 技能 | 功能 |
+|------|------|
+| `gmt_plot:pipeline` | 全流程编排器 |
+| `gmt_plot:plan` | 需求分析 → `plan.json` + `plan.md`，本地案例优先 |
+| `gmt_plot:download` | 数据获取（GMT 远程、中国数据集、本地） |
+| `gmt_plot:plot` | `render_figure.py` PyGMT 渲染 + 逐模块 PDF 快照 |
+| `gmt_plot:verify` | `measure.py` PDF 几何测量 → `defects.json` |
+| `gmt_plot:polish` | 反馈 → 改 `plan.json` → 重渲染 → 重测量 |
+| `gmt_plot:compare` | *已停用*。视觉模型审阅，仅供手工使用 |
 
 ### 快速开始
 
 ```bash
-# 1. 进入项目目录
-cd /path/to/gmt_plot_skill
-
-# 2. 创建 .env 配置视觉模型
-cp .env.example .env
-# 在.env中添加自己的api-key
-
-# 3. 安装和激活 GMT 环境 (conda示例)
-conda install gmt -c conda-forge
+# 1. 环境（GMT >= 6.5、PyGMT、PyMuPDF）
+conda create -n gmt -c conda-forge gmt pygmt pymupdf python=3.12
 conda activate gmt
 
-# 4. 安装 Python 依赖
-conda install anthropic requests
+# 2. 渲染 + 测量
+python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
+python3 .claude/skills/gmt_plot-verify/scripts/measure.py \
+    --manifest build/manifest.json --plan plan.json --out defects.json
 
-# 5. 在 Claude Code 中开始绘图
-claude 
-# /gmt_plot:pipeline 绘制中国南海地区的etopo1地形图，要求绘制阴影强度，使用etopo色标，位置在右下角，竖直色标，添加海岸线，非海洋地区设置为白色掩膜
-# /gmt_plot:polish 用户自行反馈绘图存在的问题
+# 3. 跑回归测试
+python3 test/run_all.py
+
+# 4. 在 Claude Code 中开始绘图
+claude
+# /gmt_plot:pipeline 绘制中国南海地区的 etopo 地形图，要求阴影，竖直色标放右下角
 ```
 
 ### 环境要求
 
-- **GMT 6.x**: `conda install -c conda-forge gmt` 或 `apt install gmt gmt-dcw gmt-gshhg`
-- **Python 3.10+**: 安装 `anthropic` 或 `requests`
-- **Claude code插件**：context7用于查阅原始github仓库，CC-Web-MCP用于支持deepseek模型完成web_search，参考：https://github.com/JcDizzy/CC-Web-MCP
-- **Ghostscript** 或 **ImageMagick**: 视觉审阅时 PDF 转 PNG（可选）
-- **视觉模型 API Key**: Anthropic / OpenAI / Kimi / Gemini 任意一个即可
+- **GMT 6.5+** + **PyGMT** + **PyMuPDF**（conda-forge）
+- **Python 3.10+**
+- **Poppler**（`pdftoppm`）或 Ghostscript：PDF 转 PNG 目视（可选）
+- 视觉模型 API Key：仅 `compare`（已停用）需要
 
 ### 目录结构
 
 ```
 gmt_plot_skill/
 ├── .claude/skills/
-│   ├── gmt_plot-pipeline/           # 主流程编排器
-│   │   ├── SKILL.md
-│   │   └── references/
-│   │       └── gmt-resources.md     # GMT 模块 & CPT 速查
+│   ├── gmt_plot-pipeline/           # 编排器 + GMT 模块/CPT 速查
 │   ├── gmt_plot-plan/
-│   │   └── SKILL.md
+│   │   └── scripts/{preflight.py, render_plan.py}
 │   ├── gmt_plot-download/
-│   │   ├── SKILL.md
-│   │   └── references/
-│   │       └── datasets.md          # ★ 完整数据目录
+│   │   └── references/datasets.md   # 数据目录
 │   ├── gmt_plot-plot/
-│   │   └── SKILL.md
-│   ├── gmt_plot-compare/
-│   │   ├── SKILL.md
-│   │   └── scripts/
-│   │       └── compare.py           # 视觉模型审阅脚本
-│   └── gmt_plot-polish/
-│       └── SKILL.md
-├── .env                             # 视觉模型配置
+│   │   └── scripts/render_figure.py # plan.json → PyGMT，带快照
+│   ├── gmt_plot-verify/
+│   │   └── scripts/measure.py       # PDF → defects.json
+│   ├── gmt_plot-polish/
+│   │   └── agents/gmt-diagnose.md
+│   └── gmt_plot-compare/            # 已停用（视觉模型）
+├── cases/                           # 已验证的精选案例
+├── test/                            # 带 expect.json 的端到端场景
+├── GMT_demo/                        # 旧的 bash 演示（PyGMT 之前）
 └── README.md
 ```
 
-### 支持的视觉模型
+### 中间产物
 
-`scripts/compare.py` 根据模型名自动识别 provider：
-
-| 模型名包含 | 服务商 | 默认 API 地址 |
-|-----------|--------|-------------|
-| `claude` | Anthropic | `https://api.anthropic.com` |
-| `gpt` / `openai` | OpenAI | `https://api.openai.com/v1` |
-| `gemini` | Google | `https://generativelanguage.googleapis.com/v1beta` |
-| `kimi` / `moonshot` | 月之暗面 | `https://api.moonshot.cn/v1` |
-| 其他 | OpenAI 兼容 | 请设置 `VISION_API_BASE` |
-
-在 `.env` 中设置 `VISION_API_BASE` 可走中转站/代理。
+| 文件 | 阶段 | 说明 |
+|------|------|------|
+| `plan.json` | plan | 机器可读计划（位置 cm，字号 pt） |
+| `plan.md` | plan | 计划的人读版 |
+| `preflight.json` | plan | 规则报告（FAIL 阻断渲染） |
+| `build/out.pdf` | plot | 最终图（未裁边，绝对页面坐标） |
+| `build/steps/NN_*.pdf` | plot | 逐模块快照，用于缺陷归因 |
+| `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
+| `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
 
 ### 可用数据源
 
@@ -219,19 +200,10 @@ gmt_plot_skill/
 - **中国地学数据集**：CN-border 国界、CN-faults 断层、CN-block 地块、geo3al 地质图、PB2002 板块边界、global_tectonics 全球构造、GADM 行政边界、WSM_2025 地应力
 - **其他**：详见 `datasets.md` 完整目录（含下载 URL）
 
-### 中间产物
-
-每次绘图会话生成以下中间文件：
-
-| 文件 | 阶段 | 说明 |
-|------|------|------|
-| `plan.md` | plan | 已确认的绘图计划 |
-| `gmt_plot.sh` | plot | GMT 绘图脚本 |
-| `output.pdf` / `.png` | plot | 生成的图件 |
-| `review_report.md` | compare | 视觉模型审阅报告 |
-| `review_report_v1.md` | compare (第2轮) | 修改后的复查报告 |
-
-
 ### version
-v0: 初始版本，目前skill全部用中文编写的，便于修改，后期将全部修改为英文
-v1：去除用VLM反馈，测试效果很差还费钱，性价比不高，暂时方案是增强plan，分配好各个地图要素的位置，同时保留polish技能用于用户反馈绘图存在的问题让agent去改。全自动变为半自动，因为实在做不到全自动。
+
+- v0：初始版本，skill 全部用中文编写
+- v1：去除 VLM 反馈（效果差且贵），改为强化 plan、预分配元素位置，保留 polish 供用户反馈；全自动改为半自动
+- v2：主链路改为 PyGMT（`render_figure.py` / `measure.py` / `preflight.py`），审查对象由 PNG 改为 PDF；
+  逐模块快照做缺陷归因；新增 `cases/` 与 `test/` 回归套件。文档同步改为 PyGMT 口径，
+  `compare` 停用，`GMT_demo/` 仅作历史参考
