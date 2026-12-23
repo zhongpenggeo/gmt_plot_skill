@@ -15,6 +15,41 @@ TYPE_LABEL = {
     "northarrow": "指北针", "inset": "插图", "symbol": "符号",
     "panel_label": "面板标签", "text": "文本", "title": "标题",
 }
+LAYER_LABEL = {
+    "coast": "海岸线/海陆填充", "meca": "震源机制", "plot": "符号/线",
+    "grdimage": "栅格", "histogram": "直方图", "text": "文本", "frame": "图框",
+}
+
+
+def layer_summary(layer):
+    """One line of the parameters a reader needs to reproduce the layer."""
+    kind = layer.get("type")
+    if kind == "coast":
+        parts = [f"{k}={layer[k]}" for k in ("shorelines", "water", "land", "borders")
+                 if layer.get(k) is not None]
+        return "; ".join(parts) or "-"
+    if kind == "meca":
+        ev = layer.get("event") or layer.get("spec") or {}
+        if isinstance(ev, dict):
+            loc = (f"{ev.get('longitude')}, {ev.get('latitude')}"
+                   f" ({ev.get('depth')} km)" if "longitude" in ev else "-")
+            return (f"{layer.get('convention', 'aki')}: strike {ev.get('strike')}°, "
+                    f"dip {ev.get('dip')}°, rake {ev.get('rake')}°, "
+                    f"M{ev.get('magnitude')}; {loc}; scale={layer.get('scale')}; "
+                    f"G={layer.get('compression_fill')}, "
+                    f"E={layer.get('extension_fill')}")
+        return str(ev)
+    if kind == "plot":
+        return (f"data={layer.get('data')}; style={layer.get('style', 'line')}; "
+                f"fill={layer.get('fill')}; pen={layer.get('pen')}")
+    if kind == "grdimage":
+        return f"grid={layer.get('grid')}; cmap={layer.get('cmap')}"
+    if kind == "histogram":
+        return (f"data={layer.get('data')}; bin={layer.get('series')}; "
+                f"type={layer.get('histtype', 0)} (counts); "
+                f"fill={layer.get('fill')}; pen={layer.get('pen')}")
+    return "; ".join(f"{k}={v}" for k, v in layer.items()
+                     if k not in {"id", "type"}) or "-"
 
 
 def fmt(v, nd=2):
@@ -54,7 +89,22 @@ def render(plan):
             out.append(f"| {k} | {v} |")
     out.append("")
 
-    out.append("## 2. 组件位置一览\n")
+    layers = plan.get("layers", [])
+    out.append("## 2. 数据图层\n")
+    if not layers:
+        out.append("（无数据图层）\n")
+    else:
+        out.append("| id | 类型 | 参数 |")
+        out.append("|---|---|---|")
+        for layer in layers:
+            out.append(
+                f"| {layer.get('id', '-')} "
+                f"| {LAYER_LABEL.get(layer.get('type'), layer.get('type', '-'))} "
+                f"| {layer_summary(layer)} |"
+            )
+        out.append("")
+
+    out.append("## 3. 组件位置一览\n")
     if not els:
         out.append("（无组件）\n")
     else:
@@ -82,12 +132,12 @@ def render(plan):
     grid = layout.get("grid")
     blank = layout.get("blank_cells") or []
     if grid:
-        out.append("## 3. 空白区声明\n")
+        out.append("## 4. 空白区声明\n")
         out.append(f"网格 {grid[0]}×{grid[1]}，空白格：" +
                    ("、".join(f"({r},{c})" for r, c in blank) if blank else "未声明"))
         out.append("")
 
-    out.append("## 4. 校验\n")
+    out.append("## 校验\n")
     out.append("```bash\npython3 scripts/preflight.py plan.json\n```")
     out.append("\n退出码 0 才进入绘图阶段。规则 R1–R14 见 preflight.py docstring。")
     return "\n".join(out) + "\n"

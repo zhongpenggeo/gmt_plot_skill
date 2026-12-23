@@ -34,7 +34,7 @@
 | `fig.directional_rose` | `basemap -T` | 指北针 | ✅ element |
 | `fig.inset` | `inset` | 插图 | ✅ element |
 | `pygmt.makecpt` | `makecpt` | 生成 CPT | ✅（dict CPT） |
-| `fig.meca` | `meca` | 震源机制（沙滩球） | ✖ 手写 |
+| `fig.meca` | `meca` | 震源机制（沙滩球） | ✅ meca 图层 |
 | `fig.grdcontour` | `grdcontour` | 网格等值线 | ✖ 手写 |
 | `fig.grdview` | `grdview` | 三维地形 | ✖ 手写 |
 | `fig.subplot` | `subplot` | 多面板 | ✖ 手写（已知缺口） |

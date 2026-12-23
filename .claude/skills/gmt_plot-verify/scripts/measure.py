@@ -99,6 +99,24 @@ def frame_rect(page, min_side=40):
                             and edge_v(x0, y0, y1) and edge_v(x1, y0, y1)):
                         candidates.append((x0, y0, x1, y1))
     candidates = [r for r in candidates if min(r[2] - r[0], r[3] - r[1]) >= min_side]
+
+    # A UTM frame follows the geographic edges of -R, so its top/bottom are
+    # very slightly non-horizontal and the four-edge test misses it.  An inset
+    # box is a true ``re`` and would otherwise win as the only candidate.
+    # When the largest candidate is much smaller than the largest drawing on
+    # the page, the latter is the map frame; use its bounding box.
+    largest = None
+    for d in page.get_drawings():
+        r = d["rect"]
+        if min(r.width, r.height) < min_side:
+            continue
+        if largest is None or r.width * r.height > largest.width * largest.height:
+            largest = r
+    if (candidates and largest is not None
+            and max((r[2] - r[0]) * (r[3] - r[1]) for r in candidates)
+            < 0.5 * largest.width * largest.height):
+        return (largest.x0, largest.y0, largest.x1, largest.y1)
+
     if not candidates:
         # Curved / non-rectangular frames (Robinson, Mollweide, azimuthal, ...)
         # are emitted as one long path of short segments, so no four straight

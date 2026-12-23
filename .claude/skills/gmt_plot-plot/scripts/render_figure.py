@@ -176,7 +176,8 @@ def emit_layer(layer, region, projection, out, indent="", base=None):
         out.append(f"{indent}fig.grdimage({', '.join(args)})")
     elif kind == "coast":
         args = [f"region={reg!r}", f"projection={proj!r}"]
-        for key in ("shorelines", "water", "land", "borders"):
+        for key in ("shorelines", "water", "land", "borders",
+                    "area_thresh", "resolution"):
             if layer.get(key) is not None:
                 args.append(f"{key}={layer[key]!r}")
         out.append(f"{indent}fig.coast({', '.join(args)})")
@@ -191,6 +192,35 @@ def emit_layer(layer, region, projection, out, indent="", base=None):
             args.append(f"style={layer['style']!r}")
         args += [f"region={reg!r}", f"projection={proj!r}"]
         out.append(f"{indent}fig.plot({', '.join(args)})")
+    elif kind == "meca":
+        # Focal mechanism: event is a PyGMT meca dict (for "aki": strike,
+        # dip, rake, magnitude, longitude, latitude, depth).  ``scale`` is
+        # GMT's -S; append +m to make every beachball the stated fixed size
+        # instead of scaling its radius by magnitude.
+        spec = layer.get("event", layer.get("spec"))
+        args = [f"spec={spec!r}", f"scale={layer.get('scale', '1c')!r}"]
+        if layer.get("convention") and not isinstance(spec, dict):
+            args.append(f"convention={layer['convention']!r}")
+        for key in ("component", "compression_fill", "extension_fill", "pen",
+                    "outline", "nodal"):
+            if layer.get(key) is not None:
+                args.append(f"{key}={layer[key]!r}")
+        args += [f"region={reg!r}", f"projection={proj!r}"]
+        out.append(f"{indent}fig.meca({', '.join(args)})")
+    elif kind == "histogram":
+        # 1-D distribution: ``series`` is GMT's -T bin width (or
+        # min/max/inc), ``histtype=0`` keeps the vertical axis in counts.
+        # The plot background belongs to the frame (+g), not to this layer.
+        args = [f"data={_data_path(layer['data'], base)!r}"]
+        for key in ("series", "histtype", "fill", "pen", "bar_width",
+                    "bar_offset", "center", "horizontal", "cumulative",
+                    "distribution", "stairs", "annotate"):
+            if layer.get(key) is not None:
+                args.append(f"{key}={layer[key]!r}")
+        if layer.get("frame") is not None:
+            args.append(f"frame={normalize_frame(layer['frame'])!r}")
+        args += [f"region={reg!r}", f"projection={proj!r}"]
+        out.append(f"{indent}fig.histogram({', '.join(args)})")
     elif kind == "text":
         args = [f"x={layer['x']!r}", f"y={layer['y']!r}", f"text={layer['text']!r}",
                 f"font={layer.get('font', '8p,Helvetica,black')!r}",
