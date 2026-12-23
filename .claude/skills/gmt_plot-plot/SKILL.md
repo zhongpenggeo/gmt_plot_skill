@@ -14,11 +14,17 @@ description: >
 
 你是一个 GMT 绘图脚本编写专家。你的任务是根据绘图计划，渲染出图件并保留可审查的中间产物。
 
-## 首选：用 render_figure.py 从 plan.json 渲染
+## 首选：用 render_figure.py 从 plan.json 生成脚本并执行
 
 ```bash
 python3 <SKILL_DIR>/scripts/render_figure.py plan.json --outdir build
+# 生成 build/gmt_plot.py，然后运行这个脚本本身
 ```
+
+**交付物里必须有这个脚本。** 完美的自动出图不存在，用户一定会手改：
+`build/gmt_plot.py` 是可直接编辑、可脱离本工具单独运行的 PyGMT 源码，
+渲染器把「计划 → 代码」机械化，脚本就是唯一的渲染路径（生成后立刻执行它，
+不是另有一份等价逻辑）。
 
 - plan.json → **PyGMT**；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
 - 强制 `crop=False` + `PS_MEDIA`：裁边会改变页面原点，测量就失去绝对坐标
@@ -50,6 +56,30 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 1. `plan.json` 已通过 preflight 硬门（退出码 0），`plan.md` 已生成
 2. 确认所有需要的数据已经就绪（如未就绪，建议用户先运行 `gmt_plot:download`）
 3. 确认环境可用：`conda activate gmt && python3 -c "import pygmt; print(pygmt.__version__)"`（本机为 `/home/pengzhong/miniconda3/envs/gmt`，PyGMT 0.19 + GMT 6.7）
+
+## 手改生成的脚本
+
+`build/gmt_plot.py` 就是给人改的，按这个顺序操作：
+
+1. **读结构**：文件分 `layers` → `frame` → `elements` 三段；每个元素上方注释写明了
+   `anchor / offset_cm / size_cm`，顶部有坐标约定（cm、原点在图框左下、y 向上）。
+2. **先留副本**：`cp build/gmt_plot.py gmt_plot_hand.py`。
+   重跑 `render_figure.py` 会覆盖 `build/gmt_plot.py`，不会管副本。
+3. **直接运行**：`python build/gmt_plot.py`。脚本自带 `steps/`、`manifest.json`、`out.pdf`
+   的写出逻辑，不依赖渲染器进程；数据路径在生成时已解析为绝对路径。
+4. **再测偏离**：
+   ```bash
+   python3 <SKILL_DIR>/../gmt_plot-verify/scripts/measure.py \
+       --manifest build/manifest.json --plan plan.json --out defects.json
+   ```
+   - 改动是**想要**的 → 把 `plan.json` 同步成新数值，保持"计划=图纸"的契约；
+     否则以后每轮测量都会报同一条 FAIL。
+   - 只是**试验** → 接受 defects，但在交付说明里写清楚哪些偏差是有意的。
+5. 挪元素优先改脚本里的 `Position(refpoint=(x, y))` 或回 plan 改 `offset_cm` 重新生成；
+   不要在脚本里手写 `-Dj...+o` 或 `-X/-Y` 累计位移。
+
+需要把脚本放到别处（例如工程根目录）时用 `--script gmt_plot.py`；此时输出的
+`OUT` 会写成绝对路径。`--final` 控制最终 PDF 文件名。
 
 ## 手写代码规范（render_figure.py 不支持时）
 
@@ -138,9 +168,10 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 
 ### 输入
 - plan.json: [路径]（preflight: 通过）
-- 渲染方式: render_figure.py / 手写 PyGMT / 手写 Bash（副本）
+- 渲染方式: render_figure.py 生成脚本并执行 / 手写 PyGMT（副本）
 
 ### 产物
+- **生成脚本: build/gmt_plot.py（交付物，可独立运行、可手改）**
 - 主图件: build/out.pdf（+ build/out.png 预览）
 - 清单: build/manifest.json
 - 逐模块快照: build/steps/（N 个）
@@ -157,4 +188,4 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 ## 已知缺口
 
 - `render_figure.py` 尚无 `subplot` 分支。遇到多面板需求时手写 `with fig.subplot(...)`，但快照要按面板拆分命名，否则 measure 无法归因。
-- `symbol` 类型只记录、不绘制（`PLAN_ONLY`）。
+- `element.type == "symbol"` 尚未实现，渲染时直接报 `unsupported element type`；需要时手写 `fig.plot(style="c...")` 并保留对应快照。

@@ -21,6 +21,9 @@ python test/run_all.py --only regional_relief --verbose
 `scs_relief` 的 plan 与 `GMT_demo/case01_scs/plan.json` 同源（后者引用本地裁剪网格），
 用来保证演示案例和回归案例不会各自漂移。
 
+`render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
+（不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
+
 ## 目录约定
 
 ```

@@ -68,6 +68,21 @@ description: >
 // 用户："比例尺改 500km" → elements[].length_km: 500，然后跑 preflight 确认 R6 仍通过
 ```
 
+## 第二通道：直接改生成脚本
+
+plan 字段表达不了、或用户就要在这份代码上动手时，改 `build/gmt_plot.py` 而不是 plan：
+
+1. **先复制**：`cp build/gmt_plot.py gmt_plot_hand.py`（重跑 renderer 会覆盖 `build/gmt_plot.py`）
+2. 改完直接 `python gmt_plot_hand.py`。脚本自己写 `steps/`、`manifest.json`、`out.pdf`，
+   所以照常跑 measure，缺陷仍能归因
+3. 在 `defects.json` 或交付说明里**写明“哪些改动不在 plan.json 里”**，否则下一轮
+   preflight/render 会把它们冲掉
+4. 如果这项手改以后还要用，回填：能进 plan 的进 plan，不能进 plan 的补
+   `render_figure.py` 分支 + `measure.py` 检查，别让脚本副本成为唯一真源
+
+**判定原则**：一次性、审美性、实验性的微调 → 手改脚本；会影响几何契约（anchor/offset/
+size_cm/frame_cm）的改动 → 仍要走 plan.json，否则 measure 拿 plan 对照会报错。
+
 ## 诊断 Agent（涉及 GMT/PyGMT 参数不确定时）
 
 本技能带一个诊断 Agent（`agents/gmt-diagnose.md`）：定位 plan 字段 → 对应 PyGMT 参数 →
@@ -153,6 +168,7 @@ preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字�
 ### 复测
 - defects.json: FAIL N → 0（WARN M → K）
 - 图件: build/out.pdf, build/out.png
+- 生成脚本: build/gmt_plot.py（若走了第二通道，注明 gmt_plot_hand.py 与 plan 的偏离项）
 - 存档: plan_v<v>.json, build/out_v<v>.pdf
 ```
 

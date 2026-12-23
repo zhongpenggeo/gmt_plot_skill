@@ -71,6 +71,19 @@ def one(case, verbose):
             print(out[-1500:])
 
     if row["render"] == "ok":
+        # The generated script must be runnable on its own: it is the file the
+        # user edits.  Re-running it also proves it does not depend on the
+        # renderer's process state.
+        script = build / "gmt_plot.py"
+        if not script.exists():
+            row.update(ok=False, notes=[*row["notes"], "no build/gmt_plot.py"])
+        else:
+            code, out = run([sys.executable, str(script)], case)
+            if code != 0:
+                row.update(ok=False, notes=[*row["notes"], "generated script failed standalone"])
+                if verbose:
+                    print(out[-1000:])
+
         code, out = run([sys.executable, str(MEASURE), "--manifest", "build/manifest.json",
                          "--out", "build/defects.json"], case)
         defects = json.loads((build / "defects.json").read_text())

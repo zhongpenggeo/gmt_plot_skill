@@ -83,9 +83,12 @@ python3 <SKILL_DIR>/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir
 ```
 
 - PyGMT 是主链路：**不要改用 bash 脚本**（bash 下模块失败仍返回 0，坏图被当成功）
+- 渲染器不是“黑盒画图”，而是**代码生成器**：它写出 `build/gmt_plot.py` 并执行该脚本。
+  这个脚本是交付物——脱离本工具也能 `python build/gmt_plot.py` 运行，用户手改的就是它
 - 渲染器不支持某个图层/元素时，在 render_figure.py 里补分支，或手写 PyGMT 片段；
   bash 版本只在用户明确索要时作为副本产出
-- 产物：`build/out.pdf`、`build/manifest.json`、`build/steps/NN_*.pdf`（逐模块快照）、`build/cpt/`
+- 产物：`build/gmt_plot.py`（**生成脚本，交付**）、`build/out.pdf`、`build/manifest.json`、
+  `build/steps/NN_*.pdf`（逐模块快照）、`build/cpt/`
 - 需要目视时转一张 PNG：
   ```bash
   pdftoppm -png -r 150 -singlefile build/out.pdf build/out

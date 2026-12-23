@@ -60,8 +60,17 @@ python3 <SKILL_DIR>/../gmt_plot-plan/scripts/preflight.py plan.json
 
 ```bash
 python3 <SKILL_DIR>/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
-# -> rendered 5 steps -> build/out.pdf
+# -> 生成 build/gmt_plot.py，再执行它 -> 5 steps -> build/out.pdf
 ```
+
+`build/gmt_plot.py` 就是这次出图的完整 PyGMT 源码，可以直接看、直接改、脱离技能单独运行：
+
+```bash
+python3 build/gmt_plot.py        # 等价于上面那次渲染，自己写 out.pdf / manifest.json / steps/
+```
+
+脚本按 plan 的三段顺序组织（`layers` → `frame` → `elements`），每个元素上方有注释写明
+anchor / offset_cm / size_cm 的来源，手改时先 `cp build/gmt_plot.py gmt_plot_hand.py`。
 
 `build/steps/` 有 5 版快照：relief → coast → frame → colorbar → scalebar。
 跳到 `frame` 那版能看到"只有数据、没有修饰"的样子（D1 的密度网格就是用它算的）。
@@ -99,4 +108,5 @@ pdftoppm -png -r 150 -singlefile build/out.pdf build/out
 
 用户提意见（"色标再短一点"、"比例尺挪到右下"）时走 `gmt_plot:polish`：
 改 plan 字段 → 重跑 3–5 步 → 对比 `defects.json` 的 FAIL 数。
-不要直接改 PDF，也不要回到 bash 脚本里挪位置。
+不要直接改 PDF，也不要回到 bash 脚本里挪位置；确实要手改，就改 `build/gmt_plot.py`
+（或它的副本），并记录哪些改动没回填到 plan.json。

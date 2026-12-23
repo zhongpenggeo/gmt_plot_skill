@@ -97,6 +97,7 @@ developer artifacts and are not required by any skill.
 | `plan.json` | plan | Machine-readable plan (positions in cm, fonts in pt) |
 | `plan.md` | plan | Human-readable rendering of the plan |
 | `preflight.json` | plan | Rule report (hard failures block rendering) |
+| `build/gmt_plot.py` | plot | **Generated PyGMT source — the deliverable users hand-edit** |
 | `build/out.pdf` | plot | Final figure (uncropped, absolute page coords) |
 | `build/steps/NN_*.pdf` | plot | Per-module snapshots for defect attribution |
 | `build/manifest.json` | plot | Step → layer/element mapping consumed by measure |
@@ -119,6 +120,16 @@ The PDF is treated as a structured document, not a picture:
    or auto-sized and is reported to the user. Only 0 FAIL may ship.
 
 Full algorithm, tolerances and known limits: see the 中文 section **实现原理**.
+
+### Editing the generated script
+
+`render_figure.py` does not draw directly: it emits `build/gmt_plot.py` and executes that file.
+The script is standalone — `python build/gmt_plot.py` reproduces the figure (writing `out.pdf`,
+`manifest.json` and `steps/` itself) with no dependency on the skill. Automatic layout is never
+perfect, so the intended hand-off is: read the generated code (one commented block per layer and
+element), copy it (`cp build/gmt_plot.py gmt_plot_hand.py`), and tweak it. Re-running the renderer
+overwrites `build/gmt_plot.py`, so record any hand edit that is meant to persist — either back-port it
+to `plan.json` or add a renderer branch — otherwise the next run silently drops it.
 
 ### Available Data Sources
 
@@ -217,10 +228,20 @@ gmt_plot_skill/
 | `plan.json` | plan | 机器可读计划（位置 cm，字号 pt） |
 | `plan.md` | plan | 计划的人读版 |
 | `preflight.json` | plan | 规则报告（FAIL 阻断渲染） |
+| `build/gmt_plot.py` | plot | **生成的 PyGMT 源码，交付物，用户手改的就是它** |
 | `build/out.pdf` | plot | 最终图（未裁边，绝对页面坐标） |
 | `build/steps/NN_*.pdf` | plot | 逐模块快照，用于缺陷归因 |
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
+
+### 手改生成的脚本
+
+`render_figure.py` 不是直接画图，而是**生成** `build/gmt_plot.py` 再执行它。这个脚本是独立可运行的
+PyGMT 源码：`python build/gmt_plot.py` 就能自己写出 `out.pdf`、`manifest.json`、`steps/`，不依赖技能。
+自动排版不可能一次到位，所以交付物里必须带这份脚本——用户读它（每个图层/元素一段注释，写明
+anchor/offset_cm/size_cm 的来历），复制成 `gmt_plot_hand.py` 后直接改。注意重跑 renderer 会覆盖
+`build/gmt_plot.py`：要保留的改动或回填 `plan.json`，或补进 renderer 分支，并在交付说明里列出
+“哪些手改不在 plan 里”，否则下一轮会被静默冲掉。
 
 ### 实现原理
 
@@ -231,8 +252,8 @@ gmt_plot_skill/
 plan.json
    │  preflight.py     纯算术，不碰 GMT：R1–R14 几何/字号/占用格
    ▼
-render_figure.py      PyGMT 逐模块绘制，每个模块后存一版 PDF
-   │                  → build/steps/NN_<id>.pdf + build/manifest.json
+render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
+   │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
    ▼
 measure.py            PyMuPDF 读 PDF 结构，按 manifest 逐步差分
    │                  → defects.json（FAIL/WARN + rule + element）
