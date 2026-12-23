@@ -28,11 +28,19 @@ silently dropped.  A ``raw`` layer is emitted verbatim and snapshotted, but has
 no geometry contract (preflight R17 WARN).
 """
 import argparse
+import importlib.util
 import json
 import pathlib
 import subprocess
 import sys
 import textwrap
+
+# Sibling helper shared with audit_ogr_gmt.py.  importlib keeps this working
+# both when render_figure.py is executed and when a test loads it by path.
+_ogr_spec = importlib.util.spec_from_file_location(
+    "ogr_gmt", pathlib.Path(__file__).with_name("ogr_gmt.py"))
+ogr_gmt = importlib.util.module_from_spec(_ogr_spec)
+_ogr_spec.loader.exec_module(ogr_gmt)
 
 PLAN_ONLY = set()
 
@@ -44,6 +52,8 @@ LAYER_KEYS = {
     "coast": {"shorelines", "water", "land", "borders",
               "area_thresh", "resolution"},
     "plot": {"data", "fill", "pen", "style"},
+    "categorical": {"data", "category_field", "cpt", "pen", "cpt_aliases",
+                    "missing_colour", "strict_categories"},
     "meca": {"event", "spec", "scale", "convention", "component",
              "compression_fill", "extension_fill", "pen", "outline", "nodal"},
     "histogram": {"data", "series", "histtype", "fill", "pen", "bar_width",
@@ -175,13 +185,16 @@ def legend_spec(el):
     ``S [<dx1>] <symbol> <size> <fill> <pen> [<dx2>] <text>``
     """
     gap1 = el.get("symbol_gap_cm", 0.15)
-    gap2 = el.get("text_gap_cm", 0.2)
     lines = []
     for it in el["items"]:
         sym = it.get("symbol", "c")
-        size = _cm(it.get("size_cm", 0.25))
+        size_val = float(it.get("size_cm", 0.25))
+        size = _cm(size_val)
         fill = it.get("fill", "black")
         pen = it.get("pen", "0.5p")
+        # GMT measures dx2 from the symbol centre, not its right edge; add
+        # half the symbol so the text never starts inside the swatch.
+        gap2 = el.get("text_gap_cm", 0.2 + size_val / 2)
         lines.append(f"S {_cm(gap1)} {sym} {size} {fill} {pen} {_cm(gap2)} {it['text']}")
     return "\n".join(lines) + "\n"
 
@@ -308,15 +321,74 @@ def page_layout(plan, fw, fh):
     return media, shift, (pw, ph), (cw, ch)
 
 
-def emit_layer(layer, region, projection, out, indent="", base=None):
+def layer_comments(layer, kind, base, out, indent=""):
+    """Human-readable meaning of every plan field consumed by this layer."""
+    reg = layer.get("region")
+    proj = layer.get("projection")
+    if reg is not None or proj is not None:
+        out.append(f"{indent}# overrides: region={reg!r} (lon/lat box), "
+                   f"projection={proj!r} (GMT -J); absent = map default")
+    if kind == "grdimage":
+        out.append(f"{indent}# grid={_data_path(layer['grid'], base)!r}: input grid")
+        out.append(f"{indent}# cmap={layer.get('cmap', 'geo')!r}: CPT name; "
+                   "the matching CPT block is written below")
+        if layer.get("shading"):
+            out.append(f"{indent}# shading={layer['shading']!r}: GMT -I illumination")
+    elif kind == "coast":
+        for key in ("shorelines", "water", "land", "borders"):
+            if layer.get(key) is not None:
+                out.append(f"{indent}# {key}={layer[key]!r}: GMT -W/-S/-G/-N "
+                           "(pen/fill; None = GMT default)")
+        if layer.get("resolution"):
+            out.append(f"{indent}# resolution={layer['resolution']!r}: GMT -D "
+                       "coastline resolution")
+        if layer.get("area_thresh") is not None:
+            out.append(f"{indent}# area_thresh={layer['area_thresh']!r}: GMT -A "
+                       "minimum feature area (km^2)")
+    elif kind == "plot":
+        out.append(f"{indent}# data={_data_path(layer['data'], base)!r}: "
+                   "GMT table (segments start with '>')")
+        for key, flag in (("fill", "-G polygon/point fill"), ("pen", "-W outline pen"),
+                          ("style", "-S symbol/style; absent = line")):
+            if layer.get(key) is not None:
+                out.append(f"{indent}# {key}={layer[key]!r}: {flag}")
+    elif kind == "meca":
+        out.append(f"{indent}# event/spec={layer.get('event', layer.get('spec'))!r}: "
+                   "focal mechanism (strike/dip/rake/magnitude/lon/lat/depth)")
+        out.append(f"{indent}# scale={layer.get('scale', '1c')!r}: beachball size")
+        for key in ("convention", "component", "compression_fill",
+                    "extension_fill", "pen", "outline", "nodal"):
+            if layer.get(key) is not None:
+                out.append(f"{indent}# {key}={layer[key]!r}: PyGMT meca option")
+    elif kind == "histogram":
+        out.append(f"{indent}# data={_data_path(layer['data'], base)!r}: input table")
+        for key in ("series", "histtype", "fill", "pen", "bar_width",
+                    "bar_offset", "center", "horizontal", "cumulative",
+                    "distribution", "stairs", "annotate"):
+            if layer.get(key) is not None:
+                out.append(f"{indent}# {key}={layer[key]!r}: PyGMT histogram option")
+    elif kind == "text":
+        out.append(f"{indent}# x={layer.get('x')!r}, y={layer.get('y')!r}: "
+                   "text anchor in map coordinates")
+        out.append(f"{indent}# text={layer.get('text')!r}: drawn string")
+        out.append(f"{indent}# font={layer.get('font', '8p,Helvetica,black')!r}: "
+                   "size,family,color")
+        out.append(f"{indent}# justify={layer.get('justify', 'CM')!r}: GMT two-letter "
+                   "alignment")
+    elif kind == "frame":
+        out.append(f"{indent}# frame={layer.get('frame')!r}: GMT -B axes/tick labels")
+
+
+def emit_layer(layer, region, projection, out, indent="", base=None, workdir=None):
     """Emit one layer (and its CPT if needed) as PyGMT source lines."""
     base = pathlib.Path(base or ".")
     kind = layer["type"]
     reg = layer.get("region", region)
     proj = layer.get("projection", projection)
     lid = layer.get("id", kind)
-    if kind != "raw":
+    if kind not in {"raw", "categorical"}:
         out.append(f"{indent}# --- layer {lid} ({kind})")
+        layer_comments(layer, kind, base, out, indent)
     if kind == "grdimage":
         cpt_lines, cpt_expr = emit_cpt(layer.get("cmap", "geo"), lid, out, indent)
         out.extend(cpt_lines)
@@ -343,6 +415,43 @@ def emit_layer(layer, region, projection, out, indent="", base=None):
             args.append(f"style={layer['style']!r}")
         args += [f"region={reg!r}", f"projection={proj!r}"]
         out.append(f"{indent}fig.plot({', '.join(args)})")
+    elif kind == "categorical":
+        # OGR/GMT polygons coloured by one attribute through an external CPT.
+        # @D belongs to the preceding '>' ring; ogr_gmt.py implements that
+        # rule once so hand-written parsers cannot shift the attributes.
+        data = _data_path(layer["data"], base)
+        cpt = _data_path(layer["cpt"], base)
+        field = layer.get("category_field", ogr_gmt.DEFAULT_FIELD)
+        aliases = layer.get("cpt_aliases") or {}
+        info = ogr_gmt.audit(data, cpt, field, aliases)
+        if info["rings_without_attrs"] or info["rings_with_empty_field"]:
+            raise ValueError(
+                f"categorical layer {lid!r}: {info['rings_without_attrs']} ring(s) "
+                f"without @D attrs, {info['rings_with_empty_field']} with empty "
+                f"{field!r}; first lines {info['first_missing_lines']}"
+                f"{info['first_empty_lines']}")
+        if info["unresolved"] and layer.get("strict_categories"):
+            raise ValueError(
+                f"categorical layer {lid!r}: categories missing from CPT "
+                f"{info['unresolved']} (use cpt_aliases or fix the CPT)")
+        missing = tuple(layer.get("missing_colour", (200, 200, 200)))
+        target = (pathlib.Path(workdir or base) / "data" /
+                  f"{lid}_categories.gmt").resolve()
+        stats = ogr_gmt.write_category_gmt(data, cpt, target, field,
+                                          missing, aliases)
+        out.append(f"{indent}# --- layer {lid} (categorical: {field} -> CPT)")
+        out.append(f"{indent}# input: {data}")
+        out.append(f"{indent}# CPT: {cpt}")
+        out.append(f"{indent}# categories: {len(info['categories'])}; "
+                   f"unresolved in CPT: {len(info['unresolved'])}; "
+                   f"rings coloured with fallback: {stats['missing_colour']}")
+        if aliases:
+            out.append(f"{indent}# cpt_aliases: {aliases}")
+        out.append(f"{indent}# converted polygons (one > -G segment per ring): "
+                   f"{target}")
+        out.append(f"{indent}fig.plot(data={str(target)!r}, "
+                   f"pen={layer.get('pen', '0.2p,black')!r}, "
+                   f"region={reg!r}, projection={proj!r})")
     elif kind == "meca":
         # Focal mechanism: event is a PyGMT meca dict (for "aki": strike,
         # dip, rake, magnitude, longitude, latitude, depth).  ``scale`` is
@@ -408,11 +517,59 @@ def _pos_expr(el, fw, fh):
             f"cstype='plotcoords', anchor={el['anchor'].upper()!r})")
 
 
-def emit_element(el, region, projection, fw, fh, out, indent="", base=None):
+def relation_for(a, relations):
+    """The stacked relation that places element ``a`` (or None)."""
+    for rel in relations or []:
+        if rel.get("a") == a and rel.get("type", "stacked") == "stacked":
+            return rel
+    return None
+
+
+def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
+                 relations=None, workdir=None):
     kind = el["type"]
     anchor = el["anchor"].upper() if el.get("anchor") else "-"
     out.append(f"{indent}# --- element {el['id']} ({kind}, anchor {anchor}, "
                f"offset {el.get('offset_cm', [0, 0])}, size {el.get('size_cm')})")
+    if el.get("anchor"):
+        out.append(f"{indent}# anchor={anchor}: which corner/edge of this element "
+                   "is pinned to the same corner/edge of the map frame")
+    if el.get("offset_cm"):
+        out.append(f"{indent}# offset_cm={el['offset_cm']!r}: shift from that frame "
+                   "corner in cm; +x = right, +y = up")
+    if el.get("size_cm"):
+        out.append(f"{indent}# size_cm={el['size_cm']!r}: planned width/height in cm "
+                   "(legend height is auto; the value is an estimate)")
+    if kind == "colorbar":
+        out.append(f"{indent}# cpt={el.get('cpt', 'geo')!r}: CPT; "
+                   f"label={el.get('label')!r}: units; "
+                   f"frame={el.get('frame', 'af')!r}: tick/label frame")
+    elif kind == "legend":
+        out.append(f"{indent}# box={el.get('box', True)!r}: white background + black "
+                   "border; width comes from size_cm[0]")
+        out.append(f"{indent}# items ({len(el.get('items', []))}): "
+                   "symbol, size, fill, pen -> text")
+        for i, it in enumerate(el.get("items", [])):
+            out.append(f"{indent}#   [{i}] symbol={it.get('symbol', 'c')!r}, "
+                       f"size={it.get('size_cm', 0.25)!r}cm, "
+                       f"fill={it.get('fill', 'black')!r}, "
+                       f"pen={it.get('pen', '0.5p')!r} -> {it.get('text')!r}")
+    elif kind == "scalebar":
+        out.append(f"{indent}# length={el.get('length', el.get('length_km'))!r}: "
+                   "GMT -L length (e.g. '500k' = 500 km); "
+                   f"fancy={el.get('fancy', True)!r}: alternate blocks; "
+                   f"box={el.get('box', True)!r}; label={el.get('label', False)!r}")
+    elif kind == "northarrow":
+        out.append(f"{indent}# fancy={el.get('fancy', 1)!r}: rose style; "
+                   f"labels={el.get('labels', False)!r}: N/E/S/W text")
+    elif kind == "inset":
+        out.append(f"{indent}# region={el.get('region')!r}, "
+                   f"projection={el.get('projection')!r}: inset map; "
+                   f"layers={len(el.get('layers', []))} nested layer(s)")
+    elif kind == "text":
+        out.append(f"{indent}# x={el.get('x')!r}, y={el.get('y')!r}: map coords; "
+                   f"text={el.get('text')!r}; font={el.get('font')!r}; "
+                   f"justify={el.get('justify', 'CM')!r}")
     if kind == "colorbar":
         cpt_lines, cpt_expr = emit_cpt(el.get("cpt", "geo"), el["id"], out, indent)
         out.extend(cpt_lines)
@@ -429,9 +586,24 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None):
             f"region={region!r}, projection={projection!r})")
     elif kind == "legend":
         spec = legend_spec(el)
+        rel = relation_for(el["id"], relations)
+        if rel:
+            side = rel.get("side", "above")
+            default_align = "R" if side in ("above", "below") else "B"
+            align = rel.get("align", default_align).upper()
+            gap = rel.get("gap_cm", 0.0)
+            if isinstance(gap, (list, tuple)):
+                gap = gap[0]
+            pos = (f"_stack_position({el['id']!r}, {rel['b']!r}, "
+                   f"{side!r}, {align!r}, {float(gap):g})")
+            out.append(
+                f"{indent}# placed by relation {rel.get('id', '?')}: "
+                f"{side} of {rel['b']}, align {align}, gap {float(gap):g}cm")
+        else:
+            pos = _pos_expr(el, fw, fh)
         out.append(
             f"{indent}fig.legend(spec=io.StringIO({spec!r}), "
-            f"position={_pos_expr(el, fw, fh)}, "
+            f"position={pos}, "
             f"width={_cm(el['size_cm'][0])!r}, box={el.get('box', True)!r})")
     elif kind == "scalebar":
         length = el.get("length", f"{_g(el['length_km'])}k")
@@ -454,12 +626,74 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None):
             layer = dict(layer)
             layer.setdefault("region", el["region"])
             layer.setdefault("projection", el["projection"])
-            emit_layer(layer, el["region"], el["projection"], out, indent + "    ", base)
+            emit_layer(layer, el["region"], el["projection"], out, indent + "    ",
+                       base, workdir)
     else:
         raise ValueError(f"unsupported element type: {kind}")
 
 
 # --- script assembly -------------------------------------------------------
+
+# Emitted only when plan.relations contains a stacked placement.  It measures
+# the reference element's step PDF (drawings only, so shifted page text does
+# not pollute the bbox) and returns a PyGMT Position.  Keeping this helper in
+# the generated script means the user can see and edit the exact placement rule.
+STACK_HELP = '''
+# --- relation placement (generated from plan.relations) -------------------
+# Each snap() is cumulative.  The drawings in step k minus step k-1 are
+# exactly the element drawn by step k, so we can stack a legend on the actual
+# bbox of an earlier legend instead of guessing its auto height.
+def _step_drawings(pdf_path):
+    import pymupdf
+    page = pymupdf.open(pdf_path)[0]
+    return {tuple(round(v, 1) for v in (d["rect"].x0, d["rect"].y0,
+                                      d["rect"].x1, d["rect"].y1))
+            for d in page.get_drawings()}
+
+
+def _step_bbox(sid):
+    idx = next(i for i, s in enumerate(manifest) if s["id"] == sid)
+    new = _step_drawings(STEPS / manifest[idx]["file"])
+    if idx:
+        new -= _step_drawings(STEPS / manifest[idx - 1]["file"])
+    if not new:
+        raise RuntimeError(f"relation: step {sid!r} produced no drawings")
+    xs0, ys0, xs1, ys1 = zip(*new)
+    return min(xs0), min(ys0), max(xs1), max(ys1)
+
+
+def _stack_position(a, b, side, align, gap):
+    """Place a's aligned edge ``gap`` cm from b's opposite edge.
+
+    side  : above | below | left | right (a relative to b)
+    align : L/C/R for above/below, B/M/T for left/right
+    """
+    bb = _step_bbox(b)
+    # PDF points (top-left origin) -> plotcoords cm (frame lower-left, y up).
+    x0 = bb[0] / 72 * 2.54 - FRAME_LL_CM[0]
+    x1 = bb[2] / 72 * 2.54 - FRAME_LL_CM[0]
+    y0 = (PAGE_H_CM - bb[3] / 72 * 2.54) - FRAME_LL_CM[1]
+    y1 = (PAGE_H_CM - bb[1] / 72 * 2.54) - FRAME_LL_CM[1]
+    if side in ("above", "below"):
+        ax = {"L": x0, "C": (x0 + x1) / 2, "R": x1}[align]
+        if side == "above":
+            ref = (ax, y1 + gap)
+            anchor = {"L": "BL", "C": "BC", "R": "BR"}[align]
+        else:
+            ref = (ax, y0 - gap)
+            anchor = {"L": "TL", "C": "TC", "R": "TR"}[align]
+    else:
+        ay = {"B": y0, "M": (y0 + y1) / 2, "T": y1}[align]
+        if side == "left":
+            ref = (x0 - gap, ay)
+            anchor = {"B": "BR", "M": "MR", "T": "TR"}[align]
+        else:
+            ref = (x1 + gap, ay)
+            anchor = {"B": "BL", "M": "ML", "T": "TL"}[align]
+    print(f"relation: {a} {side} {b}: gap {gap:g}cm, align {align}")
+    return Position(refpoint=ref, cstype="plotcoords", anchor=anchor)
+
+'''
 
 HEADER = '''#!/usr/bin/env python3
 """Generated by gmt_plot-plot/scripts/render_figure.py from plan.json.
@@ -489,6 +723,8 @@ STEPS.mkdir(parents=True, exist_ok=True)
 CPT.mkdir(parents=True, exist_ok=True)
 PLAN = pathlib.Path({plan_path!r})
 PAGE_CM = {page_cm!r}
+PAGE_H_CM = {page_h_cm!r}
+FRAME_LL_CM = {frame_ll_cm!r}   # frame lower-left in page cm
 
 pygmt.config(
 {config_lines}
@@ -520,7 +756,7 @@ def snap(idx, sid, kind):
     fig.savefig(STEPS / name, crop=False)
     manifest.append({{"index": idx, "id": sid, "kind": kind, "file": name}})
 
-'''
+{helpers}'''
 
 
 def build_script(plan, outdir, final_name, plan_path, script_path):
@@ -538,12 +774,18 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     family = plan["figure"].get("cjk_font") or "Helvetica"
     fw, fh = plan["map"]["frame_cm"]
     media, (sx, sy), (pw, ph), (cw, ch) = page_layout(plan, fw, fh)
-    cfg = [f"    PS_MEDIA={media!r},",
+    relations = plan.get("relations") or []
+    needs_stack = any(
+        rel.get("type", "stacked") == "stacked"
+        and any(el.get("id") == rel.get("a") and el.get("type") == "legend"
+                for el in plan.get("elements", []))
+        for rel in relations)
+    cfg = [f"    PS_MEDIA={media!r},  # page: auto = content + 2*page_margin",
            "    MAP_FRAME_TYPE='plain',  # GMT 6.7 defaults to fancy (checkerboard)",
-           f"    FONT_ANNOT_PRIMARY={f'{base}p,{family},black'!r},",
-           f"    FONT_LABEL={f'{base}p,{family},black'!r},",
-           f"    FONT_TITLE={f'{title}p,{family}-Bold,black'!r},",
-           f"    FONT_HEADING={f'{panel}p,{family}-Bold,black'!r},"]
+           f"    FONT_ANNOT_PRIMARY={f'{base}p,{family},black'!r},  # tick annotations",
+           f"    FONT_LABEL={f'{base}p,{family},black'!r},  # axis labels",
+           f"    FONT_TITLE={f'{title}p,{family}-Bold,black'!r},  # map title",
+           f"    FONT_HEADING={f'{panel}p,{family}-Bold,black'!r},  # panel/inset headings"]
 
     body = ["", "# ================================================== layers", ""]
     region = plan["map"]["region"]
@@ -551,7 +793,8 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
 
     idx = 0
     for layer in plan.get("layers", []):
-        emit_layer(layer, region, projection, body, base=plan_path.parent)
+        emit_layer(layer, region, projection, body, base=plan_path.parent,
+                   workdir=outdir)
         idx += 1
         body.append(f"snap({idx}, {layer.get('id', layer['type'])!r}, {layer['type']!r})")
         body.append("")
@@ -575,7 +818,9 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                         "its markers come from a plot layer")
             body.append("")
             continue
-        emit_element(el, region, projection, fw, fh, body, base=plan_path.parent)
+        emit_element(el, region, projection, fw, fh, body,
+                     base=plan_path.parent, relations=relations,
+                     workdir=outdir)
         idx += 1
         body.append(f"snap({idx}, {el['id']!r}, {el['type']!r})")
         body.append("")
@@ -600,7 +845,10 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                            config_lines="\n".join(cfg),
                            frame_cm=f"{fw:g} x {fh:g} cm",
                            page_cm=[round(pw, 2), round(ph, 2)],
+                           page_h_cm=round(ph, 3),
+                           frame_ll_cm=(round(sx, 3), round(sy, 3)),
                            page_note=page_note,
+                           helpers=STACK_HELP if needs_stack else "",
                            xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
     return header + "\n".join(body)
 

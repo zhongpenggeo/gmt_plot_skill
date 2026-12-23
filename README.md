@@ -13,8 +13,9 @@
 
 `gmt_plot` automates geoscience figure production: requirements → `plan.json` (every element's
 anchor, offset, size, font) → rule-based preflight → PyGMT rendering with per-module snapshots →
-geometric measurement of the output PDF (frame, colorbar, legend anchors, font sizes, text overlap,
-text-over-data density). Repairs edit `plan.json` numbers, not pixels.
+geometric measurement of the output PDF (frame, colorbar, legend anchors, declared element
+relations, legend internals, font sizes, text overlap, text-over-data density). Repairs edit
+`plan.json` numbers, not pixels. Categorical OGR/GMT polygons get their own audited layer type.
 
 ### Skill Architecture
 
@@ -74,7 +75,8 @@ gmt_plot_skill/
 │   │   ├── scripts/{preflight.py, render_plan.py, extract_style.py}
 │   │   └── references/{layout-guide.md, plan.example.json, plan-examples/}
 │   ├── gmt_plot-download/references/datasets.md
-│   ├── gmt_plot-plot/scripts/render_figure.py   # plan.json → PyGMT, snapshots
+│   ├── gmt_plot-plot/scripts/{render_figure.py, ogr_gmt.py}
+│   │   └── references/categorical-ogr-gmt.md
 │   ├── gmt_plot-verify/scripts/measure.py       # PDF → defects.json
 │   ├── gmt_plot-polish/agents/gmt-diagnose.md
 │   └── gmt_plot-compare/            # Deprecated (vision model)
@@ -118,13 +120,19 @@ The PDF is treated as a structured document, not a picture:
    (bbox/path/type) and raster images (bbox). All are converted to frame coordinates in cm with the
    origin at the frame's lower-left.
 3. **Geometric assertions.** G1 page size, G2 frame size, G3 colorbar bbox, G4 anchor corner of
-   legend/scalebar/north-arrow/inset, G5 element sizes, T1 font sizes, T2 text overlap, and D1
-   (text covering the densest 20 % of an 8×8 ink grid over the frame). The generated config also
-   forces `MAP_FRAME_TYPE="plain"`; GMT 6.7's default `fancy` draws a checkerboard frame on
-   rectangular projections. Plans containing CJK figure text must declare `cjk_ready` + `cjk_font`
-   (preflight R16), or use English labels.
-4. **Contract.** FAIL means geometry contradicts `plan.json` and must be fixed; WARN means suspicious
-   or auto-sized and is reported to the user. Only 0 FAIL may ship.
+   legend/scalebar/north-arrow/inset, G5 element sizes, G6 declared element relations
+   (`relations`/`acceptance`: measured gap and alignment between two element steps), T1 font sizes,
+   T2 text overlap, T3 legend internals (children outside the frame, text over swatches, swatch
+   overlap, row pitch), and D1 (text covering the densest 20 % of an 8×8 ink grid over the frame).
+   The generated config also forces `MAP_FRAME_TYPE="plain"`; GMT 6.7's default `fancy` draws a
+   checkerboard frame on rectangular projections. Plans containing CJK figure text must declare
+   `cjk_ready` + `cjk_font` (preflight R16), or use English labels.
+4. **Contract.** FAIL means the figure is unusable or contradicts a declared contract; WARN means a
+   style/journal deviation or an auto-sized value. Preflight demotes style rules (legend 3–5 cm,
+   colorbar thickness, font ratios, corner conventions, margins) to WARN; only physical errors,
+   undeclared element overlaps, bad relations and broken page contracts stay FAIL. A deliberate
+   10.5 cm legend is therefore accepted with a WARN, not rejected. Only 0 FAIL may ship; `--strict`
+   promotes WARN to exit 1 when a project wants that gate.
 5. **Adjustment loop.** `preview.py` (run automatically after rendering) rasterises the snapshots
    into `build/preview/`: a contact sheet plus one diff per step (previous step faded grey, new ink
    red). Every module-level defect in `defects.json` carries `step` and `diff` paths relative to
@@ -138,7 +146,10 @@ Full algorithm, tolerances and known limits: see the 中文 section **实现原�
 The script is standalone — `python build/gmt_plot.py` reproduces the figure (writing `out.pdf`,
 `manifest.json` and `steps/` itself) with no dependency on the skill. Automatic layout is never
 perfect, so the intended hand-off is: read the generated code (one commented block per layer and
-element), copy it (`cp build/gmt_plot.py gmt_plot_hand.py`), and tweak it. Re-running the renderer
+element, with every parameter and value explained — anchor semantics, offset sign, size units,
+colours, font sizes, CPT range), copy it (`cp build/gmt_plot.py gmt_plot_hand.py`), and tweak it.
+The comments are part of the deliverable, not decoration: users should not need `plan.json` to
+understand what a value does. Re-running the renderer
 overwrites `build/gmt_plot.py`, so record any hand edit that is meant to persist — either back-port it
 to `plan.json` or add a renderer branch — otherwise the next run silently drops it. After running a
 hand-edited copy, re-run `preview.py --manifest build/manifest.json` to refresh the step diffs.
@@ -178,7 +189,8 @@ dropped. For gaps:
 
 `gmt_plot` 自动化地学图件生产：需求 → `plan.json`（每个元素的锚点、偏移、尺寸、字号）→
 规则化 preflight → PyGMT 渲染（逐模块快照）→ 对输出 PDF 做几何测量（图框、色标、图例锚点、
-字号、文字重叠、文字压数据）。修改落在 plan.json 的数值上，而不是在图上挪像素。
+声明的元素关系、图例内部布局、字号、文字重叠、文字压数据）。修改落在 plan.json 的数值上，
+而不是在图上挪像素。分类多边形（OGR/GMT）有独立的审计图层类型。
 
 ### 技能架构
 
@@ -238,7 +250,8 @@ gmt_plot_skill/
 │   │   ├── scripts/{preflight.py, render_plan.py, extract_style.py}
 │   │   └── references/{layout-guide.md, plan.example.json, plan-examples/}
 │   ├── gmt_plot-download/references/datasets.md
-│   ├── gmt_plot-plot/scripts/render_figure.py   # plan.json → PyGMT，带快照
+│   ├── gmt_plot-plot/scripts/{render_figure.py, ogr_gmt.py}
+│   │   └── references/categorical-ogr-gmt.md
 │   ├── gmt_plot-verify/scripts/measure.py       # PDF → defects.json
 │   ├── gmt_plot-polish/agents/gmt-diagnose.md
 │   └── gmt_plot-compare/            # 已停用（视觉模型）
@@ -289,8 +302,13 @@ python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py --list-support
 python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --check --strict
 ```
 
-未知字段现在会打印 `WARN ... unknown key`（`--strict` 下退出 1），不再静默丢弃。缺口分两类：
+未知字段现在会打印 `WARN ... unknown key`（`--strict` 下退出 1），不再静默丢弃。缺口分三类：
 
+- **分类多边形（OGR/GMT）**：用 `{"type":"categorical", "data":"...", "cpt":"...",
+  "category_field":"GEN_GLG"}`。渲染器先审计 `@D` 属性归属（属于前一个 `>` 环，后续环继承），
+  再把每个环转成 `> -G r/g/b` 分段；分类缺失可用 `cpt_aliases` 映射，找不到的环用
+  `missing_colour` 兜底。审计可单独跑 `ogr_gmt.py --cpt ... --json ...`，详见
+  `gmt_plot-plot/references/categorical-ogr-gmt.md`。
 - **单个图层/参数**：在 `plan.json` 的 `layers` 里写 `raw` 图层，`code` 原样进入生成脚本并照常
   `snap()`；它不参与几何测量（preflight R17 WARN），交付时要说明。
 - **整张复合图**：复制 `gmt_plot-plot/references/handwritten_skeleton.py` 为
@@ -306,7 +324,7 @@ python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --check 
 
 ```
 plan.json
-   │  preflight.py     纯算术，不碰 GMT：R1–R17 几何/字号/占用格/页面/中文预检/raw 提示
+   │  preflight.py     纯算术，不碰 GMT：R1–R19 几何/字号/占用格/页面/中文预检/raw 提示/relations 契约
    ▼
 render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
    │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
@@ -397,14 +415,29 @@ for el in plan["elements"]:
 | G5 | 图例宽、插图/指北针宽高 | `size_cm` | 0.25cm | FAIL | 渲染器显式设定的尺寸 |
 | G5 | 图例高 | `size_cm` 估算 | 0.5cm 或 25% | WARN | GMT 自己定高，plan 只是估值 |
 | G5 | 比例尺长度 | `length_km` / `span_km` | 10% | WARN | `span_km` 不准时误报 |
+| G6 | 元素关系（对齐/堆叠间隙） | `relations` / `acceptance` | 0.15cm（可调） | FAIL | 只量矢量 bbox，不含文本；由 relation 定位的元素跳过 G4 |
 | T1 | 字号 | `base_font_pt` / `title_pt` / `panel_label_pt` | 20% | WARN | 允许 plan 声明的标题字号 |
 | T2 | 文字两两重叠 | 无 | 面积 2pt² | FAIL | 只测最终版面 |
+| T3 | 图例内部：越界/文字压色块/色块互压 | 图例 step 自身矢量 | 面积 2pt² | FAIL | 按步+规则聚合成一条 |
+| T3 | 图例行距 | 实测色块高度 | — | WARN | 行距 < 最大色块高度时提示 |
 | D1 | 文字压高密度数据 | 8×8 墨迹网格 | 见下 | WARN | 只测独立 text 元素 |
 
 G4 只比较**渲染器能精确控制的坐标轴**：`CTRL_SIZE` 声明每个元素哪些边是显式尺寸。
 例如图例只控制宽度，那么只有宽方向（anchor 在 L/R）才做 FAIL 级比较，高度不判；
 比例尺两个方向都不由 plan 定，只靠 `span_km` 折算给 WARN。
 比例尺测量前会丢掉最大的那个矩形——GMT 给比例尺画的框比尺身大一圈。
+
+**元素关系（G6）**：两个元素需要紧贴/堆叠时，在 plan 里写
+`relations: [{id, a, b, type:"stacked", side:"above", align:"R", gap_cm:[0.05,0.15]}]`，
+`a` 排在 `b` 之后。渲染器生成 `_stack_position(...)`，运行时先量 `b` 的实际 bbox 再放 `a`；
+measure 用两个元素各自 step 的**矢量 bbox**（不含文本，避免页面标注平移污染）量间隙与对齐。
+`acceptance: [{id, text, check:{type:"relation", ref:"..."}}]` 把用户要求逐条挂到关系上，
+失败的缺陷会带 `acceptance` id。声明过的元素对不再按 R5“未声明重叠”报 FAIL。
+
+**FAIL/WARN 的边界**：FAIL 只表示“画不出来/用不了/违反已声明契约”（页面、图框、越界、
+未声明重叠、relation 非法、色标缺 label、中文未声明字体）；图例 3–5cm、色标厚度、字号比例、
+四角惯例、贴框裕度、比例尺占比等**版式风格一律 WARN**。用户要求 10.5cm 图例时照写，
+不要为了消 WARN 改小，更不要因此交 `plan: null`。
 
 #### 6. D1：文字压数据
 

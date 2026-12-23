@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R17, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R19, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
     python preflight.py plan.json [--json report.json] [--strict]
@@ -39,24 +39,34 @@ plan.json 的最小结构（单位：cm / pt）
 元素的同名点放在该处，再加 offset_cm（正 = 右/上）。因此**往图框内侧放就用负偏移**，
 色标这类放在框外的元素用正的水平偏移。
 
+Severity policy（这是契约检查器，不是美术指导）
+  FAIL  输出会错/不可用，或 plan 明确声明的契约被违反。
+  WARN  期刊/版式惯例；--strict 时才升为失败。
+
 规则（阈值来自 references/layout-guide.md 与期刊制图惯例）
-  R1  色标长边 = 图框对应边 × 0.60~0.80
-  R2  色标短边（厚度）0.25~0.45 cm，标准 0.30
-  R3  色标与图框的净距 >= max(0.3, 0.03×短边, 标注高+0.15)；< 0.5 记 WARN
-  R4  图例宽 3.0~5.0 cm，高 <= 0.30×图框高
-  R5  图例/比例尺/指北针/插图锚点互不相同，且两两 bbox 不相交
-  R6  比例尺长度 = 图幅跨度 × 0.25~0.35，且为 1/2/5 × 10^n
-  R7  指北针 0.8~2.0 cm；斜轴/极射投影必须开
-  R8  插图面积 = 图框面积 × 0.08~0.15
-  R9  框内元素四边距图框 >= max(0.3, 0.02×短边)；框外元素不得压框
-  R10 字号 base ∈ [6.5,10] pt 且 base/图宽 ∈ [0.40,0.80] pt/cm
-  R11 标题 1.2~1.4×base；面板标签 >= 1.3×base 且加粗
-  R12 点/方块符号 <= 0.35 cm，箭头 <= 0.6 cm，单类覆盖 <= 5% 图框面积
-  R13 元素占用格必须落在空白格里
-  R14 每个色标必须有标签；不同 CPT <= 2；有颜色映射图层就必须有色标
-  R15 页面只能是 auto/A4/letter；auto 的 page_margin_cm ∈ [0.2, 3]
-  R16 含中文文本时必须声明 figure.cjk_ready=true 和 figure.cjk_font
+  R1  色标长边 = 图框对应边 × 0.60~0.80                 [WARN]
+  R2  色标短边（厚度）0.25~0.45 cm，标准 0.30            [WARN]
+  R3  色标与图框净距推荐 >= 0.5cm；压框仍由 R9 判 FAIL
+  R4  图例必须放得下（FAIL）；宽 3.0~5.0cm、高 <= 30% 图框高 [WARN]
+  R5  无关系的元素不得 bbox 相交（FAIL）；同锚点 [WARN]；
+      有 relations 声明的相贴/同锚点允许
+  R6  比例尺长度 = 图幅跨度 × 0.25~0.35，且为 1/2/5 × 10^n   [WARN]
+  R7  指北针 0.8~2.0 cm [WARN]；斜轴/极射投影必须开 [FAIL]
+  R8  插图面积 = 图框面积 × 0.08~0.15                   [WARN]
+  R9  元素越出图框/压框 FAIL；框内推荐边距 [WARN]；框外元素不得贴框
+  R10 字号 base ∈ [6.5,10] pt 且 base/图宽 ∈ [0.40,0.80] pt/cm [WARN]
+  R11 标题 1.2~1.4×base；面板标签 >= 1.3×base 且加粗      [WARN]
+  R12 点/方块符号 <= 0.35 cm，箭头 <= 0.6 cm，覆盖 <= 5%   [WARN]
+  R13 元素占用格必须落在空白格里                          [FAIL]
+  R14 每个色标必须有标签/有颜色映射图层必须有色标 [FAIL]；
+      不同 CPT <= 2                                      [WARN]
+  R15 页面只能是 auto/A4/letter；auto 的 page_margin_cm ∈ [0.2, 3] [FAIL]
+  R16 含中文文本时必须声明 figure.cjk_ready=true 和 figure.cjk_font [FAIL]
   R17 raw 图层不可几何测量（WARN；渲染器原样输出，稳定后应补结构化分支）
+  R18 relations 结构合法；元素存在且 a 排在 b 之后；
+      尺寸可算时校验 gap/对齐（图例高度自适应时留到 measure G6）
+  R19 acceptance 只能引用已实现的 check（relation / containment），
+      且引用的 relation/元素必须存在
 """
 import argparse
 import json
@@ -144,6 +154,187 @@ def nice_number(v):
     return any(abs(mant - m) < 1e-6 for m in (1.0, 2.0, 5.0))
 
 
+# ---------------------------------------------------------------- relations
+REL_TYPES = {"stacked", "aligned"}
+REL_SIDES = {"above", "below", "left", "right"}
+REL_ALIGN = {"L", "C", "R", "T", "M", "B"}
+
+
+def relation_id(rel, i):
+    return rel.get("id") or f"rel{i}"
+
+
+def gap_range(rel):
+    """Return (min, max, tolerance) in cm.  A scalar gap is a target ± tol."""
+    tol = float(rel.get("tolerance_cm", 0.15))
+    gap = rel.get("gap_cm", 0.0)
+    if isinstance(gap, (int, float)):
+        return float(gap) - tol, float(gap) + tol, tol
+    if isinstance(gap, (list, tuple)) and len(gap) == 2:
+        return float(gap[0]), float(gap[1]), tol
+    return None, None, tol
+
+
+def relation_gap(a, b, side):
+    """Gap in cm between bbox a and bbox b; positive = separated."""
+    if side == "above":
+        return a[1] - b[3]
+    if side == "below":
+        return b[1] - a[3]
+    if side == "left":
+        return b[0] - a[2]
+    return a[0] - b[2]              # right
+
+
+def relation_align_delta(a, b, align):
+    if align == "L":
+        return a[0] - b[0]
+    if align == "R":
+        return a[2] - b[2]
+    if align == "C":
+        return (a[0] + a[2]) / 2 - (b[0] + b[2]) / 2
+    if align == "B":
+        return a[1] - b[1]
+    if align == "T":
+        return a[3] - b[3]
+    if align == "M":
+        return (a[1] + a[3]) / 2 - (b[1] + b[3]) / 2
+    return None
+
+
+def validate_relations(plan, enabled_ids, order, frame):
+    """R18: schema + ordering + arithmetic where sizes are trustworthy."""
+    r = Report()
+    relations = plan.get("relations", [])
+    if relations is None:
+        relations = []
+    if not isinstance(relations, list):
+        r.add("FAIL", "R18", None, "plan.relations 必须是列表", "[]", type(relations).__name__)
+        return r
+    fw, fh = frame if frame else (None, None)
+    seen_ids = set()
+    for i, rel in enumerate(relations):
+        rid = relation_id(rel, i)
+        if rid in seen_ids:
+            r.add("FAIL", "R18", rid, "relation id 重复", "唯一 id", rid)
+        seen_ids.add(rid)
+        if not isinstance(rel, dict):
+            r.add("FAIL", "R18", rid, "relation 必须是对象", "dict", type(rel).__name__)
+            continue
+        kind = rel.get("type", "stacked")
+        a, b = rel.get("a"), rel.get("b")
+        if kind not in REL_TYPES:
+            r.add("FAIL", "R18", rid, f"未知 relation.type={kind!r}",
+                  " / ".join(sorted(REL_TYPES)), kind)
+            continue
+        if not a or not b:
+            r.add("FAIL", "R18", rid, "relation 缺少 a 或 b", "元素 id", None)
+            continue
+        if a == b:
+            r.add("FAIL", "R18", rid, "relation.a 与 relation.b 相同", "两个不同元素", a)
+            continue
+        missing = [x for x in (a, b) if x not in enabled_ids]
+        if missing:
+            r.add("FAIL", "R18", rid, f"relation 引用未启用/不存在的元素 {missing}",
+                  "elements 中 on=true 的 id", missing)
+            continue
+        if kind == "stacked":
+            side = rel.get("side")
+            if side not in REL_SIDES:
+                r.add("FAIL", "R18", rid, f"stacked 需要 side ∈ {sorted(REL_SIDES)}",
+                      "above/below/left/right", side)
+                continue
+            lo, hi, _ = gap_range(rel)
+            if lo is None:
+                r.add("FAIL", "R18", rid, "gap_cm 必须是数字或 [min,max]", "0 或 [0,0.15]",
+                      rel.get("gap_cm"))
+                continue
+        else:
+            lo = hi = None
+        align = rel.get("align")
+        if align and align not in REL_ALIGN:
+            r.add("FAIL", "R18", rid, f"未知 align={align!r}", "L/C/R/T/M/B", align)
+            continue
+        # a must be drawn after b for renderer-side placement.
+        ia = order.index(a) if a in order else -1
+        ib = order.index(b) if b in order else -1
+        if ia < ib:
+            r.add("FAIL", "R18", rid, f"{a} 必须排在 {b} 之后（渲染时才能量到 b 的 bbox）",
+                  "elements 顺序 b -> a", [b, a])
+            continue
+    return r
+
+
+def validate_acceptance(plan, relations, enabled_ids):
+    """R19: acceptance items must point at a check the verifier implements."""
+    r = Report()
+    items = plan.get("acceptance", [])
+    if items is None:
+        items = []
+    if not isinstance(items, list):
+        r.add("FAIL", "R19", None, "plan.acceptance 必须是列表", "[]", type(items).__name__)
+        return r
+    rel_ids = {relation_id(rel, i) for i, rel in enumerate(relations or [])}
+    seen = set()
+    for i, item in enumerate(items):
+        aid = item.get("id") or f"A{i}"
+        if aid in seen:
+            r.add("FAIL", "R19", aid, "acceptance id 重复", "唯一 id", aid)
+        seen.add(aid)
+        check = item.get("check") or {}
+        ctype = check.get("type")
+        if ctype == "relation":
+            ref = check.get("ref")
+            if ref not in rel_ids:
+                r.add("FAIL", "R19", aid, f"acceptance 引用了不存在的 relation {ref!r}",
+                      sorted(rel_ids), ref)
+        elif ctype == "containment":
+            missing = [x for x in check.get("elements", []) if x not in enabled_ids]
+            if missing:
+                r.add("FAIL", "R19", aid, f"containment 引用未启用/不存在的元素 {missing}",
+                      "on=true 的 element id", missing)
+        else:
+            r.add("FAIL", "R19", aid, f"未知 acceptance.check.type={ctype!r}",
+                  "relation / containment", ctype)
+    return r
+
+
+def check_relation_geometry(relations, bboxes, enabled, r):
+    """R18 arithmetic for relations whose bboxes are explicit estimates."""
+    by_id = {e.get("id"): e for e in enabled}
+    for i, rel in enumerate(relations or []):
+        rid = relation_id(rel, i)
+        a, b = rel.get("a"), rel.get("b")
+        if a not in bboxes or b not in bboxes:
+            continue
+        kind = rel.get("type", "stacked")
+        align = rel.get("align")
+        tol = float(rel.get("tolerance_cm", 0.15))
+        if align:
+            delta = relation_align_delta(bboxes[a], bboxes[b], align)
+            if delta is not None and abs(delta) > tol:
+                r.add("WARN", "R18", rid,
+                      f"{a} 与 {b} 的 {align} 对齐偏差 {delta:+.2f}cm（尺寸为估算值）",
+                      f"|Δ| <= {tol:.2f}cm", round(delta, 2))
+        if kind != "stacked":
+            continue
+        side = rel.get("side")
+        # Legend height is GMT's, not the plan's; a pre-render FAIL would be
+        # a guess.  Leave vertical stacking to measure.py G6.
+        if side in ("above", "below") and (
+                by_id.get(a, {}).get("type") == "legend"
+                or by_id.get(b, {}).get("type") == "legend"):
+            continue
+        gap = relation_gap(bboxes[a], bboxes[b], side)
+        lo, hi, _ = gap_range(rel)
+        if lo is None:
+            continue
+        if not (lo - 1e-6 <= gap <= hi + 1e-6):
+            r.add("WARN", "R18", rid,
+                  f"{a} 在 {b} 的 {side} 侧，间隙 {gap:.2f}cm（尺寸为估算值）",
+                  f"{lo:.2f}–{hi:.2f}cm", round(gap, 2))
+
+
 def run(plan):
     r = Report()
     fig = plan.get("figure", {})
@@ -184,9 +375,17 @@ def run(plan):
                   "raw 图层按原样输出，不参与几何测量（G3/G4/D1 不检查）",
                   "优先用结构化图层；稳定后补渲染器分支", None)
 
+    # ---- R18/R19 relation + acceptance schema ----------------------------
+    enabled_ids = [e.get("id") for e in els]
+    order = [e.get("id") for e in plan.get("elements", []) if e.get("on", True)]
+    frame = m.get("frame_cm") or []
+    rel_report = validate_relations(plan, enabled_ids, order,
+                                    tuple(frame) if len(frame) == 2 else None)
+    r.items.extend(rel_report.items)
+    r.items.extend(validate_acceptance(plan, plan.get("relations"), enabled_ids).items)
+
     width = fig.get("width_cm")
     base = fig.get("base_font_pt")
-    frame = m.get("frame_cm") or []
     if len(frame) != 2 or not all(isinstance(v, (int, float)) and v > 0 for v in frame):
         r.add("WARN", "R0", None,
               "map.frame_cm 未声明或非法，所有依赖图框尺寸的规则（R1-R9,R12）被跳过",
@@ -203,23 +402,23 @@ def run(plan):
     else:
         base = float(base)
         if not 6.5 <= base <= 10:
-            r.add("FAIL", "R10", None, f"基础字号 {base:g}pt 超出 [6.5, 10]pt",
-                  "6.5–10 pt", base)
+            r.add("WARN", "R10", None, f"基础字号 {base:g}pt 超出 [6.5, 10]pt",
+                  "6.5–10 pt（版式惯例）", base)
         if width:
             ratio = base / float(width)
             if not 0.40 <= ratio <= 0.80:
-                r.add("FAIL", "R10", None,
+                r.add("WARN", "R10", None,
                       f"字号/图宽 = {ratio:.2f} pt/cm，超出 [0.40, 0.80]",
                       "0.40–0.80 pt/cm（8pt/16cm ≈ 0.50）", round(ratio, 2))
         if fig.get("title_pt") is not None:
             tr = float(fig["title_pt"]) / base
             if not 1.2 <= tr <= 1.4:
-                r.add("FAIL", "R11", None, f"标题/正文 = {tr:.2f}，超出 [1.2, 1.4]",
-                      "1.2–1.4×", round(tr, 2))
+                r.add("WARN", "R11", None, f"标题/正文 = {tr:.2f}，超出 [1.2, 1.4]",
+                      "1.2–1.4×（版式惯例）", round(tr, 2))
         if fig.get("panel_label_pt") is not None:
             pr = float(fig["panel_label_pt"]) / base
             if pr < 1.3:
-                r.add("FAIL", "R11", None, f"面板标签/正文 = {pr:.2f}，低于 1.3",
+                r.add("WARN", "R11", None, f"面板标签/正文 = {pr:.2f}，低于 1.3",
                       ">= 1.3×（出版级常用 1.3–1.6×）", round(pr, 2))
             if fig.get("panel_label_bold") is False:
                 r.add("WARN", "R11", None, "面板标签未加粗", "加粗", "normal")
@@ -246,11 +445,11 @@ def run(plan):
             ref = fh if vertical else fw
             ratio = long_dim / ref
             if not 0.60 <= ratio <= 0.80:
-                r.add("FAIL", "R1", eid,
+                r.add("WARN", "R1", eid,
                       f"色标长边 {long_dim:.2f}cm = 图框 {'高' if vertical else '宽'}的 {ratio:.0%}",
-                      "60–80%", f"{ratio:.0%}")
+                      "60–80%（版式惯例）", f"{ratio:.0%}")
             if not 0.25 <= thick <= 0.45:
-                r.add("FAIL", "R2", eid, f"色标厚度 {thick:.2f}cm 超出 [0.25, 0.45]",
+                r.add("WARN", "R2", eid, f"色标厚度 {thick:.2f}cm 超出 [0.25, 0.45]",
                       "0.30cm（宽图 0.40cm）", round(thick, 2))
             elif abs(thick - (0.40 if (width and float(width) > 18) else 0.30)) > 0.01:
                 r.add("WARN", "R2", eid, f"色标厚度 {thick:.2f}cm 偏离标准值",
@@ -270,8 +469,8 @@ def run(plan):
             if gap <= 0:
                 r.add("FAIL", "R9", eid, "色标压在图框上", f">= {need:.2f}cm 净距", f"{gap:.2f}cm")
             elif gap < need:
-                r.add("FAIL", "R3", eid,
-                      f"色标与图框净距 {gap:.2f}cm 小于所需 {need:.2f}cm"
+                r.add("WARN", "R3", eid,
+                      f"色标与图框净距 {gap:.2f}cm 小于推荐值 {need:.2f}cm"
                       f"（含标注高 {ann_h:.2f}cm）",
                       f">= {need:.2f}cm（推荐 0.5–1.0）", round(gap, 2))
             elif gap < 0.5:
@@ -283,12 +482,19 @@ def run(plan):
 
         elif etype == "legend" and bbox:
             w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+            # Hard contract: the legend must fit in the usable frame area.
+            avail_w, avail_h = fw - 2 * margin, fh - 2 * margin
+            if w > avail_w + 1e-6 or h > avail_h + 1e-6:
+                r.add("FAIL", "R4", eid,
+                      f"图例 {w:.2f}x{h:.2f}cm 超过图框可用区 {avail_w:.2f}x{avail_h:.2f}cm",
+                      f"<= {avail_w:.2f} x {avail_h:.2f}cm", [round(w, 2), round(h, 2)])
+            # Style only: a user may deliberately choose a 10.5cm legend.
             if not 3.0 <= w <= 5.0:
-                r.add("FAIL", "R4", eid, f"图例宽 {w:.2f}cm 超出 [3.0, 5.0]",
-                      "3.0–5.0cm", round(w, 2))
+                r.add("WARN", "R4", eid, f"图例宽 {w:.2f}cm 不在 3.0–5.0cm",
+                      "3.0–5.0cm（版式惯例）", round(w, 2))
             if h > 0.30 * fh:
-                r.add("FAIL", "R4", eid, f"图例高 {h:.2f}cm 超过图框高 30%",
-                      f"<= {0.30 * fh:.2f}cm", round(h, 2))
+                r.add("WARN", "R4", eid, f"图例高 {h:.2f}cm 超过图框高 30%",
+                      f"<= {0.30 * fh:.2f}cm（版式惯例）", round(h, 2))
 
         elif etype == "scalebar":
             km, span = el.get("length_km"), m.get("span_km")
@@ -298,58 +504,69 @@ def run(plan):
                 # because some spans have no nice number inside it at all
                 # (span 2224 km: 500 km = 22%, 1000 km = 45%).
                 if not 0.20 <= ratio <= 0.40:
-                    r.add("FAIL", "R6", eid,
+                    r.add("WARN", "R6", eid,
                           f"比例尺 {km}km 占图幅跨度 {span}km 的 {ratio:.0%}",
-                          "20–40%", f"{ratio:.0%}")
+                          "20–40%（版式惯例）", f"{ratio:.0%}")
                 elif not 0.25 <= ratio <= 0.35:
                     r.add("WARN", "R6", eid,
                           f"比例尺 {km}km 占图幅跨度 {span}km 的 {ratio:.0%}，不在 25–35%",
                           "25–35%", f"{ratio:.0%}")
                 if not nice_number(float(km)):
-                    r.add("FAIL", "R6", eid, f"比例尺 {km}km 不是 1/2/5×10^n",
-                          "取整到 1/2/5", km)
+                    r.add("WARN", "R6", eid, f"比例尺 {km}km 不是 1/2/5×10^n",
+                          "取整到 1/2/5（版式惯例）", km)
             else:
                 r.add("WARN", "R6", eid, "缺少 length_km 或 map.span_km，比例尺长度无法校验")
 
         elif etype == "northarrow" and bbox:
             size = max(bbox[2] - bbox[0], bbox[3] - bbox[1])
             if not 0.8 <= size <= 2.0:
-                r.add("FAIL", "R7", eid, f"指北针 {size:.2f}cm 超出 [0.8, 2.0]",
-                      "0.8–2.0cm", round(size, 2))
+                r.add("WARN", "R7", eid, f"指北针 {size:.2f}cm 超出 [0.8, 2.0]",
+                      "0.8–2.0cm（版式惯例）", round(size, 2))
 
         elif etype == "inset" and bbox:
             area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
             ratio = area / (fw * fh)
             if not 0.08 <= ratio <= 0.15:
-                r.add("FAIL", "R8", eid, f"插图占图框面积 {ratio:.1%}，超出 [8%, 15%]",
-                      "8–15%", f"{ratio:.1%}")
+                r.add("WARN", "R8", eid, f"插图占图框面积 {ratio:.1%}，超出 [8%, 15%]",
+                      "8–15%（版式惯例）", f"{ratio:.1%}")
 
         elif etype == "symbol":
             size = el.get("size_cm")
             limit = 0.6 if el.get("kind") in ("arrow", "vector") else 0.35
             if isinstance(size, (int, float)) and size > limit:
-                r.add("FAIL", "R12", eid, f"符号 {size:g}cm 超过 {limit:g}cm",
-                      f"<= {limit:g}cm", size)
+                r.add("WARN", "R12", eid, f"符号 {size:g}cm 超过 {limit:g}cm",
+                      f"<= {limit:g}cm（版式惯例）", size)
             cov = el.get("coverage_frac")
             if isinstance(cov, (int, float)) and cov > 0.05:
-                r.add("FAIL", "R12", eid, f"符号覆盖 {cov:.1%} 图框面积，超过 5%",
-                      "<= 5%", f"{cov:.1%}")
+                r.add("WARN", "R12", eid, f"符号覆盖 {cov:.1%} 图框面积，超过 5%",
+                      "<= 5%（版式惯例）", f"{cov:.1%}")
 
     # ---- R5 anchors / overlap -------------------------------------------
+    # A declared relation is permission to touch/stack; two unrelated elements
+    # overlapping is still a hard error.
+    related = {frozenset((rel.get("a"), rel.get("b")))
+               for rel in (plan.get("relations") or [])}
     inside = [e for e in els if e.get("type") in INSIDE_TYPES and e.get("id") in bboxes]
     seen = {}
     for el in inside:
         anchor = el.get("anchor")
         if anchor in seen:
-            r.add("FAIL", "R5", el.get("id"),
-                  f"与 {seen[anchor]} 使用同一锚点 {anchor}", "四角互斥", anchor)
+            r.add("WARN", "R5", el.get("id"),
+                  f"与 {seen[anchor]} 使用同一锚点 {anchor}（若为堆叠请声明 relations）",
+                  "不同锚点（版式惯例）", anchor)
         seen[anchor] = el.get("id")
     for i, a in enumerate(inside):
         for b in inside[i + 1:]:
+            pair = frozenset((a["id"], b["id"]))
+            if pair in related:
+                continue
             if intersects(bboxes[a["id"]], bboxes[b["id"]], tol=0.05):
                 r.add("FAIL", "R5", a.get("id"),
-                      f"与 {b.get('id')} 的包围盒相交", "互不重叠",
+                      f"与 {b.get('id')} 的包围盒相交（未声明 relation）", "互不重叠",
                       [round(v, 2) for v in bboxes[a["id"]]])
+
+    # ---- R18 relation arithmetic (explicit sizes only) -------------------
+    check_relation_geometry(plan.get("relations") or [], bboxes, els, r)
 
     # ---- R9 inside margins ----------------------------------------------
     for el in inside:
@@ -361,6 +578,11 @@ def run(plan):
                 r.add("FAIL", "R9", el["id"],
                       f"框外元素贴框/压框：间隙 {gap:.2f}cm", ">= 0.20cm", round(gap, 2))
             continue
+        if x0 < -1e-9 or y0 < -1e-9 or x1 > fw + 1e-9 or y1 > fh + 1e-9:
+            r.add("FAIL", "R9", el["id"],
+                  f"元素越出图框：bbox=({x0:.2f},{y0:.2f},{x1:.2f},{y1:.2f})",
+                  f"0..{fw:.2f} x 0..{fh:.2f}", None)
+            continue
         bad = []
         if x0 < margin - 1e-9:
             bad.append(f"左边距 {x0:.2f}cm")
@@ -371,8 +593,8 @@ def run(plan):
         if y1 > fh - margin + 1e-9:
             bad.append(f"上边距 {fh - y1:.2f}cm")
         if bad:
-            r.add("FAIL", "R9", el["id"],
-                  "元素贴框/出框：" + "，".join(bad), f"各边 >= {margin:.2f}cm")
+            r.add("WARN", "R9", el["id"],
+                  "元素贴近图框：" + "，".join(bad), f"推荐各边 >= {margin:.2f}cm")
 
     # ---- R7 oblique projection ------------------------------------------
     if m.get("oblique") and not any(e.get("type") == "northarrow" for e in els):
@@ -405,9 +627,13 @@ def run(plan):
 
     cpts = {cpt_key(e.get("cpt")) for e in bars if e.get("cpt")}
     if len(cpts) > 2:
-        r.add("FAIL", "R14", None, f"图中 {len(cpts)} 个不同 CPT", "<= 2", sorted(cpts))
-    if (m.get("color_layers") or 0) > 0 and not bars:
-        r.add("FAIL", "R14", None, "有颜色映射图层却没有色标", "至少 1 个 colorbar", 0)
+        r.add("WARN", "R14", None, f"图中 {len(cpts)} 个不同 CPT", "<= 2（版式惯例）",
+              sorted(cpts))
+    has_legend_key = any(e.get("type") == "legend" and e.get("items") for e in els)
+    if (m.get("color_layers") or 0) > 0 and not bars and not has_legend_key:
+        r.add("FAIL", "R14", None,
+              "有颜色映射图层却没有色标/分类图例",
+              "至少 1 个 colorbar，或带 items 的 legend", 0)
 
     return r
 

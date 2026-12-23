@@ -52,7 +52,14 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
   - `plot` 图层不写 `style` 就是画线；**不要写 `style: ""`**，空字符串会发出空 `-S`，GMT 静默不画
   - frame 列表里的 `+t/+s/...` 修饰必须**并入某个轴项**（`["af", "WSne+t标题"]`）。单独写成 `"+t标题"` 时 PyGMT 会把它拆成独立的一次 `-B`，GMT 直接拒绝整条边框（`Offending option -BWSne`）；渲染器的 `normalize_frame` 会兜底合并，但手写代码时要自己注意
   - 一次 basemap 里传两个 `-B`（如 `af` + `WSne`）可能把图框描两遍，两圈线相距约 0.1cm；measure 会在近等面积候选里取内圈，不要被外圈多出的 0.2cm 吓到
-- 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw；element：colorbar / legend / scalebar / northarrow / inset / text
+- 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw / categorical；
+  element：colorbar / legend / scalebar / northarrow / inset / text
+- **生成脚本是给用户手改的**：每个图层/元素上方都有注释，逐项说明 anchor、offset_cm、
+  size_cm、颜色、字号、CPT 等参数的含义和正负方向；不要为了"代码干净"删掉这些注释，
+  它们就是修改说明书。`legend` 的每个 item 也会逐行列出 symbol/size/fill/pen/text。
+- `legend` 元素若在 plan 的 `relations` 里被声明为某个图例的上/下/左/右侧，渲染器会生成
+  `_stack_position(...)`：运行时先量参考图例的实际 bbox 再定位，而不是按 `anchor/offset_cm`
+  硬放。GMT 图例高度自适应，堆叠时优先用 relations，不要靠估算 offset 去凑间隙。
 - 写完脚本后仍需按下面的规范自查；渲染器只是把"计划 → 代码"这一步机械化，不代替判断
 
 ## 为什么是 PyGMT 而不是 Bash
@@ -75,8 +82,9 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 
 `build/gmt_plot.py` 就是给人改的，按这个顺序操作：
 
-1. **读结构**：文件分 `layers` → `frame` → `elements` 三段；每个元素上方注释写明了
-   `anchor / offset_cm / size_cm`，顶部有坐标约定（cm、原点在图框左下、y 向上）。
+1. **读结构**：文件分 `layers` → `frame` → `elements` 三段；每个图层/元素上方注释写明了
+   `anchor / offset_cm / size_cm`、颜色/字号/CPT 等每个参数值的含义，顶部有坐标约定
+   （cm、原点在图框左下、y 向上）。改参数前先读这段注释，不需要回去猜 plan。
 2. **先留副本**：`cp build/gmt_plot.py gmt_plot_hand.py`。
    重跑 `render_figure.py` 会覆盖 `build/gmt_plot.py`，不会管副本。
 3. **直接运行**：`python build/gmt_plot.py`。脚本自带 `steps/`、`manifest.json`、`out.pdf`
@@ -115,6 +123,29 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
   会被拒绝。
 - 它**不参与几何测量**：preflight 出 R17 WARN，G3/G4/G5 不会检查它，交付说明里要写明。
 - 同一种 raw 用法反复出现时，回主仓库给渲染器补正式分支和 measure 检查，不要长期停在 raw。
+
+## 分类多边形：categorical 图层
+
+OGR/GMT 文件（`>` 分段 + `# @D` 属性，例如 geo3al）用 `categorical` 图层，
+不要把原始文件直接塞给 `plot`：
+
+```json
+{"id": "geology", "type": "categorical", "data": "geo3al.gmt",
+ "cpt": "geoage.cpt", "category_field": "GEN_GLG",
+ "cpt_aliases": {"N": "\\N"}, "pen": "0.2p,black"}
+```
+
+- `# @D` 属于**它前面**的 `>` 环，后续无属性的 `>` 环继承它（洞）。解析错一位，
+  整片区域就会拿到相邻类别的颜色。
+- 渲染前先审计，确认数据与 CPT 对得上：
+  ```bash
+  python3 ${CLAUDE_SKILL_DIR}/scripts/ogr_gmt.py geo3al.gmt \
+      --cpt geoage.cpt --field GEN_GLG --json audit.json
+  ```
+- 渲染器把每个环转成 `> -G r/g/b` 临时分段，再用 `fig.plot` 绘制；找不到分类的环
+  用 `missing_colour`（默认灰色）兜底，生成脚本会注明兜底数量。
+- 完整规则、CPT 格式、别名和分类型图例写法见
+  `${CLAUDE_SKILL_DIR}/references/categorical-ogr-gmt.md`。
 
 ## 手写代码规范（render_figure.py 不支持时）
 

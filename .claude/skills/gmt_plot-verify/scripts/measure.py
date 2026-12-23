@@ -20,9 +20,13 @@ Checks (v0):
   D1  text drawn on top of the densest 20% of an 8x8 ink grid (WARN)
   T1  text span font size vs figure.base_font_pt
   T2  text span pairwise overlap
+  T3  legend internal layout: children inside the legend box, text/drawing and
+      drawing/drawing overlap, row pitch >= swatch height (plan-independent)
+  G6  declared element relations (stacked/aligned) checked on the step bboxes;
+      acceptance items can reference a relation or a containment check
 
 If the manifest has no plan (hand-written figures from handwritten_skeleton.py),
-only the plan-independent checks run: G1, T1 (base 8pt), T2.  A missing main
+only the plan-independent checks run: G1, T1 (base 8pt), T2, T3.  A missing main
 frame is not a defect without a plan to compare against.
 """
 import argparse
@@ -234,6 +238,66 @@ def overlap_area(a, b):
     return dx * dy if dx > 0 and dy > 0 else 0.0
 
 
+def contains_bbox(outer, inner, tol=0.0):
+    return (outer[0] - tol <= inner[0] and outer[1] - tol <= inner[1]
+            and outer[2] + tol >= inner[2] and outer[3] + tol >= inner[3])
+
+
+def intersects(a, b, tol=0.0):
+    return (a[0] < b[2] - tol and a[2] > b[0] + tol
+            and a[1] < b[3] - tol and a[3] > b[1] + tol)
+
+
+def bbox_area(b):
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
+# ---------------------------------------------------------------- relations
+REL_SIDES = {"above", "below", "left", "right"}
+REL_ALIGN = {"L", "C", "R", "T", "M", "B"}
+REL_EPS = 0.011     # bboxes are rounded to 0.1pt; 0.01cm is measurement noise
+
+
+def relation_id(rel, i):
+    return rel.get("id") or f"rel{i}"
+
+
+def relation_gap(a, b, side):
+    if side == "above":
+        return a[1] - b[3]
+    if side == "below":
+        return b[1] - a[3]
+    if side == "left":
+        return b[0] - a[2]
+    return a[0] - b[2]
+
+
+def relation_align_delta(a, b, align):
+    if align == "L":
+        return a[0] - b[0]
+    if align == "R":
+        return a[2] - b[2]
+    if align == "C":
+        return (a[0] + a[2]) / 2 - (b[0] + b[2]) / 2
+    if align == "B":
+        return a[1] - b[1]
+    if align == "T":
+        return a[3] - b[3]
+    if align == "M":
+        return (a[1] + a[3]) / 2 - (b[1] + b[3]) / 2
+    return None
+
+
+def relation_gap_range(rel):
+    tol = float(rel.get("tolerance_cm", 0.15))
+    gap = rel.get("gap_cm", 0.0)
+    if isinstance(gap, (int, float)):
+        return float(gap) - tol, float(gap) + tol
+    if isinstance(gap, (list, tuple)) and len(gap) == 2:
+        return float(gap[0]), float(gap[1])
+    return None, None
+
+
 GRID = 8               # cells per side over the map frame
 DENSE_Q = 0.80         # a cell is "dense" above this quantile of cell counts
 DENSE_MIN = 5          # ...and above this absolute count (else the check abstains)
@@ -304,11 +368,15 @@ CTRL_SIZE = {"legend": (True, False), "scalebar": (False, False),
              "northarrow": (True, True), "inset": (True, True)}
 
 
-def check_embellishment(d, el, sid, new_draws, fr, fw, fh, plan):
+def check_embellishment(d, el, sid, new_draws, fr, fw, fh, plan,
+                        relation_placed=False):
     """G4/G5: placed corner and size of legend/scalebar/northarrow/inset.
 
     The anchor corner is the one point the renderer controls exactly, so it is
-    the FAIL-level assertion; auto-sized dimensions are only WARNed.
+    the FAIL-level assertion; auto-sized dimensions are only WARNed.  An
+    element placed by a relation has no plan anchor any more -- its position
+    is computed from the reference element at render time -- so G4 is skipped
+    and G6 checks the declared relation instead.
     """
     kind = el["type"]
     anchor = el["anchor"].upper()
@@ -325,22 +393,27 @@ def check_embellishment(d, el, sid, new_draws, fr, fw, fh, plan):
             draws = draws[:-1]
     obs = to_frame_cm(union_bbox(draws), fr)
 
-    exp = anchor_point(el, fw, fh)
-    got = corner_of(obs, anchor)
-    # A coordinate is only comparable where the element's edge is pinned: the
-    # anchor's own corner, or an axis whose size the renderer sets explicitly.
-    ctrl_x, ctrl_y = CTRL_SIZE[kind]
-    tx = ctrl_x or anchor[1] in "LR"
-    ty = ctrl_y or anchor[0] in "TB"
-    dist = math.hypot(got[0] - exp[0] if tx else 0.0, got[1] - exp[1] if ty else 0.0)
-    if not (tx or ty):
-        return
-    if dist > TOL_CM:
-        d.add("FAIL", "G4", sid,
-              f"{kind} 锚点 {anchor} 与计划相差 {dist:.2f}cm",
-              [round(v, 2) for v in exp], [round(v, 2) for v in got])
+    if relation_placed:
+        print(f"  [ok] {sid}: {kind} placed by relation (G4 anchor check skipped)")
     else:
-        print(f"  [ok] {sid}: {kind} anchor Δ {dist:.2f} cm")
+        exp = anchor_point(el, fw, fh)
+        got = corner_of(obs, anchor)
+        # A coordinate is only comparable where the element's edge is pinned:
+        # the anchor's own corner, or an axis whose size the renderer sets
+        # explicitly.
+        ctrl_x, ctrl_y = CTRL_SIZE[kind]
+        tx = ctrl_x or anchor[1] in "LR"
+        ty = ctrl_y or anchor[0] in "TB"
+        dist = math.hypot(got[0] - exp[0] if tx else 0.0,
+                          got[1] - exp[1] if ty else 0.0)
+        if not (tx or ty):
+            return
+        if dist > TOL_CM:
+            d.add("FAIL", "G4", sid,
+                  f"{kind} 锚点 {anchor} 与计划相差 {dist:.2f}cm",
+                  [round(v, 2) for v in exp], [round(v, 2) for v in got])
+        else:
+            print(f"  [ok] {sid}: {kind} anchor Δ {dist:.2f} cm")
 
     ow, oh = obs[2] - obs[0], obs[3] - obs[1]
     pw, ph = el["size_cm"]
@@ -365,6 +438,169 @@ def check_embellishment(d, el, sid, new_draws, fr, fw, fh, plan):
                 d.add("WARN", "G5", sid,
                       f"比例尺长度实测 {ow:.2f}cm，按 span {span}km 应为 {want:.2f}cm"
                       "（plan 的 span_km 可能不准）", f"{want:.2f}cm", f"{ow:.2f}cm")
+
+
+def check_legend_internal(d, step, new_draws, new_spans):
+    """T3: layout inside a legend step, independent of plan.json.
+
+    Only sizeable closed rectangles are treated as symbols; the many tiny
+    pattern strokes are ignored.  The legend frame is the largest rectangle.
+    """
+    draws = sorted({tuple(x["bbox"]) for x in new_draws})
+    if not draws:
+        return
+    frame = max(draws, key=bbox_area)
+    if bbox_area(frame) < 50:
+        return
+    fw, fh = frame[2] - frame[0], frame[3] - frame[1]
+    content = []
+    for b in draws:
+        if b == frame:
+            continue
+        w, h = b[2] - b[0], b[3] - b[1]
+        if w < 3 or h < 3 or bbox_area(b) < 12:
+            continue
+        # A child cannot be almost as large as the legend frame itself.
+        if w > 0.90 * fw and h > 0.90 * fh:
+            continue
+        content.append(b)
+
+    # New text can include page annotations that shifted in the cumulative
+    # snapshot; keep only text near/inside this legend box.
+    near = (frame[0] - 12, frame[1] - 12, frame[2] + 12, frame[3] + 12)
+    spans = [tuple(s["bbox"]) for s in new_spans if intersects(tuple(s["bbox"]), near)]
+
+    # The GMT box is drawn on the frame edge; allow a hair of overshoot.
+    outside = [b for b in spans + content if not contains_bbox(frame, b, tol=1.0)]
+    if outside:
+        d.add("FAIL", "T3", step["id"],
+              f"图例有 {len(outside)} 个子对象超出图例框；首个 bbox={outside[0]}",
+              "全部子对象在图例框内", [round(v, 1) for v in outside[0]])
+
+    text_hits = [overlap_area(s, b) for s in spans for b in content]
+    text_hits = [a for a in text_hits if a > 2.0]
+    if text_hits:
+        d.add("FAIL", "T3", step["id"],
+              f"图例文字压住色块/符号：{len(text_hits)} 处，最大 {max(text_hits):.0f}pt²",
+              "文字与色块不重叠", round(max(text_hits), 1))
+
+    draw_hits = []
+    for i, a in enumerate(content):
+        for b in content[i + 1:]:
+            # Border + pattern fill often share a bbox or nest; those are fine.
+            if a == b or contains_bbox(a, b, 0.5) or contains_bbox(b, a, 0.5):
+                continue
+            area = overlap_area(a, b)
+            if area > 2.0:
+                draw_hits.append(area)
+    if draw_hits:
+        d.add("FAIL", "T3", step["id"],
+              f"图例色块/符号相互重叠：{len(draw_hits)} 对，最大 {max(draw_hits):.0f}pt²",
+              "色块互不重叠", round(max(draw_hits), 1))
+
+    # Row pitch: swatches in one column must not be closer than their height.
+    groups = {}
+    for b in content:
+        groups.setdefault(round(b[0], 0), []).append(b)
+    worst = None
+    for boxes in groups.values():
+        if len(boxes) < 2:
+            continue
+        boxes.sort(key=lambda b: b[1])
+        for a, b in zip(boxes, boxes[1:]):
+            pitch = b[1] - a[1]
+            need = max(a[3] - a[1], b[3] - b[1])
+            if pitch < need - 1.0 and (worst is None or pitch - need < worst[0]):
+                worst = (pitch - need, pitch, need)
+    if worst:
+        d.add("WARN", "T3", step["id"],
+              f"图例行距 {worst[1]:.1f}pt 小于色块高度 {worst[2]:.1f}pt",
+              f">= {worst[2]:.1f}pt", round(worst[1], 1))
+
+
+def check_relations(d, plan, bboxes, fr):
+    """G6: declared relations + acceptance containment, measured post-render."""
+    relations = plan.get("relations") or []
+    acceptance = plan.get("acceptance") or []
+    if not relations and not acceptance:
+        return
+    if fr is None:
+        d.add("WARN", "G6", None,
+              "找不到主图框，relations/acceptance 无法换算到图框坐标",
+              "主图框", None)
+        return
+    cm = {k: to_frame_cm(v, fr) for k, v in bboxes.items()}
+    rel_accept = {}
+    for i, item in enumerate(acceptance):
+        check = item.get("check") or {}
+        if check.get("type") == "relation":
+            rel_accept.setdefault(check.get("ref"), []).append(item.get("id") or f"A{i}")
+
+    def add_relation_defect(sev, rid, msg, expected, observed):
+        d.add(sev, "G6", rel.get("a"), msg, expected, observed)
+        ids = rel_accept.get(rid)
+        if ids:
+            d.items[-1]["acceptance"] = ids
+
+    for i, rel in enumerate(relations):
+        rid = relation_id(rel, i)
+        kind = rel.get("type", "stacked")
+        a, b = rel.get("a"), rel.get("b")
+        if a not in cm or b not in cm:
+            d.add("FAIL", "G6", a,
+                  f"relation {rid}: 缺少 {a!r} 或 {b!r} 的实测 bbox"
+                  "（元素未渲染/未单独成 step）",
+                  "两个 step 均有矢量输出", None)
+            continue
+        align = rel.get("align")
+        tol = float(rel.get("tolerance_cm", 0.15))
+        if align:
+            delta = relation_align_delta(cm[a], cm[b], align)
+            if delta is not None and abs(delta) > tol:
+                add_relation_defect("FAIL", rid,
+                                    f"relation {rid}: {a} 与 {b} 的 {align} 对齐偏差 "
+                                    f"{delta:+.2f}cm",
+                                    f"|Δ| <= {tol:.2f}cm", round(delta, 2))
+        if kind != "stacked":
+            continue
+        side = rel.get("side")
+        if side not in REL_SIDES:
+            d.add("FAIL", "G6", a,
+                  f"relation {rid}: stacked 缺少合法 side={side!r}", "above/below/left/right", side)
+            continue
+        gap = relation_gap(cm[a], cm[b], side)
+        lo, hi = relation_gap_range(rel)
+        if lo is None:
+            d.add("FAIL", "G6", a,
+                  f"relation {rid}: gap_cm 非法 {rel.get('gap_cm')!r}",
+                  "数字或 [min,max]", rel.get("gap_cm"))
+            continue
+        if not (lo - REL_EPS <= gap <= hi + REL_EPS):
+            add_relation_defect("FAIL", rid,
+                                f"relation {rid}: {a} 在 {b} 的 {side} 侧，"
+                                f"实测间隙 {gap:.2f}cm",
+                                f"{lo:.2f}–{hi:.2f}cm", round(gap, 2))
+
+    fw = (fr[2] - fr[0]) / PT_CM
+    fh = (fr[3] - fr[1]) / PT_CM
+    for i, item in enumerate(acceptance):
+        aid = item.get("id") or f"A{i}"
+        check = item.get("check") or {}
+        if check.get("type") != "containment":
+            continue
+        for eid in check.get("elements", []):
+            b = cm.get(eid)
+            if b is None:
+                d.add("FAIL", "G6", eid,
+                      f"acceptance {aid}: 缺少 {eid!r} 的实测 bbox", "已渲染元素", None)
+                d.items[-1]["acceptance"] = [aid]
+                continue
+            if b[0] < -1e-6 or b[1] < -1e-6 or b[2] > fw + 1e-6 or b[3] > fh + 1e-6:
+                d.add("FAIL", "G6", eid,
+                      f"acceptance {aid}: {eid} 超出图框 "
+                      f"({b[0]:.2f},{b[1]:.2f},{b[2]:.2f},{b[3]:.2f})",
+                      f"0..{fw:.2f} x 0..{fh:.2f}", None)
+                d.items[-1]["acceptance"] = [aid]
 
 
 def main():
@@ -438,6 +674,9 @@ def main():
     # per-step diff
     prev_spans, prev_images, prev_draws = {}, {}, {}
     prev_path = None
+    step_bboxes = {}
+    # Elements whose position is computed from a relation at render time.
+    rel_placed = {rel.get("a") for rel in (plan or {}).get("relations") or []}
     for step in manifest["steps"]:
         path = steps_dir / step["file"]
         page = pymupdf.open(path)[0]
@@ -453,6 +692,14 @@ def main():
         new_images = [v for k, v in cur_images.items() if k not in prev_images]
         new_draws = [v for k, v in cur_draws.items() if k not in prev_draws]
         prev_path = path
+        # Relations target the element's vector footprint.  Text is excluded
+        # because adding a legend can shift page annotations in the cumulative
+        # PDF, which would otherwise inflate the bbox.
+        boxes = [x["bbox"] for x in new_draws]
+        if boxes:
+            step_bboxes[step["id"]] = union_bbox(boxes)
+        if step.get("kind") == "legend":
+            check_legend_internal(d, step, new_draws, new_spans)
 
         el_by_id = {e["id"]: e for e in (plan or {}).get("elements", [])}
         el = el_by_id.get(step["id"])
@@ -478,7 +725,8 @@ def main():
                       + ", ".join(f"{v:+.2f}" for v in deltas) + " cm")
             # G4/G5 embellishments
         if el and el.get("type") in {"legend", "scalebar", "northarrow", "inset"} and fr:
-            check_embellishment(d, el, step["id"], new_draws, fr, fw, fh, plan)
+            check_embellishment(d, el, step["id"], new_draws, fr, fw, fh, plan,
+                                relation_placed=step["id"] in rel_placed)
 
         # D1 text over dense data.  Only free-standing text: a scalebar's tick
         # numbers (or a colorbar's labels) are inside a controlled element and
@@ -526,6 +774,9 @@ def main():
                 d.add("FAIL", "T2", None,
                       f"文本重叠 {area:.0f}pt²：{a['text']!r} × {b['text']!r}",
                       "面积 0", round(area, 1))
+
+    if plan:
+        check_relations(d, plan, step_bboxes, fr)
 
     # Point every defect at the snapshot that introduced it, and at the
     # preview diff when render_figure.py produced one.  Paths are relative to

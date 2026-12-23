@@ -49,13 +49,15 @@ python3 -c "import pygmt, fitz; print('pygmt', pygmt.__version__, '| pymupdf', f
 
 1. 分析需求；需求含糊处主动问用户（区域、投影、色标、要突出的信息）
 2. 参考 `../gmt_plot-download/references/datasets.md`（数据源）与 `references/gmt-resources.md`（模块/CPT）
-3. 产出 `plan.json`（机器可读：region、projection、frame_cm、layers、elements 的 anchor/offset_cm/size_cm、字号）
-   并渲染 `plan.md`（人读版）
+3. 产出 `plan.json`（机器可读：region、projection、frame_cm、layers、elements 的 anchor/offset_cm/size_cm、字号；
+   紧贴/堆叠的元素写 `relations`，用户要求写 `acceptance`）并渲染 `plan.md`（人读版）
 4. **跑 preflight 硬门**：
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
    ```
-   退出码必须为 0。有 FAIL 就改 json 重跑（最多 3 轮），仍冲突交用户裁决
+   退出码必须为 0。FAIL 只表示“画不出来/用不了/违反已声明契约”；图例 3–5cm、色标厚度、
+   字号比例等版式风格只是 WARN，用户明确要求大图例时照写，不要为消 WARN 改需求或交 `plan: null`。
+   有 FAIL 就改 json 重跑（最多 3 轮），仍冲突交用户裁决
 5. 让用户确认 plan.md。**这一步定错，后面全是白画**——位置/字号在 json 里改是几秒钟的事，
    在图上改要重画重测
 
@@ -121,7 +123,9 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 - **G3** 色标 bbox 与 plan 推导值（容差 0.20 cm）
 - **G4** 图例/比例尺/指北针/插图的锚点角是否落在 plan 的位置
 - **G5** 图例高度、比例尺长度（WARN）
+- **G6** `relations` 声明的对齐与堆叠间隙（如岩石图例紧贴年代图例上方）；`acceptance` 失败会带 id
 - **T1/T2** 字号是否等于 plan、文字之间是否重叠
+- **T3** 图例内部：文字是否压住色块、色块是否互压、子元素是否越界、行距是否过挤
 - **D1** 文字是否压在高数据密度格上（8×8 网格，仅看数据图层墨迹）
 
 结果分 FAIL（几何不符，必须修）与 WARN（可疑，报给用户）。**0 FAIL 才可交付**。

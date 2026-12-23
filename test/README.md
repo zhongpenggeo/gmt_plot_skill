@@ -24,12 +24,24 @@ python test/run_all.py --only regional_relief --verbose
 `render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
 （不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
 
-`check_contract.py` 另外守住七条契约：生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
-`media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；含中文的 plan 必须被 preflight R16
-拒绝，声明 `cjk_ready` + `cjk_font` 后才放行；每个渲染成功的 build 都必须有
-`preview/index.json`、`contact.png`，且 PNG/差分图数量与 manifest 快照一致；
-`raw` 图层要原样落进脚本并出 R17 WARN，写文件的 raw 代码要被拒绝；plan 未知键要 WARN、
-`--strict` 下退出 1；手写骨架在无 plan 的 manifest 上能被 measure 正常检查。
+`check_contract.py` 另外守住十一条契约：
+
+1. 生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
+2. `media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；
+3. 固定 A4 页面下内容居中；
+4. 含中文的 plan 必须被 preflight R16 拒绝，声明 `cjk_ready` + `cjk_font` 后才放行；
+5. 每个渲染成功的 build 都必须有 `preview/index.json`、`contact.png`，且 PNG/差分图数量与
+   manifest 快照一致；
+6. `raw` 图层要原样落进脚本并出 R17 WARN，写文件的 raw 代码要被拒绝；plan 未知键要 WARN、
+   `--strict` 下退出 1；
+7. 手写骨架在无 plan 的 manifest 上能被 measure 正常检查；
+8. preflight 把 10.5cm 图例降为 R4 WARN 并放行；未声明关系的重叠仍 R5 FAIL；
+   声明 relation 后放行；
+9. relation 定位的图例生成 `_stack_position(...)`，measure G6 认可实测间隙；
+   故意把 `gap_cm` 改成 3.0 时 G6 FAIL 且缺陷带 acceptance id；
+10. 图例 `text_gap_cm` 过小时 T3 能报“文字压色块”；
+11. `categorical` 图层能审计 OGR/GMT、输出有色 `> -G` 分段；生成脚本含参数注释。
+
 `run_all.py` 最后会自动调用它。
 
 ## 目录约定
@@ -92,3 +104,6 @@ python3 test/check_examples.py --write
 11. 渲染器原先只挑认识的键，plan 里多写的字段被静默丢弃；现在 `--check` 打印 `unknown key`，`--strict` 退出 1。
 12. 遇到不支持的图层，eval 里的 agent 会直接改 workspace 的技能副本；现在先走 `raw` 图层（原样输出、不测量），反复出现才回主仓库补分支。
 13. plan 表达不了的整张图会完全脱离链路（没有 manifest/steps）；`references/handwritten_skeleton.py` + measure 的部分计划模式把交付契约保住。
+14. 旧 preflight 把“图例 3–5cm”当硬 FAIL，用户要求 10.5cm 时 agent 只能交 `plan: null`；现在风格规则降为 WARN，只有“画不出来/违反契约”才 FAIL。
+15. OGR/GMT 的 `# @D` 属于前一个 `>` 环；按“下一个环的待定属性”解析会整体错位，把巨大的水体外环涂成上一个类别（案例 00 的日本海红块）。`ogr_gmt.py` + 契约测试把归属规则钉死。
+16. GMT 图例高度自适应，靠 `offset_cm` 堆叠两个图例永远对不准；`relations` + 运行时 `_stack_position` 改为量完下方 bbox 再放上方，measure G6 复核间隙。

@@ -16,7 +16,14 @@ analysis, kept as machine checks so they cannot silently regress:
    code that writes files is rejected;
 6. a plan with an unknown key warns, and --strict turns that into exit 1;
 7. the hand-written skeleton renders and measure.py accepts its plan-less
-   manifest (partial-plan mode).
+   manifest (partial-plan mode);
+8. preflight keeps style deviations as WARN but still hard-fails an
+   undeclared element overlap (a declared relation is the whitelist);
+9. a relation-driven stacked legend renders through ``_stack_position`` and
+   measure.py G6 confirms the measured gap (and rejects a wrong gap);
+10. measure.py T3 catches text drawn on top of legend swatches;
+11. a categorical OGR/GMT layer is audited, converted to ``> -G`` segments,
+    and the generated script explains its parameters for hand editing.
 
     python test/check_contract.py
 
@@ -36,6 +43,7 @@ RENDER = SKILLS / "gmt_plot-plot" / "scripts" / "render_figure.py"
 PREFLIGHT = SKILLS / "gmt_plot-plan" / "scripts" / "preflight.py"
 MEASURE = SKILLS / "gmt_plot-verify" / "scripts" / "measure.py"
 SKELETON = SKILLS / "gmt_plot-plot" / "references" / "handwritten_skeleton.py"
+OGR = SKILLS / "gmt_plot-plot" / "scripts" / "ogr_gmt.py"
 
 
 def run(cmd, cwd):
@@ -220,6 +228,196 @@ def check_handwritten():
     return errs, "skeleton"
 
 
+def legend_el(eid="legend", anchor="BR", offset=(-0.4, 0.4),
+              size=(4.0, 1.4), n=3, **extra):
+    el = {"id": eid, "type": "legend", "anchor": anchor,
+          "offset_cm": list(offset), "size_cm": list(size),
+          "items": [{"symbol": "c", "size_cm": 0.25, "fill": fill,
+                     "text": f"item{i}"}
+                    for i, fill in enumerate(("red", "green", "blue")[:n])]}
+    el.update(extra)
+    return el
+
+
+def policy_plan():
+    """A 14x10cm frame: wide enough for a deliberate 10.5cm legend."""
+    plan = raw_plan()
+    plan["figure"].update({"width_cm": 16.0, "page_margin_cm": 1.0})
+    plan["map"].update({"projection": "X14c/10c", "frame_cm": [14.0, 10.0]})
+    plan["layers"][0]["code"] = (
+        "fig.basemap(region=[0, 10, 0, 10], "
+        "projection='X14c/10c', frame=['af', 'WSne'])")
+    return plan
+
+
+def check_preflight_policy():
+    """Style is WARN; an undeclared overlap stays FAIL; relation is the whitelist."""
+    errs = []
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "plan.json"
+
+        # A 10.5cm legend is a journal-style deviation, not a broken plan.
+        plan = policy_plan()
+        plan["elements"] = [legend_el("legend_big", size=(10.5, 4.09))]
+        p.write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), str(p)], td)
+        if r.returncode != 0 or "R4" not in r.stdout or "WARN" not in r.stdout:
+            errs.append(f"10.5cm legend not accepted as R4 WARN: exit "
+                        f"{r.returncode}\n{r.stdout[-300:]}")
+
+        # Two unrelated boxes on the same anchor overlap: hard error.
+        plan = policy_plan()
+        plan["elements"] = [legend_el("legend_age"),
+                            legend_el("legend_rock")]
+        p.write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), str(p)], td)
+        if r.returncode != 1 or "R5" not in r.stdout or "相交" not in r.stdout:
+            errs.append(f"undeclared overlap not rejected: exit "
+                        f"{r.returncode}\n{r.stdout[-300:]}")
+
+        # Declaring the relation whitelists the pair.
+        plan["relations"] = [{
+            "id": "rock_above_age", "a": "legend_rock", "b": "legend_age",
+            "type": "stacked", "side": "above", "align": "R",
+            "gap_cm": [0.05, 0.15]}]
+        p.write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), str(p)], td)
+        if r.returncode != 0 or "[FAIL]" in r.stdout:
+            errs.append(f"declared relation not accepted: exit "
+                        f"{r.returncode}\n{r.stdout[-300:]}")
+    return errs, "preflight policy"
+
+
+def relation_plan():
+    return {
+        "figure": {"width_cm": 12.0, "media": "auto",
+                   "page_margin_cm": 1.5, "base_font_pt": 8},
+        "map": {"region": [0, 10, 0, 10], "projection": "X10c/8c",
+                "frame_cm": [10.0, 8.0], "color_layers": 0},
+        "layers": [],
+        "elements": [
+            legend_el("legend_age"),
+            legend_el("legend_rock", size=(3.0, 0.8), n=2,
+                      items=[{"symbol": "r", "size_cm": 0.3, "fill": "gray",
+                              "text": "Rock A"},
+                             {"symbol": "r", "size_cm": 0.3, "fill": "black",
+                              "text": "Rock B"}]),
+        ],
+        "relations": [{
+            "id": "rock_above_age", "a": "legend_rock", "b": "legend_age",
+            "type": "stacked", "side": "above", "align": "R",
+            "gap_cm": [0.05, 0.15]}],
+        "acceptance": [{
+            "id": "A1", "text": "rock legend sits above the age legend",
+            "check": {"type": "relation", "ref": "rock_above_age"}}],
+    }
+
+
+def check_relation_layout():
+    """Renderer places by relation; G6 measures it and catches a wrong gap."""
+    errs = []
+    plan = relation_plan()
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        (p / "plan.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(RENDER), "plan.json", "--outdir", "build",
+                 "--no-preview"], td)
+        if r.returncode != 0:
+            return [f"relation render failed: {r.stderr[-400:]}"], "relation render"
+        text = (p / "build" / "gmt_plot.py").read_text()
+        if "_stack_position('legend_rock', 'legend_age'" not in text:
+            errs.append("legend not placed through _stack_position")
+
+        r = run([sys.executable, str(MEASURE), "--manifest",
+                 "build/manifest.json", "--out", "build/defects.json"], td)
+        if r.returncode != 0:
+            errs.append(f"measure rejected the relation render: {r.stdout[-300:]}")
+        else:
+            d = json.loads((p / "build" / "defects.json").read_text())
+            if d["fail"]:
+                errs.append(f"relation render has defects: {d['defects']}")
+
+        # Same manifest, deliberately wrong expectation: G6 must fire and
+        # carry the acceptance id.
+        bad = json.loads(json.dumps(plan))
+        bad["relations"][0]["gap_cm"] = [3.0, 3.2]
+        (p / "bad_plan.json").write_text(json.dumps(bad))
+        r = run([sys.executable, str(MEASURE), "--manifest",
+                 "build/manifest.json", "--plan", "bad_plan.json",
+                 "--out", "build/bad.json"], td)
+        d = json.loads((p / "build" / "bad.json").read_text())
+        g6 = [x for x in d["defects"] if x["rule"] == "G6"]
+        if r.returncode != 1 or not g6:
+            errs.append("G6 did not catch a wrong relation gap")
+        elif "A1" not in (g6[0].get("acceptance") or []):
+            errs.append(f"G6 defect missing acceptance id: {g6[0]}")
+    return errs, "relation render + G6"
+
+
+def check_legend_internal():
+    """T3: text drawn through the swatches is a FAIL, not a silent overlap."""
+    plan = relation_plan()
+    plan.pop("relations")
+    plan.pop("acceptance")
+    plan["elements"] = [legend_el("legend_bad", anchor="TR",
+                                  offset=(-0.4, -0.4), text_gap_cm=0.02)]
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        (p / "plan.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(RENDER), "plan.json", "--outdir", "build",
+                 "--no-preview"], td)
+        if r.returncode != 0:
+            return [f"bad legend render failed: {r.stderr[-300:]}"], "T3"
+        r = run([sys.executable, str(MEASURE), "--manifest",
+                 "build/manifest.json", "--out", "build/defects.json"], td)
+        d = json.loads((p / "build" / "defects.json").read_text())
+        if r.returncode != 1 or not any(x["rule"] == "T3" for x in d["defects"]):
+            return ["T3 did not catch text overlapping swatches"], "T3"
+    return [], "T3 legend internals"
+
+
+def check_categorical():
+    """OGR/GMT -> audited, coloured `> -G` segments; script is self-explaining."""
+    errs = []
+    data = ("# @NAREA|PERIMETER|TYPE|GLG|GEN_GLG\n"
+            "# FEATURE_DATA\n"
+            ">\n# @D1|1|A|A|A\n0 0\n4 0\n4 4\n0 4\n"
+            ">\n# @D1|1|B|B|B\n6 0\n9 0\n9 3\n6 3\n")
+    cpt = "A 255/0/0 ; Alpha\nB 0/0/255 ; Beta\n"
+    plan = raw_plan()
+    plan["map"]["color_layers"] = 1
+    plan["layers"] = [{"id": "geol", "type": "categorical", "data": "geo.gmt",
+                       "cpt": "cats.cpt", "category_field": "TYPE",
+                       "pen": "0.2p,black"}]
+    plan["elements"] = [legend_el("legend_cat")]
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        (p / "geo.gmt").write_text(data)
+        (p / "cats.cpt").write_text(cpt)
+        (p / "plan.json").write_text(json.dumps(plan))
+
+        r = run([sys.executable, str(OGR), "geo.gmt", "--cpt", "cats.cpt",
+                 "--field", "TYPE", "--json", "audit.json"], td)
+        info = json.loads((p / "audit.json").read_text())
+        if r.returncode != 0 or info["rings"] != 2 or info["unresolved"]:
+            errs.append(f"audit: exit {r.returncode}, info={info}")
+
+        r = run([sys.executable, str(RENDER), "plan.json", "--outdir", "build",
+                 "--no-preview"], td)
+        if r.returncode != 0:
+            return errs + [f"categorical render failed: {r.stderr[-400:]}"], "categorical"
+        converted = (p / "build" / "data" / "geol_categories.gmt").read_text()
+        for colour in ("> -G255/0/0", "> -G0/0/255"):
+            if colour not in converted:
+                errs.append(f"converted polygons missing {colour!r}")
+        script = (p / "build" / "gmt_plot.py").read_text()
+        for phrase in ("# categories: 2", "# CPT:", "# --- layer geol",
+                       "anchor=", "size_cm=", "offset_cm=", "crop=False"):
+            if phrase not in script:
+                errs.append(f"generated script lacks {phrase!r}")
+    return errs, "categorical + comments"
+
+
 def main():
     renderer = load_renderer()
     tests = [("plain frame", check_plain_frame()),
@@ -228,7 +426,11 @@ def main():
              ("CJK gate", check_cjk_gate()),
              ("previews", check_previews()),
              ("raw/lint", check_raw_and_lint()),
-             ("skeleton", check_handwritten())]
+             ("skeleton", check_handwritten()),
+             ("preflight policy", check_preflight_policy()),
+             ("relation layout", check_relation_layout()),
+             ("legend internals", check_legend_internal()),
+             ("categorical", check_categorical())]
     bad = 0
     for name, (errs, note) in tests:
         if errs:

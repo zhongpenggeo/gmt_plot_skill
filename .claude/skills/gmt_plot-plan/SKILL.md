@@ -250,7 +250,7 @@ EOF
 - 优先放在数据稀疏的空白角（大多数情况选右上角）
 - 根据区域特征选择：中国/东南亚 → 海洋侧（右上/右下）；全球图 → 太平洋侧（左下/右下）
 - 偏移 = max(0.2, 图框短边 × 0.02) cm，推荐 0.3~0.5 cm
-- 图例宽度 3.0~5.0 cm
+- 图例宽度 3.0~5.0 cm（版式惯例，超出只 WARN；只有超过图框可用区才 FAIL）
 - GMT: `gmt legend -DjTR+o-0.3c/-0.3c+w<宽度>c -l1p`
 - 详见 `references/layout-guide.md` 第 4 节
 
@@ -301,7 +301,27 @@ EOF
 - `layers[]`：每个图层给 `id`、`type` 和该类型支持的键；**支持表以
   `render_figure.py --list-support` 为准**，不要凭印象加字段（未知键会 WARN，`--strict` 失败）。
   单个图层/参数确实表达不了时，可写一条 `{"type": "raw", "code": "fig.<...>"}`：
-  代码原样进入生成脚本、照常快照，但不参与几何测量（preflight R17 WARN）
+  代码原样进入生成脚本、照常快照，但不参与几何测量（preflight R17 WARN）。
+  分类多边形（OGR/GMT，如 geo3al）用 `{"type": "categorical", ...}`，见 plot 技能的
+  `references/categorical-ogr-gmt.md`
+- `relations[]`：元素之间的相对位置契约。两个元素需要**紧贴/堆叠**（例如岩石分类图例
+  紧贴在年代图例上方）时，写一条关系，而不是用 `offset_cm` 估算：
+  ```json
+  {"id": "rock_above_age", "a": "legend_rock", "b": "legend_age",
+   "type": "stacked", "side": "above", "align": "R", "gap_cm": [0.05, 0.15]}
+  ```
+  `a` 必须排在 `b` 之后（渲染时先量 `b` 的实际 bbox 再放 `a`）；
+  `side` ∈ `above/below/left/right`，`align` ∈ `L/C/R/T/M/B`，
+  `gap_cm` 是数字（按 ±`tolerance_cm`）或 `[min,max]`。
+  声明了关系的元素对，preflight R5 不再按"未声明重叠"报 FAIL。
+- `acceptance[]`：把用户要求逐条写成可测项，供 verify 销号：
+  ```json
+  {"id": "A1", "text": "岩石图例紧贴在年代图例上方",
+   "check": {"type": "relation", "ref": "rock_above_age"}}
+  ```
+  `check.type` 支持 `relation`（引用 `relations[].id`）和
+  `containment`（`{"type": "containment", "elements": ["legend_rock"]}`，检查元素是否在图框内）。
+  acceptance 不通过时，measure 的缺陷项会带上对应的 `acceptance` id。
 
 三条容易写错的约定：
 
@@ -429,6 +449,15 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 #### 6.10 冲突检查
 ✅ 无冲突  /  ⚠️ [冲突描述及解决方案]
 
+#### 6.11 元素关系与验收项（如 plan.json 有 relations/acceptance）
+| relation id | a | b | side | align | gap_cm |
+|-------------|---|---|------|-------|--------|
+| [如 rock_above_age] | [legend_rock] | [legend_age] | above | R | [0.05,0.15] |
+
+| acceptance id | 要求 | 检查方式 |
+|---------------|------|----------|
+| [A1] | [岩石图例紧贴年代图例上方] | relation → [rock_above_age] |
+
 ### 7. 参考来源
 - 本技能范例: [references/plan-examples/ 下同类 plan，借鉴了哪些写法]
 - 参考脚本: reference_plot_1.py / .sh: [来源URL] — [用途描述]（仅技法参考）
@@ -445,9 +474,11 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json --json preflight.json
 ```
 
 - **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。
+- **FAIL 只留给"画不出来/用不了/违反已声明契约"**：数值非法、元素越出页面、未声明关系的元素互相重叠、色标缺 label、中文未声明字体、relation 引用不存在或顺序颠倒等。
+- **风格偏差一律 WARN**：图例不在 3.0–5.0cm、色标偏粗、字号比例、四角惯例、贴框裕度、比例尺不在 25–35%、CPT 数量等。用户明确要求大图例（例如 10.5cm）时，**不要为了消 WARN 把图例缩回去**，更不要因此放弃 plan（`plan: null`）；照写，把 WARN 理由写进计划即可。`--strict` 才会把 WARN 升级为退出码 1，正常流程不用。
 - WARN 可以带病前进，但要在计划里写明理由。
-- 规则 R1–R17 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检、raw 图层提示。
-- 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标太粗/太贴框""图例过大""字号与画幅不协调""组件压在数据密集区"。
+- 规则 R1–R19 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检、raw 图层提示、relations/acceptance 契约。
+- 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标压框""元素重叠""字号与画幅不协调""relation 写反"。
 
 ## 重要提示
 
