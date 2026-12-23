@@ -97,6 +97,24 @@ gmt_plot_skill/
 | `build/manifest.json` | plot | Step → layer/element mapping consumed by measure |
 | `defects.json` | verify | FAIL/WARN findings with check id and owner |
 
+### How verification works (summary)
+
+The PDF is treated as a structured document, not a picture:
+
+1. **Per-module snapshots.** `render_figure.py` calls `savefig(crop=False)` after every layer and
+   every element. Snapshot *k* minus snapshot *k−1* is exactly what module *k* drew, so each defect
+   is attributed to an `id` without image recognition.
+2. **Three extractors.** PyMuPDF yields text spans (text + bbox + font size), vector drawings
+   (bbox/path/type) and raster images (bbox). All are converted to frame coordinates in cm with the
+   origin at the frame's lower-left.
+3. **Geometric assertions.** G1 page size, G2 frame size, G3 colorbar bbox, G4 anchor corner of
+   legend/scalebar/north-arrow/inset, G5 element sizes, T1 font sizes, T2 text overlap, and D1
+   (text covering the densest 20 % of an 8×8 ink grid over the frame).
+4. **Contract.** FAIL means geometry contradicts `plan.json` and must be fixed; WARN means suspicious
+   or auto-sized and is reported to the user. Only 0 FAIL may ship.
+
+Full algorithm, tolerances and known limits: see the 中文 section **实现原理**.
+
 ### Available Data Sources
 
 - **GMT Remote**: Earth relief, gravity, magnetics, crustal age, masks, satellite imagery, planetary data
@@ -193,6 +211,143 @@ gmt_plot_skill/
 | `build/steps/NN_*.pdf` | plot | 逐模块快照，用于缺陷归因 |
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
+
+### 实现原理
+
+整套流程只有一条硬约束：**布局在 plan.json 里是数字，画出来也必须是可测的数字**。
+四个脚本围绕这一条分工——preflight 算、render 画、measure 量、polish 改回去。
+
+```
+plan.json
+   │  preflight.py     纯算术，不碰 GMT：R1–R14 几何/字号/占用格
+   ▼
+render_figure.py      PyGMT 逐模块绘制，每个模块后存一版 PDF
+   │                  → build/steps/NN_<id>.pdf + build/manifest.json
+   ▼
+measure.py            PyMuPDF 读 PDF 结构，按 manifest 逐步差分
+   │                  → defects.json（FAIL/WARN + rule + element）
+   ▼
+polish               改 plan 字段 → 重跑上面三步
+```
+
+#### 1. 一份坐标约定，三方各实现一遍
+
+`plan.json` 里的元素位置统一写成：
+
+```jsonc
+{"id":"cbar", "type":"colorbar", "anchor":"BR",
+ "offset_cm":[0.9,0.4], "size_cm":[0.3,11.0]}
+```
+
+语义：**元素的 `anchor` 角**落在「图框同名角 + offset_cm」处，y 轴向上，单位 cm。
+`preflight.element_bbox`、`render_figure.element_bbox`、`measure.expected_bbox` 是同一套算术的
+三份实现（刻意不共享模块：任何一份漂移，测试会立刻在 G3/G4 上炸出来）。
+放图框外时 offset 要减元素自身尺寸——这是最容易错的一步（`test/global_seismicity` 的图例是 `-1.8` 而不是 `-0.8`）。
+
+#### 2. 渲染：为什么要逐模块快照
+
+`render_figure.py` 的主循环：
+
+```python
+for layer in plan["layers"]:
+    draw_layer(fig, layer); snapshot(idx, layer["id"], layer["type"])
+draw frame; snapshot(...)
+for el in plan["elements"]:
+    draw_element(fig, el, ...); snapshot(idx, el["id"], el["type"])
+```
+
+- PyGMT 的 `savefig` 是**累积**的：每一版都包含前面所有模块，所以第 k 版减第 k-1 版 = 第 k 个模块新增的文本/矢量/位图。这是元素归因的全部机制，不需要标签、不需要局部重绘。
+- 每次 `savefig(..., crop=False)`，并 `pygmt.config(PS_MEDIA=...)`。`crop=True` 会把页面裁到内容边界，页面原点变化，绝对 cm 坐标全部失效。
+- `manifest.json` 记录 `{plan, final, steps:[{index,id,kind,file}]}`，measure 只认这个清单，不猜文件名。
+
+#### 3. 测量：把 PDF 当数据库
+
+`measure.py` 对每一版快照做三件事：
+
+| 提取器 | 得到什么 | 怎么比较 |
+|---|---|---|
+| `text_items` | 文本 span：`{text, bbox, size}`，键 = (text, bbox) | 集合差 → 本步新增的文字；判字号、重叠、压数据 |
+| `drawing_items` | 矢量：`{bbox, items, type}`，"l" 线段分类成水平/垂直 | 集合差 → 本步新增的矢量；判锚点角与尺寸 |
+| `image_items` | 位图 bbox | 集合差 → 本步新增的位图；色标条就是一张渐变位图 |
+
+坐标统一用 `to_frame_cm()` 从 PDF 的「左上原点、y 向下」换到「图框左下原点、y 向上、cm」，
+之后所有断言都在同一坐标系里做加减。
+
+#### 4. 图框定位（G2 的前置）
+
+图框不是靠找最大的黑框，而是**重建四条边**：
+
+1. 收集所有水平/垂直线段（长度 > 页面宽/高的 8%），按坐标聚类；
+2. 所有 x 簇 × y 簇两两组合，检查四条边是否被线段**并集覆盖**（`covered()`）；
+3. 曲线投影（Robinson 等）没有直边 → 回退到全页最大绘制对象的包围盒；
+4. 多个候选时取面积最大的一档（≥95%），再取其中**最小**的——`af`+`WSne` 会把框描两遍，
+   两圈线相距约 0.1cm，外圈是笔宽撑出来的。
+
+踩过的坑：GMT 会把每条边按刻度拆成多段，所以不能要求"一条线贯穿全边"；
+双线框会让"相邻簇配对"永远配不到左右两边。这两条都写在 `test/README.md` 的问题清单里。
+
+#### 5. 检查项
+
+| 编号 | 断言 | 期望值来源 | 容差 | 级别 | 说明 |
+|---|---|---|---|---|---|
+| G1 | 页面 = `PS_MEDIA` | `figure.media` | 2pt | FAIL | crop 没关时会立刻炸 |
+| G2 | 图框宽高 | `map.frame_cm` | 0.20cm | FAIL | 投影高度估错、`-R` 不一致 |
+| G3 | 色标 bbox 四边 | anchor/offset/size 推导 | 0.20cm | FAIL | 报 Δ(x0,y0,x1,y1) |
+| G4 | 图例/比例尺/指北针/插图锚点角 | 同上 | 0.20cm | FAIL | 只比被钉住的坐标轴 |
+| G5 | 图例宽、插图/指北针宽高 | `size_cm` | 0.25cm | FAIL | 渲染器显式设定的尺寸 |
+| G5 | 图例高 | `size_cm` 估算 | 0.5cm 或 25% | WARN | GMT 自己定高，plan 只是估值 |
+| G5 | 比例尺长度 | `length_km` / `span_km` | 10% | WARN | `span_km` 不准时误报 |
+| T1 | 字号 | `base_font_pt` / `title_pt` / `panel_label_pt` | 20% | WARN | 允许 plan 声明的标题字号 |
+| T2 | 文字两两重叠 | 无 | 面积 2pt² | FAIL | 只测最终版面 |
+| D1 | 文字压高密度数据 | 8×8 墨迹网格 | 见下 | WARN | 只测独立 text 元素 |
+
+G4 只比较**渲染器能精确控制的坐标轴**：`CTRL_SIZE` 声明每个元素哪些边是显式尺寸。
+例如图例只控制宽度，那么只有宽方向（anchor 在 L/R）才做 FAIL 级比较，高度不判；
+比例尺两个方向都不由 plan 定，只靠 `span_km` 折算给 WARN。
+比例尺测量前会丢掉最大的那个矩形——GMT 给比例尺画的框比尺身大一圈。
+
+#### 6. D1：文字压数据
+
+1. 取**最后一个 frame 快照**（数据图层都已画完、修饰元素还没画），只统计它里面的矢量与文字；
+2. 在主图框上切 8×8 格，每个对象按 bbox 中心计数一次；
+3. 取格计数的 80 分位、并设绝对下限 5：`thr = max(p80, 5)`，超过 `thr` 的格子算"密集"；
+4. 某个文字 bbox 有 >50% 面积落在密集格上 → WARN，每个元素聚合成一条；
+5. 纯栅格底图（没有矢量要素）时所有格子都很低，检查自动弃权，不会乱报；
+6. 元素可写 `"dense_ok": true` 显式豁免（需在 plan 里写理由）。
+
+用分位数而不是 mean+σ：海岸线的墨迹高度偏斜，mean+σ 在正常地图上选不出任何格子。
+
+#### 7. defects.json
+
+```jsonc
+{"plan":"plan.json", "fail":1, "warn":2,
+ "defects":[
+   {"severity":"FAIL", "rule":"G3", "element":"colorbar_elev",
+    "message":"色标实际位置/尺寸与计划不符：Δ(x0,y0,x1,y1)=+0.00, -0.45, +0.00, -0.45 cm",
+    "expected":[...], "observed":[...]},
+   {"severity":"WARN", "rule":"D1", "element":"label_scs",
+    "message":"文本 '南海海盆' 有 100% 面积压在高密度数据区", ...}
+ ]}
+```
+
+`element` 直接对应 plan 里的 `id`，`rule` 对应本表的检查编号，polish 据此定位字段。
+退出码：有 FAIL 为 1，否则 0；WARN 不改变退出码。
+
+#### 8. 测试怎么保证"校验真的会失败"
+
+- `cases/*/check.py --self-test` 会把 plan 的某个字段改掉 0.5cm 再测，**要求必须报出 G4/G3**；
+  `coast_colorbar` 还会把标语移到 113°E,22°N 的密集格上，要求 D1 必须触发。
+- `test/run_all.py` 用真实需求跑全链路，`expect.json` 精确声明 `preflight` / `render` /
+  FAIL 数 / WARN 规则集合（多一条 WARN 也算不通过）。已知缺口写 `render:"unsupported"`，
+  补上实现后该用例会立刻 FAIL，提醒更新预期。
+
+#### 9. 已知局限
+
+- 曲线投影的图框只能取包围盒，G2 是近似值；
+- 多面板（subplot）尚未支持，快照无法按面板归因；
+- D1 只看矢量/文字墨迹，纯栅格底图的"数据密度"无法判断；
+- 图例高度、比例尺长度由 GMT 自适应，plan 只能估，因此最多 WARN；
+- 内容是否正确（数据、地质含义）不在测量范围内，仍需人看图。
 
 ### 可用数据源
 
