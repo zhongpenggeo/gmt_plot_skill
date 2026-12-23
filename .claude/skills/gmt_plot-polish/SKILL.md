@@ -54,8 +54,10 @@ description: >
 | 加/删元素 | `elements` 数组增删（anchor/offset_cm/size_cm 必填） |
 | 加海岸线/国界 | `layers` 里 `coast` 分支的参数 |
 
-**优先改 json，不改渲染器。** 只有 plan 字段表达不了的需求（新图层类型、新元素类型）才扩展
-`render_figure.py`，并且必须同步更新 `measure.py` 的检查，否则新元素不受校验。
+**优先改 json，不改渲染器。** 单个图层/参数表达不了的需求，先用 plan 的 `raw` 图层
+（原样输出、不参与几何测量）；整张图表达不了时用
+`../gmt_plot-plot/references/handwritten_skeleton.py` 手写。只有**反复出现**的需求才回主仓库
+扩展 `render_figure.py` 并同步 `measure.py` 的检查——workspace 里的技能副本改了不会回流。
 
 ## 常见修改示例
 

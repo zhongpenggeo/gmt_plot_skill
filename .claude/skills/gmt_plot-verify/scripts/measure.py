@@ -20,6 +20,10 @@ Checks (v0):
   D1  text drawn on top of the densest 20% of an 8x8 ink grid (WARN)
   T1  text span font size vs figure.base_font_pt
   T2  text span pairwise overlap
+
+If the manifest has no plan (hand-written figures from handwritten_skeleton.py),
+only the plan-independent checks run: G1, T1 (base 8pt), T2.  A missing main
+frame is not a defect without a plan to compare against.
 """
 import argparse
 import json
@@ -371,9 +375,13 @@ def main():
     args = ap.parse_args()
 
     manifest = json.loads(pathlib.Path(args.manifest).read_text())
-    plan = json.loads(pathlib.Path(args.plan or manifest["plan"]).read_text())
-    base_pt = float(plan["figure"].get("base_font_pt", 8.0))
-    media = plan["figure"].get("media", "auto")
+    plan_path = args.plan or manifest.get("plan")
+    plan = json.loads(pathlib.Path(plan_path).read_text()) if plan_path else None
+    if plan is None:
+        print("note: no plan.json (hand-written figure) -- running page/text "
+              "checks only; plan geometry is not asserted")
+    base_pt = float(plan["figure"].get("base_font_pt", 8.0)) if plan else 8.0
+    media = plan["figure"].get("media", "auto") if plan else "auto"
 
     steps_dir = pathlib.Path(args.manifest).parent / "steps"
     d = Defects()
@@ -398,12 +406,16 @@ def main():
     final = pymupdf.open(pathlib.Path(args.manifest).parent / pathlib.Path(manifest["final"]).name)[0]
     fr = frame_rect(final)
     if fr is None:
-        d.add("FAIL", "G2", None, "找不到主图框（四条边不完整）", "一个闭合矩形", None)
+        if plan is not None:
+            d.add("FAIL", "G2", None, "找不到主图框（四条边不完整）", "一个闭合矩形", None)
+        else:
+            print("frame: not found (no plan: frame size not asserted)")
         fw = fh = None
     else:
         fw = (fr[2] - fr[0]) / PT_CM
         fh = (fr[3] - fr[1]) / PT_CM
-        plan_fw, plan_fh = plan["map"].get("frame_cm", [None, None])
+        plan_fw, plan_fh = (plan["map"].get("frame_cm", [None, None])
+                            if plan else (None, None))
         if plan_fw and abs(fw - plan_fw) > TOL_CM:
             d.add("FAIL", "G2", None,
                   f"实测图框宽 {fw:.2f}cm 与计划 {plan_fw}cm 不符", f"{plan_fw}cm", f"{fw:.2f}cm")
@@ -442,7 +454,7 @@ def main():
         new_draws = [v for k, v in cur_draws.items() if k not in prev_draws]
         prev_path = path
 
-        el_by_id = {e["id"]: e for e in plan.get("elements", [])}
+        el_by_id = {e["id"]: e for e in (plan or {}).get("elements", [])}
         el = el_by_id.get(step["id"])
 
         # G3 colorbar geometry
@@ -491,9 +503,10 @@ def main():
         # those are expected, not deviations.
         if new_spans:
             allowed = [base_pt]
-            for key in ("title_pt", "panel_label_pt"):
-                if plan["figure"].get(key):
-                    allowed.append(float(plan["figure"][key]))
+            if plan:
+                for key in ("title_pt", "panel_label_pt"):
+                    if plan["figure"].get(key):
+                        allowed.append(float(plan["figure"][key]))
             ref = "/".join(f"{v:g}" for v in allowed)
             counts = {}
             for s in new_spans:
@@ -539,7 +552,7 @@ def main():
         if p and p.get("diff") and (preview_dir / p["diff"]).exists():
             item["diff"] = f"preview/{p['diff']}"
 
-    result = {"plan": manifest["plan"], "fail": len(d.fails()),
+    result = {"plan": manifest.get("plan"), "fail": len(d.fails()),
               "warn": len([x for x in d.items if x["severity"] == "WARN"]),
               "defects": d.items}
     pathlib.Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2))

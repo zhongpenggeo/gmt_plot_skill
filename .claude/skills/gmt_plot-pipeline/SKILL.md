@@ -88,8 +88,12 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 - 页面默认 `media="auto"`：按图框/元素包围盒 + `page_margin_cm` 生成紧凑页面；固定纸张才写
   `A4`/`letter` 并居中。不要再用 A4 当默认，否则 15cm 的图会缩在 A4 左下角
 - 生成的 config 里强制 `MAP_FRAME_TYPE="plain"`：GMT 6.7 默认 `fancy`，矩形投影会出棋盘格边框
-- 渲染器不支持某个图层/元素时，在 render_figure.py 里补分支，或手写 PyGMT 片段；
-  bash 版本只在用户明确索要时作为副本产出
+- 单个图层/参数不支持：先用 `render_figure.py --list-support` 查支持表、`--check` 空跑；
+  一次性需求写 plan 里的 `raw` 图层（原样输出、照常快照，但不参与几何测量，preflight R17 WARN）；
+  整张图 plan 表达不了时，复制 `gmt_plot-plot/references/handwritten_skeleton.py` 手写，
+  仍要产出 `manifest.json` / `steps/` / `out.pdf`
+- **不要把 workspace 里的 `render_figure.py` 当业务代码改**：改动不会回流主仓库，也没有测试；
+  确需扩展时回主仓库补分支 + measure 检查。bash 版本只在用户明确索要时作为副本产出
 - 产物：`build/gmt_plot.py`（**生成脚本，交付**）、`build/out.pdf`、`build/manifest.json`、
   `build/steps/NN_*.pdf`（逐模块快照）、`build/preview/`（接触表 + 单层差分图）、`build/cpt/`
 - 需要目视时转一张 PNG：

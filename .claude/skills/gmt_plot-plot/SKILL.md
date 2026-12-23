@@ -21,6 +21,17 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 # 生成 build/gmt_plot.py，然后运行这个脚本本身
 ```
 
+不确定 plan 能表达什么时，先查支持表 / 空跑：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py --list-support
+python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --check [--strict]
+```
+
+`--list-support` 打印每种 layer/element 接受的键；`--check` 只生成脚本、不执行 GMT。
+plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出码 1），
+**不再静默丢弃**。`unsupported type` 同样在 `--check` 阶段就暴露。
+
 **交付物里必须有这个脚本。** 完美的自动出图不存在，用户一定会手改：
 `build/gmt_plot.py` 是可直接编辑、可脱离本工具单独运行的 PyGMT 源码，
 渲染器把「计划 → 代码」机械化，脚本就是唯一的渲染路径（生成后立刻执行它，
@@ -41,7 +52,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
   - `plot` 图层不写 `style` 就是画线；**不要写 `style: ""`**，空字符串会发出空 `-S`，GMT 静默不画
   - frame 列表里的 `+t/+s/...` 修饰必须**并入某个轴项**（`["af", "WSne+t标题"]`）。单独写成 `"+t标题"` 时 PyGMT 会把它拆成独立的一次 `-B`，GMT 直接拒绝整条边框（`Offending option -BWSne`）；渲染器的 `normalize_frame` 会兜底合并，但手写代码时要自己注意
   - 一次 basemap 里传两个 `-B`（如 `af` + `WSne`）可能把图框描两遍，两圈线相距约 0.1cm；measure 会在近等面积候选里取内圈，不要被外圈多出的 0.2cm 吓到
-- 目前支持 layer：grdimage / coast / plot / text / frame；element：colorbar / legend / scalebar / northarrow / inset / text
+- 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw；element：colorbar / legend / scalebar / northarrow / inset / text
 - 写完脚本后仍需按下面的规范自查；渲染器只是把"计划 → 代码"这一步机械化，不代替判断
 
 ## 为什么是 PyGMT 而不是 Bash
@@ -87,7 +98,36 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 需要把脚本放到别处（例如工程根目录）时用 `--script gmt_plot.py`；此时输出的
 `OUT` 会写成绝对路径。`--final` 控制最终 PDF 文件名。
 
+## 单个图层不支持：raw 图层
+
+只缺一个图层或一个参数时，**不要改 workspace 里的 `render_figure.py`**（那是技能源码副本，
+既不会回流，也没有测试），也不要为它手写整张图。在 `layers` 里加一条 raw：
+
+```json
+{"id": "beachball", "type": "raw", "note": "component=2 暂无结构化分支",
+ "code": "fig.meca(spec={...}, scale='1c+m', component=2)"}
+```
+
+- `code` 原样写进 `build/gmt_plot.py`，照常 `snap()`；生成脚本仍是唯一渲染路径、仍可手改。
+- raw 只画**数据**（海岸线、震源球、剖面……）；图框仍由渲染器按 `map.frame` 统一添加，
+  不要在 raw 里再写 `basemap`/frame，否则会描两遍。
+- 只允许 `fig.` / `pygmt.` 开头的绘图语句；出现 `import`、`open(`、`savefig`、`os.`、`sys.`
+  会被拒绝。
+- 它**不参与几何测量**：preflight 出 R17 WARN，G3/G4/G5 不会检查它，交付说明里要写明。
+- 同一种 raw 用法反复出现时，回主仓库给渲染器补正式分支和 measure 检查，不要长期停在 raw。
+
 ## 手写代码规范（render_figure.py 不支持时）
+
+整张图 plan 表达不了（复合剖面、多坐标轴、特殊拼版）时，从
+`${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py` 起步，不要从空白文件写：
+
+```bash
+cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/gmt_plot_hand.py
+```
+
+骨架已经写好 `OUT/STEPS`、`snap()`、`manifest.json`、`page_cm`、`crop=False` 和
+`shift_origin`，你只替换中间绘图段。这样 measure 仍能读快照（没有 plan 时走部分检查：
+G1 页面、T1 字号、T2 重叠），交付检查也仍能找到脚本和 PDF。
 
 ### PyGMT 骨架
 
@@ -214,5 +254,7 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 
 ## 已知缺口
 
-- `render_figure.py` 尚无 `subplot` 分支。遇到多面板需求时手写 `with fig.subplot(...)`，但快照要按面板拆分命名，否则 measure 无法归因。
+- `render_figure.py` 尚无 `subplot` 分支。遇到多面板需求时改用
+  `references/handwritten_skeleton.py` 手写 `with fig.subplot(...)`，按面板拆分
+  `snap()`；或先用 raw 图层只补 subplot 那一块。不要停在“无法渲染”。
 - `element.type == "symbol"` 尚未实现，渲染时直接报 `unsupported element type`；需要时手写 `fig.plot(style="c...")` 并保留对应快照。

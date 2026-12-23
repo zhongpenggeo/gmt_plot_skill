@@ -298,6 +298,10 @@ EOF
 - `map`：`region`、`projection`、**`frame_cm`（主图框宽高，必须显式声明）**、`span_km`、`oblique`、`color_layers`
 - `layout`：`grid`（如 4×4）与 `blank_cells`（声明为空白的格子）
 - `elements[]`：每个元素必须有 `id`、`type`、`on`、`anchor`、`offset_cm`、`size_cm`，并按需给 `cells`
+- `layers[]`：每个图层给 `id`、`type` 和该类型支持的键；**支持表以
+  `render_figure.py --list-support` 为准**，不要凭印象加字段（未知键会 WARN，`--strict` 失败）。
+  单个图层/参数确实表达不了时，可写一条 `{"type": "raw", "code": "fig.<...>"}`：
+  代码原样进入生成脚本、照常快照，但不参与几何测量（preflight R17 WARN）
 
 三条容易写错的约定：
 
@@ -312,6 +316,8 @@ EOF
 
 ```bash
 python3 ${CLAUDE_SKILL_DIR}/scripts/render_plan.py plan.json --output plan.md
+# 交付前空跑一次渲染器，确认 plan 的每个键都被支持（不执行 GMT）
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --check
 ```
 
 将以上分析汇总，生成一个结构化的计划。计划格式如下：
@@ -440,7 +446,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json --json preflight.json
 
 - **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。
 - WARN 可以带病前进，但要在计划里写明理由。
-- 规则 R1–R16 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检。
+- 规则 R1–R17 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检、raw 图层提示。
 - 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标太粗/太贴框""图例过大""字号与画幅不协调""组件压在数据密集区"。
 
 ## 重要提示

@@ -24,10 +24,12 @@ python test/run_all.py --only regional_relief --verbose
 `render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
 （不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
 
-`check_contract.py` 另外守住四条契约：生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
+`check_contract.py` 另外守住七条契约：生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
 `media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；含中文的 plan 必须被 preflight R16
 拒绝，声明 `cjk_ready` + `cjk_font` 后才放行；每个渲染成功的 build 都必须有
-`preview/index.json`、`contact.png`，且 PNG/差分图数量与 manifest 快照一致。
+`preview/index.json`、`contact.png`，且 PNG/差分图数量与 manifest 快照一致；
+`raw` 图层要原样落进脚本并出 R17 WARN，写文件的 raw 代码要被拒绝；plan 未知键要 WARN、
+`--strict` 下退出 1；手写骨架在无 plan 的 manifest 上能被 measure 正常检查。
 `run_all.py` 最后会自动调用它。
 
 ## 目录约定
@@ -87,3 +89,6 @@ python3 test/check_examples.py --write
 8. GMT 6.7 的 `MAP_FRAME_TYPE` 默认是 `fancy`，矩形投影 + `af` 会出棋盘格边框；生成脚本必须显式写 `plain`。
 9. 固定 `PS_MEDIA="A4"` + `crop=False` 会把 15cm 的图缩在 A4 左下角；现在默认 `media="auto"`，按内容+边距生成页面，固定纸张也居中。
 10. GMT 不会因为 `FONT_*` 指到中文字体就正确输出中文；内置范例改用英文，中文 plan 由 preflight R16 强制声明 CJK 环境。
+11. 渲染器原先只挑认识的键，plan 里多写的字段被静默丢弃；现在 `--check` 打印 `unknown key`，`--strict` 退出 1。
+12. 遇到不支持的图层，eval 里的 agent 会直接改 workspace 的技能副本；现在先走 `raw` 图层（原样输出、不测量），反复出现才回主仓库补分支。
+13. plan 表达不了的整张图会完全脱离链路（没有 manifest/steps）；`references/handwritten_skeleton.py` + measure 的部分计划模式把交付契约保住。

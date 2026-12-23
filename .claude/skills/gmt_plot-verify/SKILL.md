@@ -21,7 +21,9 @@ description: >
 python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
 ```
 
-前置依赖：`build/` 必须由 `gmt_plot:plot` 的 `render_figure.py` 生成（含 `steps/*.pdf` 与 `manifest.json`）。
+前置依赖：`build/` 必须含 `steps/*.pdf` 与 `manifest.json`——由 `render_figure.py` 或
+`references/handwritten_skeleton.py` 生成。manifest 的 `plan` 为 null（手写图）时，
+measure 只跑与 plan 无关的检查：G1 页面、T1 字号、T2 重叠。
 
 - 元素身份来自**逐步快照差分**：第 k 版 PDF 减第 k-1 版，新增的文本/图像/矢量就属于第 k 个模块，不需要猜
 - 检查项：
@@ -33,10 +35,12 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
   - D1 文本是否压在高密度数据区：把主图框切成 8×8，只统计**数据步**（图层+图框那一版快照）的矢量/文本墨迹，取数量最高的 20% 格子为"密集格"；某个文本有超过一半面积落在密集格上就 WARN。纯栅格底图（没有矢量要素）时格子数值都很低，检查自动闭嘴，不会乱报
   - T1 字号偏差、T2 文本两两重叠
 - 比例尺的锚点测量会先剔除最外层矩形：GMT 给比例尺画的框比尺身大一圈，不剔除会整体偏 0.4 cm 左右
-- 输出 `defects.json`：每条带 `element_id / rule / expected / observed`，可直接交给 `gmt_plot:polish` 做定向修改
+- 输出 `defects.json`：每条带 `element_id / rule / expected / observed`，模块级缺陷还带
+  `step`（`steps/NN_<id>.pdf`）和 `diff`（`preview/diff_NN_<id>.png`），路径相对 `build/`
 - 只读 `crop=False` 的 PDF。**不要读 PNG/JPG 做测量**，也不要把 PS 文本喂给模型
 
-`defects.json` 非空时不要凭感觉改代码——先看 `element` 字段定位到具体模块。
+`defects.json` 非空时不要凭感觉改代码——先打开 `element` 对应的 `diff` 图，红色就是该模块
+这一步新画的内容；整体演进看 `build/preview/contact.png`。
 
 ## 兼容路径：verify_plot.py（无 plan.json 时的像素检测，已降级）
 

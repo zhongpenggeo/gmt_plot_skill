@@ -8,7 +8,9 @@ generated script is standalone (plain pygmt, absolute/derived paths) and
 writes the same step snapshots + manifest that measure.py consumes.
 
     python render_figure.py plan.json [--outdir build] [--final out.pdf]
-                                       [--script PATH]
+                                       [--script PATH] [--check] [--strict]
+                                       [--no-preview]
+    python render_figure.py --list-support
 
 Writes:
     build/gmt_plot.py                 the script (executed by this command)
@@ -20,14 +22,86 @@ Writes:
 
 Re-running overwrites build/gmt_plot.py.  Keep hand edits as a separate copy
 (e.g. gmt_plot_hand.py) if you need both.
+
+Unknown plan keys are reported (``--strict`` makes them fatal) instead of being
+silently dropped.  A ``raw`` layer is emitted verbatim and snapshotted, but has
+no geometry contract (preflight R17 WARN).
 """
 import argparse
 import json
 import pathlib
 import subprocess
 import sys
+import textwrap
 
 PLAN_ONLY = set()
+
+# Fields each branch consumes.  Anything outside type+common+these is silently
+# ignored by the emitter, so main() lints plans against this table instead.
+COMMON_LAYER_KEYS = {"id", "type", "region", "projection"}
+LAYER_KEYS = {
+    "grdimage": {"grid", "cmap", "shading"},
+    "coast": {"shorelines", "water", "land", "borders",
+              "area_thresh", "resolution"},
+    "plot": {"data", "fill", "pen", "style"},
+    "meca": {"event", "spec", "scale", "convention", "component",
+             "compression_fill", "extension_fill", "pen", "outline", "nodal"},
+    "histogram": {"data", "series", "histtype", "fill", "pen", "bar_width",
+                  "bar_offset", "center", "horizontal", "cumulative",
+                  "distribution", "stairs", "annotate", "frame"},
+    "text": {"x", "y", "text", "font", "justify"},
+    "frame": {"frame"},
+    "raw": {"code", "note"},
+}
+COMMON_ELEMENT_KEYS = {"id", "type", "anchor", "offset_cm", "size_cm",
+                       "on", "cells"}
+ELEMENT_KEYS = {
+    "colorbar": {"cpt", "label", "frame"},
+    "legend": {"items", "box", "symbol_gap_cm", "text_gap_cm"},
+    "scalebar": {"length", "length_km", "fancy", "box", "label"},
+    "northarrow": {"fancy", "labels"},
+    "inset": {"region", "projection", "layers", "box"},
+    "text": {"x", "y", "text", "font", "justify", "dense_ok"},
+}
+
+# Raw layers execute plan-supplied source.  The plan is local and trusted, but
+# keep the obvious footguns out: a raw block draws, it does not import, write
+# files or call the interpreter.
+RAW_FORBIDDEN = ("import ", "savefig", "open(", "eval(", "exec(",
+                 "__", "os.", "sys.", "subprocess")
+
+
+def lint_plan(plan):
+    """Unknown/unsupported plan keys -> human-readable warnings."""
+    out = []
+    groups = (("layer", plan.get("layers", []),
+               COMMON_LAYER_KEYS, LAYER_KEYS),
+              ("element", plan.get("elements", []),
+               COMMON_ELEMENT_KEYS, ELEMENT_KEYS))
+    for noun, items, common, table in groups:
+        for item in items:
+            kind = item.get("type")
+            if kind not in table:
+                out.append(f"{noun} {item.get('id', '?')!r}: "
+                           f"unsupported type {kind!r}")
+                continue
+            extra = sorted(set(item) - common - table[kind])
+            for key in extra:
+                out.append(f"{noun} {item.get('id', '?')!r} ({kind}): "
+                           f"unknown key {key!r} -- ignored by the renderer")
+    return out
+
+
+def print_support():
+    print("layers (type + common " + ", ".join(sorted(COMMON_LAYER_KEYS)) + "):")
+    for kind, keys in sorted(LAYER_KEYS.items()):
+        print(f"  {kind:12s} {', '.join(sorted(keys)) or '-'}")
+    print("elements (type + common "
+          + ", ".join(sorted(COMMON_ELEMENT_KEYS)) + "):")
+    for kind, keys in sorted(ELEMENT_KEYS.items()):
+        print(f"  {kind:12s} {', '.join(sorted(keys)) or '-'}")
+    print("raw layer: 'code' is emitted verbatim and snapshotted, but not "
+          "measured (preflight R17 WARN)")
 
 # --- plan -> numbers -------------------------------------------------------
 
@@ -241,7 +315,8 @@ def emit_layer(layer, region, projection, out, indent="", base=None):
     reg = layer.get("region", region)
     proj = layer.get("projection", projection)
     lid = layer.get("id", kind)
-    out.append(f"{indent}# --- layer {lid} ({kind})")
+    if kind != "raw":
+        out.append(f"{indent}# --- layer {lid} ({kind})")
     if kind == "grdimage":
         cpt_lines, cpt_expr = emit_cpt(layer.get("cmap", "geo"), lid, out, indent)
         out.extend(cpt_lines)
@@ -307,6 +382,22 @@ def emit_layer(layer, region, projection, out, indent="", base=None):
         frame = normalize_frame(layer.get("frame", ["af", "WSne"]))
         out.append(f"{indent}fig.basemap(region={reg!r}, projection={proj!r}, "
                    f"frame={frame!r})")
+    elif kind == "raw":
+        code = layer.get("code")
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError(f"raw layer {lid!r} needs a non-empty 'code' string")
+        hit = [w for w in RAW_FORBIDDEN if w in code]
+        if hit:
+            raise ValueError(f"raw layer {lid!r} contains forbidden token "
+                             f"{hit[0]!r}; a raw block may only draw")
+        lines = textwrap.dedent(code).strip("\n").splitlines()
+        if not lines[0].lstrip().startswith(("fig.", "pygmt.")):
+            raise ValueError(f"raw layer {lid!r} must start with 'fig.' or "
+                             f"'pygmt.'; got {lines[0].strip()!r}")
+        out.append(f"{indent}# --- layer {lid} (raw, not measured)")
+        if layer.get("note"):
+            out.append(f"{indent}# {layer['note']}")
+        out.extend(f"{indent}{line}" if line.strip() else "" for line in lines)
     else:
         raise ValueError(f"unsupported layer type: {kind}")
 
@@ -518,25 +609,49 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("plan")
+    ap.add_argument("plan", nargs="?")
     ap.add_argument("--outdir", default="build")
     ap.add_argument("--final", default="out.pdf")
     ap.add_argument("--script", default=None,
                     help="path of the generated script (default: <outdir>/gmt_plot.py)")
+    ap.add_argument("--check", action="store_true",
+                    help="write the script but do not execute GMT")
+    ap.add_argument("--strict", action="store_true",
+                    help="exit 1 if the plan has unknown/unsupported keys")
+    ap.add_argument("--list-support", action="store_true",
+                    help="print supported layer/element types and keys")
     ap.add_argument("--no-preview", action="store_true",
                     help="do not rasterise steps into <outdir>/preview/")
     args = ap.parse_args()
 
+    if args.list_support:
+        print_support()
+        return 0
+    if not args.plan:
+        ap.error("plan is required unless --list-support is used")
+
     plan_path = pathlib.Path(args.plan)
     plan = json.loads(plan_path.read_text())
+    problems = lint_plan(plan)
+    for p in problems:
+        print(f"WARN {p}", file=sys.stderr)
+
     outdir = pathlib.Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "steps").mkdir(parents=True, exist_ok=True)
 
     script = pathlib.Path(args.script) if args.script else outdir / "gmt_plot.py"
     script.parent.mkdir(parents=True, exist_ok=True)
-    text = build_script(plan, outdir, args.final, plan_path, script)
+    try:
+        text = build_script(plan, outdir, args.final, plan_path, script)
+    except ValueError as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+        return 2
     script.write_text(text)
+
+    if args.check:
+        print(f"checked {script}: {len(problems)} warning(s), not executed")
+        return 1 if (args.strict and problems) else 0
 
     # Run the generated source itself, with the file name attached so any
     # traceback points at a real line the user can edit.
@@ -559,7 +674,8 @@ def main():
         else:
             print("preview: skipped (preview.py or manifest.json missing)",
                   file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

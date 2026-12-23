@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R16, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R17, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
     python preflight.py plan.json [--json report.json] [--strict]
@@ -56,6 +56,7 @@ plan.json 的最小结构（单位：cm / pt）
   R14 每个色标必须有标签；不同 CPT <= 2；有颜色映射图层就必须有色标
   R15 页面只能是 auto/A4/letter；auto 的 page_margin_cm ∈ [0.2, 3]
   R16 含中文文本时必须声明 figure.cjk_ready=true 和 figure.cjk_font
+  R17 raw 图层不可几何测量（WARN；渲染器原样输出，稳定后应补结构化分支）
 """
 import argparse
 import json
@@ -173,6 +174,15 @@ def run(plan):
         elif not fig.get("cjk_font"):
             r.add("FAIL", "R16", None, "figure.cjk_ready=true 但缺少 figure.cjk_font",
                   "字体族名，如 'Noto Sans CJK SC'", None)
+
+    # ---- R17 raw layers --------------------------------------------------
+    # A raw layer is a controlled escape hatch: the code is emitted verbatim
+    # and snapshotted, but measure.py has no geometry contract for it.
+    for layer in plan.get("layers", []):
+        if layer.get("type") == "raw":
+            r.add("WARN", "R17", layer.get("id"),
+                  "raw 图层按原样输出，不参与几何测量（G3/G4/D1 不检查）",
+                  "优先用结构化图层；稳定后补渲染器分支", None)
 
     width = fig.get("width_cm")
     base = fig.get("base_font_pt")

@@ -143,6 +143,27 @@ overwrites `build/gmt_plot.py`, so record any hand edit that is meant to persist
 to `plan.json` or add a renderer branch — otherwise the next run silently drops it. After running a
 hand-edited copy, re-run `preview.py --manifest build/manifest.json` to refresh the step diffs.
 
+### When plan.json cannot express the figure
+
+Ask the renderer what it supports instead of reading its source:
+
+```bash
+python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py --list-support
+python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --check --strict
+```
+
+Unknown plan keys now produce a warning (and fail under `--strict`); they are no longer silently
+dropped. For gaps:
+
+- **One layer or parameter** — add a `raw` layer to `plan.json`:
+  `{"id":"x","type":"raw","code":"fig.meca(...)"}`. The code is emitted verbatim and snapshotted,
+  but is not geometrically measured (preflight R17 WARN).
+- **Whole composite figure** — copy `gmt_plot-plot/references/handwritten_skeleton.py` to
+  `build/gmt_plot_hand.py`. It keeps `manifest.json`, cumulative `steps/` and `crop=False`;
+  `measure.py` then runs its plan-less checks (page, font size, overlap).
+- **Do not patch `render_figure.py` inside a workspace copy** — the change never returns to the
+  repository and has no tests. Extend the real renderer only when a raw usage keeps recurring.
+
 ### Available Data Sources
 
 - **GMT Remote**: Earth relief, gravity, magnetics, crustal age, masks, satellite imagery, planetary data
@@ -259,6 +280,25 @@ anchor/offset_cm/size_cm 的来历），复制成 `gmt_plot_hand.py` 后直接�
 `build/gmt_plot.py`：要保留的改动或回填 `plan.json`，或补进 renderer 分支，并在交付说明里列出
 “哪些手改不在 plan 里”，否则下一轮会被静默冲掉。
 
+### plan 表达不了时
+
+先查渲染器能力，不要读源码猜：
+
+```bash
+python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py --list-support
+python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --check --strict
+```
+
+未知字段现在会打印 `WARN ... unknown key`（`--strict` 下退出 1），不再静默丢弃。缺口分两类：
+
+- **单个图层/参数**：在 `plan.json` 的 `layers` 里写 `raw` 图层，`code` 原样进入生成脚本并照常
+  `snap()`；它不参与几何测量（preflight R17 WARN），交付时要说明。
+- **整张复合图**：复制 `gmt_plot-plot/references/handwritten_skeleton.py` 为
+  `build/gmt_plot_hand.py`。骨架保留 `manifest.json`、累计 `steps/`、`crop=False`；
+  `measure.py` 在 manifest 无 plan 时执行部分检查（G1 页面、T1 字号、T2 重叠）。
+- **不要改 workspace 里的 `render_figure.py`**：改动不回流主仓库、没有测试。只有 raw 用法
+  反复出现时，才回主仓库给渲染器补正式分支和 measure 检查。
+
 ### 实现原理
 
 整套流程只有一条硬约束：**布局在 plan.json 里是数字，画出来也必须是可测的数字**。
@@ -266,7 +306,7 @@ anchor/offset_cm/size_cm 的来历），复制成 `gmt_plot_hand.py` 后直接�
 
 ```
 plan.json
-   │  preflight.py     纯算术，不碰 GMT：R1–R16 几何/字号/占用格/页面/中文预检
+   │  preflight.py     纯算术，不碰 GMT：R1–R17 几何/字号/占用格/页面/中文预检/raw 提示
    ▼
 render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
    │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
@@ -309,6 +349,10 @@ for el in plan["elements"]:
 - 页面策略：`figure.media="auto"` 时按图框/元素包围盒 + `page_margin_cm` 算自定义 `PS_MEDIA`；固定纸张则居中。开头显式 `fig.shift_origin(...)` 抵消 GMT 默认的一英寸页边距，页面左下角因此是已知绝对原点。
 - `pygmt.config(MAP_FRAME_TYPE="plain")`：GMT 6.7 默认 `fancy`，矩形投影 + `af` 会画出棋盘格边框；这是 eval 案例 04 的直接缺陷。
 - 中文预检：GMT 6.7 不会自动支持中文（只换字体仍乱码）。plan 的图上文字含中文时，必须声明 `figure.cjk_ready=true` + `figure.cjk_font`，否则 preflight R16 FAIL；内置范例改用英文标签。
+- **受控子集**：渲染器只实现 `--list-support` 列出的键，plan 里多写的键会 WARN（`--strict` 失败），
+  不再默默丢掉。单个缺口写 `raw` 图层（原样输出、不测量）；整图缺口用
+  `references/handwritten_skeleton.py`，两者都保留 `manifest.json` + `steps/` + `out.pdf`，
+  所以 measure 与交付检查仍有效。
 - `manifest.json` 记录 `{plan, final, page_cm, steps:[{index,id,kind,file}]}`，measure 只认这个清单，不猜文件名。
 - **快照的消费端**：渲染完自动调用 `preview.py`，把每一版栅格化，并以上一版为底生成差分图（新增墨迹红色、消失蓝色）。所有快照共用同一个 `PS_MEDIA`，页面尺寸完全一致，差分不需要配准。`build/preview/index.json` 是 `steps` 文件名到 PNG 的映射，measure 用它给缺陷附上 `diff` 路径。生成脚本本身不依赖 PIL；手改脚本后单独再跑一次 `preview.py`。
 
