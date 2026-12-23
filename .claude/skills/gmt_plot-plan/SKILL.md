@@ -289,7 +289,12 @@ EOF
 
 **先写 `plan.json`，再由它渲染 `plan.md`。** `plan.json` 是唯一的机器可读真源，`plan.md` 只是给人看的视图。字段结构见 `references/plan.example.json`：
 
-- `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`media`、`dpi`
+- `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`media`、`page_margin_cm`、`dpi`
+  - `width_cm` 是**设计画幅宽**，只用于 R10 的字号/图宽比和排版推算；实际页面由 `media` 与 `map.frame_cm` 决定
+  - `media` 默认 `"auto"`：页面 = 图框/元素包围盒 + 每边 `page_margin_cm`（默认 1.5），
+    不要把 `"A4"` 当默认值；只有用户明确要求固定纸张时才写 `"A4"`/`"letter"`，渲染器会把内容居中
+  - 图上文字用中文时，必须同时写 `"cjk_ready": true` 和 `"cjk_font": "<字体族>"`；
+    否则 preflight R16 直接 FAIL（GMT 6.7 需要额外的字体/编码配置，见 plot 技能）
 - `map`：`region`、`projection`、**`frame_cm`（主图框宽高，必须显式声明）**、`span_km`、`oblique`、`color_layers`
 - `layout`：`grid`（如 4×4）与 `blank_cells`（声明为空白的格子）
 - `elements[]`：每个元素必须有 `id`、`type`、`on`、`anchor`、`offset_cm`、`size_cm`，并按需给 `cells`
@@ -435,7 +440,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json --json preflight.json
 
 - **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。
 - WARN 可以带病前进，但要在计划里写明理由。
-- 规则 R1–R14 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义。
+- 规则 R1–R16 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检。
 - 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标太粗/太贴框""图例过大""字号与画幅不协调""组件压在数据密集区"。
 
 ## 重要提示

@@ -25,7 +25,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
 
 - 元素身份来自**逐步快照差分**：第 k 版 PDF 减第 k-1 版，新增的文本/图像/矢量就属于第 k 个模块，不需要猜
 - 检查项：
-  - G1 页面尺寸 vs PS_MEDIA
+  - G1 页面尺寸：固定纸张 vs `PS_MEDIA`；`media="auto"` vs 渲染器写入 `manifest.json` 的 `page_cm`
   - G2 主图框实测尺寸 vs `map.frame_cm`
   - G3 色标 bbox vs anchor/offset/size（四个边的 Δ 以 cm 报告，容差 0.20 cm）
   - G4 图例/比例尺/指北针/插图的**锚点角**是否落在计划位置（容差 0.20 cm）；测的是渲染器唯一能精确控制的那一个点

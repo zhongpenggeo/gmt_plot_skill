@@ -2,7 +2,7 @@
   "case": "global_seismicity",
   "figure": {
     "width_cm": 17.5,
-    "media": "A4",
+    "media": "auto",
     "dpi": 300,
     "base_font_pt": 7
   },

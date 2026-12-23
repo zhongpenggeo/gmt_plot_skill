@@ -1,6 +1,6 @@
-# test/ — 插件的端到端测试
+# test/ — 技能套件的端到端测试
 
-`cases/` 测的是**测量链本身**（每个 case 必须能失败）；`test/` 测的是**插件面对真实需求时能做到什么**：一份需求 → 一个 plan.json → preflight → 渲染 → 对账，全程调用 `.claude/skills/*/scripts` 里的真脚本，不复制代码。
+`cases/` 测的是**测量链本身**（每个 case 必须能失败）；`test/` 测的是**技能面对真实需求时能做到什么**：一份需求 → 一个 plan.json → preflight → 渲染 → 对账，全程调用 `.claude/skills/*/scripts` 里的真脚本，不复制代码。
 
 ```bash
 conda activate gmt                # 需要 pygmt + pymupdf
@@ -23,6 +23,10 @@ python test/run_all.py --only regional_relief --verbose
 
 `render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
 （不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
+
+`check_contract.py` 另外守住三条 P0 契约：生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
+`media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；含中文的 plan 必须被 preflight R16
+拒绝，声明 `cjk_ready` + `cjk_font` 后才放行。`run_all.py` 最后会自动调用它。
 
 ## 目录约定
 
@@ -78,3 +82,6 @@ python3 test/check_examples.py --write
    并在近等面积候选里取内圈。
 7. GMT 会把图框边按刻度拆成多段（72→188.7、188.7→305.5…），原来的"必须有一条线贯穿全边"判定因此失效；
    改为检查线段并集是否覆盖整条边。
+8. GMT 6.7 的 `MAP_FRAME_TYPE` 默认是 `fancy`，矩形投影 + `af` 会出棋盘格边框；生成脚本必须显式写 `plain`。
+9. 固定 `PS_MEDIA="A4"` + `crop=False` 会把 15cm 的图缩在 A4 左下角；现在默认 `media="auto"`，按内容+边距生成页面，固定纸张也居中。
+10. GMT 不会因为 `FONT_*` 指到中文字体就正确输出中文；内置范例改用英文，中文 plan 由 preflight R16 强制声明 CJK 环境。

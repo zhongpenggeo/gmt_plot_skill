@@ -1,7 +1,7 @@
 {
   "figure": {
     "width_cm": 17.5,
-    "media": "A4",
+    "media": "auto",
     "dpi": 300,
     "base_font_pt": 9,
     "title_pt": 12
@@ -23,7 +23,7 @@
     "frame": [
       "af",
       "WSne",
-      "+t中国南海及邻区地形图"
+      "+tSouth China Sea and Adjacent Topography"
     ]
   },
   "layers": [
@@ -61,8 +61,8 @@
           500
         ]
       },
-      "label": "高程 (m)",
-      "frame": "af+l高程 (m)",
+      "label": "Elevation (m)",
+      "frame": "af+lElevation (m)",
       "anchor": "BR",
       "offset_cm": [
         0.9,

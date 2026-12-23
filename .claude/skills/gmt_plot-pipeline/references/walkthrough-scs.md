@@ -24,15 +24,19 @@ pygmt grdinfo relief_scs_05m.grd   # 或用 gmt grdinfo，确认范围与单位
 
 ```jsonc
 "map": {"region":[105,122,2,23], "projection":"M14c", "frame_cm":[14.0,17.83],
-        "span_km":1846, "color_layers":1, "frame":["af","WSne","+t中国南海及邻区地形图"]},
+        "span_km":1846, "color_layers":1, "frame":["af","WSne","+tSouth China Sea and Adjacent Topography"]},
 "elements": [
   {"id":"colorbar_elev","type":"colorbar","anchor":"BR","offset_cm":[0.9,0.4],
    "size_cm":[0.3,11.0],"cpt":{"base":"etopo1","range":[-8000,9000,500]},
-   "label":"高程 (m)","frame":"af+l高程 (m)"},
+   "label":"Elevation (m)","frame":"af+lElevation (m)"},
   {"id":"scalebar","type":"scalebar","anchor":"BL","offset_cm":[0.8,0.8],
    "size_cm":[3.4,0.4],"length_km":500}
 ]
 ```
+
+> 示例刻意用英文图上标签。GMT 6.7 直接写中文会在 PDF 里乱码；要写中文，
+> 先在环境里配好 CJK 字体/编码链，并在 plan 的 `figure` 里声明
+> `cjk_ready: true` + `cjk_font`，否则 preflight R16 会 FAIL。
 
 几个数值的来历：
 

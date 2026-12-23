@@ -1,6 +1,6 @@
 {
   "case": "regional_relief",
-  "figure": {"width_cm": 17.5, "media": "A4", "dpi": 300, "base_font_pt": 8},
+  "figure": {"width_cm": 17.5, "media": "auto", "dpi": 300, "base_font_pt": 8},
   "map": {
     "region": [105, 125, 3, 25],
     "projection": "M15c",

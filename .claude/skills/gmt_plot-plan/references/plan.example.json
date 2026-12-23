@@ -3,7 +3,8 @@
   "note": "示例：南海地形图，右侧竖直色标、右上图例、左下比例尺、左上指北针。用于 preflight.py 的基准输入。",
   "figure": {
     "width_cm": 17.5,
-    "media": "A4",
+    "media": "auto",
+    "page_margin_cm": 1.5,
     "dpi": 600,
     "base_font_pt": 8.0,
     "title_pt": 10.0,

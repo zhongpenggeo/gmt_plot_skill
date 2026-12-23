@@ -100,7 +100,7 @@ are developer artifacts and are not required by any skill.
 | `plan.md` | plan | Human-readable rendering of the plan |
 | `preflight.json` | plan | Rule report (hard failures block rendering) |
 | `build/gmt_plot.py` | plot | **Generated PyGMT source — the deliverable users hand-edit** |
-| `build/out.pdf` | plot | Final figure (uncropped, absolute page coords) |
+| `build/out.pdf` | plot | Final figure (uncropped). `media:"auto"` page = content + margins; fixed paper is centred |
 | `build/steps/NN_*.pdf` | plot | Per-module snapshots for defect attribution |
 | `build/manifest.json` | plot | Step → layer/element mapping consumed by measure |
 | `defects.json` | verify | FAIL/WARN findings with check id and owner |
@@ -117,7 +117,10 @@ The PDF is treated as a structured document, not a picture:
    origin at the frame's lower-left.
 3. **Geometric assertions.** G1 page size, G2 frame size, G3 colorbar bbox, G4 anchor corner of
    legend/scalebar/north-arrow/inset, G5 element sizes, T1 font sizes, T2 text overlap, and D1
-   (text covering the densest 20 % of an 8×8 ink grid over the frame).
+   (text covering the densest 20 % of an 8×8 ink grid over the frame). The generated config also
+   forces `MAP_FRAME_TYPE="plain"`; GMT 6.7's default `fancy` draws a checkerboard frame on
+   rectangular projections. Plans containing CJK figure text must declare `cjk_ready` + `cjk_font`
+   (preflight R16), or use English labels.
 4. **Contract.** FAIL means geometry contradicts `plan.json` and must be fixed; WARN means suspicious
    or auto-sized and is reported to the user. Only 0 FAIL may ship.
 
@@ -233,7 +236,7 @@ gmt_plot_skill/
 | `plan.md` | plan | 计划的人读版 |
 | `preflight.json` | plan | 规则报告（FAIL 阻断渲染） |
 | `build/gmt_plot.py` | plot | **生成的 PyGMT 源码，交付物，用户手改的就是它** |
-| `build/out.pdf` | plot | 最终图（未裁边，绝对页面坐标） |
+| `build/out.pdf` | plot | 最终图（未裁边）。`media:"auto"` 页面=内容+边距；固定纸张居中 |
 | `build/steps/NN_*.pdf` | plot | 逐模块快照，用于缺陷归因 |
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
@@ -254,7 +257,7 @@ anchor/offset_cm/size_cm 的来历），复制成 `gmt_plot_hand.py` 后直接�
 
 ```
 plan.json
-   │  preflight.py     纯算术，不碰 GMT：R1–R14 几何/字号/占用格
+   │  preflight.py     纯算术，不碰 GMT：R1–R16 几何/字号/占用格/页面/中文预检
    ▼
 render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
    │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
@@ -293,7 +296,10 @@ for el in plan["elements"]:
 
 - PyGMT 的 `savefig` 是**累积**的：每一版都包含前面所有模块，所以第 k 版减第 k-1 版 = 第 k 个模块新增的文本/矢量/位图。这是元素归因的全部机制，不需要标签、不需要局部重绘。
 - 每次 `savefig(..., crop=False)`，并 `pygmt.config(PS_MEDIA=...)`。`crop=True` 会把页面裁到内容边界，页面原点变化，绝对 cm 坐标全部失效。
-- `manifest.json` 记录 `{plan, final, steps:[{index,id,kind,file}]}`，measure 只认这个清单，不猜文件名。
+- 页面策略：`figure.media="auto"` 时按图框/元素包围盒 + `page_margin_cm` 算自定义 `PS_MEDIA`；固定纸张则居中。开头显式 `fig.shift_origin(...)` 抵消 GMT 默认的一英寸页边距，页面左下角因此是已知绝对原点。
+- `pygmt.config(MAP_FRAME_TYPE="plain")`：GMT 6.7 默认 `fancy`，矩形投影 + `af` 会画出棋盘格边框；这是 eval 案例 04 的直接缺陷。
+- 中文预检：GMT 6.7 不会自动支持中文（只换字体仍乱码）。plan 的图上文字含中文时，必须声明 `figure.cjk_ready=true` + `figure.cjk_font`，否则 preflight R16 FAIL；内置范例改用英文标签。
+- `manifest.json` 记录 `{plan, final, page_cm, steps:[{index,id,kind,file}]}`，measure 只认这个清单，不猜文件名。
 
 #### 3. 测量：把 PDF 当数据库
 
@@ -325,7 +331,7 @@ for el in plan["elements"]:
 
 | 编号 | 断言 | 期望值来源 | 容差 | 级别 | 说明 |
 |---|---|---|---|---|---|
-| G1 | 页面 = `PS_MEDIA` | `figure.media` | 2pt | FAIL | crop 没关时会立刻炸 |
+| G1 | 页面尺寸 | 固定纸张的 `PS_MEDIA`；`auto` 用 `manifest.page_cm` | 2pt | FAIL | crop 没关、auto 页面算错时会立刻炸 |
 | G2 | 图框宽高 | `map.frame_cm` | 0.20cm | FAIL | 投影高度估错、`-R` 不一致 |
 | G3 | 色标 bbox 四边 | anchor/offset/size 推导 | 0.20cm | FAIL | 报 Δ(x0,y0,x1,y1) |
 | G4 | 图例/比例尺/指北针/插图锚点角 | 同上 | 0.20cm | FAIL | 只比被钉住的坐标轴 |

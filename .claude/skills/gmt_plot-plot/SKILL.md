@@ -27,7 +27,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 不是另有一份等价逻辑）。
 
 - plan.json → **PyGMT**；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
-- 强制 `crop=False` + `PS_MEDIA`：裁边会改变页面原点，测量就失去绝对坐标
+- 强制 `crop=False`：裁边会改变页面原点，测量就失去绝对坐标
+- 页面由 `figure.media` 决定：`"auto"`（默认）= 图框与元素包围盒 + `page_margin_cm`（默认 1.5）每边；`"A4"`/`"letter"` = 固定纸张但把内容**居中**。渲染器用 `fig.shift_origin` 抵消 GMT 默认的一英寸页边距，所以页面原点仍是已知的绝对坐标
+- 必须 `pygmt.config(MAP_FRAME_TYPE="plain")`。GMT 6.7 的默认值是 `fancy`，在 Mercator/线性投影 + `frame=["af","WSne"]` 下会画出黑白棋盘格边框（案例 04 的实测缺陷）
 - **所有修饰组件的位置都由 anchor/offset_cm/size_cm 推导，不要手写位置字符串**。五条实测出来的 GMT 反直觉行为（GMT 6.7 / PyGMT 0.19，每条都做过对照实验）：
   - 色标：只有 `-Dx<x>/<y>+jBL` 能保证图框 cm 坐标精确（实测 0.00 cm）；`-Dj/-DJ` 的 `+o` 语义随 `+j` 变化，不要用
   - 色标 `+w` 是 `<length>/<thickness>`，默认竖排，`+h` 才横排
@@ -89,21 +91,24 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 import pygmt
 
 fig = pygmt.Figure()
-pygmt.config(PS_MEDIA="A4", FONT_ANNOT_PRIMARY="7p", FONT_LABEL="8p", FONT_TITLE="10p")
+pygmt.config(PS_MEDIA="18.8cx20.0c", MAP_FRAME_TYPE="plain",
+             FONT_ANNOT_PRIMARY="7p", FONT_LABEL="8p", FONT_TITLE="10p")
+# 页面尺寸按“内容 + 2×边距”算；手写时不要直接写 "auto"（GMT 不认识），
+# 再用 fig.shift_origin(xshift="1.5c", yshift="1.5c") 把内容移到页边距内。
 
 fig.basemap(region=[70, 140, 15, 55], projection="M15c", frame=["af", "WSen+t标题"])
 fig.grdimage("@earth_relief_01m", region=[70, 140, 15, 55], cmap="geo", shading="+d")
 fig.coast(region=[70, 140, 15, 55], shorelines="0.5p", borders=["1/0.5p"], water="lightblue")
 fig.savefig("build/steps/01_base.pdf", crop=False)
 
-fig.colorbar(cmap="geo", position="x12c/4c+jBL+w0.4c/6c+h", frame=["af+l高程 (m)"], H=True)
+fig.colorbar(cmap="geo", position="x12c/4c+jBL+w0.4c/6c+h", frame=["af+lElevation (m)"], H=True)
 fig.savefig("build/steps/02_colorbar.pdf", crop=False)
 ```
 
 ### 编写原则
 
 1. 严格按照 plan.json 中的数值（region、projection、frame_cm、字号、颜色）
-2. `pygmt.config(PS_MEDIA="A4")` + 每次 `savefig(..., crop=False)`，否则页面原点漂移、测量失效
+2. 每次 `savefig(..., crop=False)`；页面用自定义 `PS_MEDIA`（内容+边距）或固定纸张，并显式 `shift_origin`，否则页面原点漂移、测量失效
 3. 投影与 `-R` 保持一致；`-B` 用列表写（`frame=["af", "WSen", "+t标题"]`）
 4. CPT 与数据类型匹配：内置名只适合定名 CPT；有明确数据范围时用 `{"base","range"}` 生成
 5. 地形图加 `shading="+d"`（或按 plan 的 `-I` 参数）
@@ -184,6 +189,22 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 ### 遇到的问题和解决方案
 - [如有问题，记录在此]
 ```
+
+## 中文文本（CJK）
+
+GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；PDF 里会变成
+`ä¸­...` 这类乱码。完整链路需要注册 `PSL_custom_fonts.txt`、给 Ghostscript 配
+`cidfmap`，并设置 `PS_CHAR_ENCODING=Standard+`（见
+`../gmt_plot-pipeline/references/gmt-resources.md` 的“中文文本”一节）。
+
+本流水线不自动改用户环境，因此 preflight 用 R16 把这件事变成显式契约：
+
+- plan 里出现图上中文（title/label/frame/text）时，必须写
+  `"figure": {"cjk_ready": true, "cjk_font": "Noto Sans CJK SC"}`；
+- 没有 `cjk_ready` 就 FAIL，提示改英文或先配置环境；
+- 内置范例一律用英文标签，避免把乱码图当成功。
+
+`cjk_font` 会被渲染器写进 `FONT_*`；它只负责选字体，不负责装字体/编码链。
 
 ## 已知缺口
 

@@ -85,6 +85,9 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 - PyGMT 是主链路：**不要改用 bash 脚本**（bash 下模块失败仍返回 0，坏图被当成功）
 - 渲染器不是“黑盒画图”，而是**代码生成器**：它写出 `build/gmt_plot.py` 并执行该脚本。
   这个脚本是交付物——脱离本工具也能 `python build/gmt_plot.py` 运行，用户手改的就是它
+- 页面默认 `media="auto"`：按图框/元素包围盒 + `page_margin_cm` 生成紧凑页面；固定纸张才写
+  `A4`/`letter` 并居中。不要再用 A4 当默认，否则 15cm 的图会缩在 A4 左下角
+- 生成的 config 里强制 `MAP_FRAME_TYPE="plain"`：GMT 6.7 默认 `fancy`，矩形投影会出棋盘格边框
 - 渲染器不支持某个图层/元素时，在 render_figure.py 里补分支，或手写 PyGMT 片段；
   bash 版本只在用户明确索要时作为副本产出
 - 产物：`build/gmt_plot.py`（**生成脚本，交付**）、`build/out.pdf`、`build/manifest.json`、
@@ -110,7 +113,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 它把 PDF 当数据来读（PyMuPDF）：文字有 bbox 和字号，矢量图元有路径，位图有位置。
 逐项对照 plan：
 
-- **G1/G2** 页面尺寸、主图框尺寸与 plan 的 `frame_cm` 是否一致
+- **G1/G2** 页面尺寸（固定纸张或 auto 的 `manifest.page_cm`）、主图框尺寸与 plan 的 `frame_cm` 是否一致
 - **G3** 色标 bbox 与 plan 推导值（容差 0.20 cm）
 - **G4** 图例/比例尺/指北针/插图的锚点角是否落在 plan 的位置
 - **G5** 图例高度、比例尺长度（WARN）

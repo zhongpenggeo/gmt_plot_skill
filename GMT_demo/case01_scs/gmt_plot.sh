@@ -18,7 +18,7 @@ gmt begin scs_topo pdf,png,ps
   # 地形 + 阴影
   gmt grdimage relief_scs_05m.grd -R105/122/2/23 -JM14c \
       -Cetopo1 -Ishade_scs.grd+b0.6 \
-      -Baf -BWSen+t"中国南海及邻区地形图"
+      -Baf -BWSen+t"South China Sea and Adjacent Topography"
 
   # 海岸线 + 国界 + 陆地白色掩膜
   gmt coast -R105/122/2/23 -JM14c -Df \
@@ -27,7 +27,7 @@ gmt begin scs_topo pdf,png,ps
 
   # 竖直色标，锚定主图框右下角外侧
   gmt colorbar -Cetopo1 -DjBR+w7c/0.3c+o0.8c/0.4c \
-      -Baf+l"高程 (m)"
+      -Baf+l"Elevation (m)"
 
   # 比例尺，左下角
   gmt basemap -R105/122/2/23 -JM14c -LjBL+o0.8c/0.8c+w500k+f+u

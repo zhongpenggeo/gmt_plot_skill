@@ -74,7 +74,9 @@ def render(plan):
     out.append("|---|---|")
     rows = [
         ("输出宽度 (cm)", fig.get("width_cm")),
-        ("纸张 / 分辨率", f"{fig.get('media', '-')} / {fig.get('dpi', '-')} dpi"),
+        ("纸张 / 分辨率", f"{fig.get('media', 'auto')} / {fig.get('dpi', '-')} dpi"),
+        ("页边距 (cm)", fig.get("page_margin_cm", 1.5)
+         if fig.get("media", "auto") == "auto" else None),
         ("基础字号 (pt)", fig.get("base_font_pt")),
         ("标题字号 (pt)", fig.get("title_pt")),
         ("面板标签 (pt)", fig.get("panel_label_pt")),
@@ -139,7 +141,7 @@ def render(plan):
 
     out.append("## 校验\n")
     out.append("```bash\npython3 scripts/preflight.py plan.json\n```")
-    out.append("\n退出码 0 才进入绘图阶段。规则 R1–R14 见 preflight.py docstring。")
+    out.append("\n退出码 0 才进入绘图阶段。规则 R1–R16 见 preflight.py docstring。")
     return "\n".join(out) + "\n"
 
 

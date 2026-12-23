@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R14, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R16, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
     python preflight.py plan.json [--json report.json] [--strict]
@@ -11,8 +11,8 @@ Exit code: 0 = no FAIL (WARN allowed), 1 = at least one FAIL.
 plan.json 的最小结构（单位：cm / pt）
 
     {
-      "figure": {"width_cm": 17.5, "media": "A4", "dpi": 600,
-                 "base_font_pt": 8, "title_pt": 10,
+      "figure": {"width_cm": 17.5, "media": "auto", "page_margin_cm": 1.5,
+                 "dpi": 600, "base_font_pt": 8, "title_pt": 10,
                  "panel_label_pt": 10.4, "panel_label_bold": true},
       "map": {"region": [105,125,3,25], "projection": "M15c",
               "frame_cm": [15.0, 13.6], "span_km": 2200,
@@ -54,14 +54,36 @@ plan.json 的最小结构（单位：cm / pt）
   R12 点/方块符号 <= 0.35 cm，箭头 <= 0.6 cm，单类覆盖 <= 5% 图框面积
   R13 元素占用格必须落在空白格里
   R14 每个色标必须有标签；不同 CPT <= 2；有颜色映射图层就必须有色标
+  R15 页面只能是 auto/A4/letter；auto 的 page_margin_cm ∈ [0.2, 3]
+  R16 含中文文本时必须声明 figure.cjk_ready=true 和 figure.cjk_font
 """
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
 INSIDE_TYPES = {"legend", "scalebar", "northarrow", "inset"}
+TEXT_KEYS = {"frame", "label", "text", "title", "subtitle", "caption"}
+CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+
+
+def text_values(obj, key=None):
+    """Yield (key, string) for fields that end up as GMT text.
+
+    Prose fields such as note/_demo are deliberately not in TEXT_KEYS: a
+    Chinese explanation in the plan is fine, Chinese drawn on the map is not
+    unless CJK support was declared.
+    """
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from text_values(v, k)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from text_values(v, key)
+    elif isinstance(obj, str) and key in TEXT_KEYS:
+        yield key, obj
 # GMT 两字符对齐码：第一位是垂直方向（T/M/B），第二位是水平方向（L/C/R）
 ANCHOR_FX = {"L": 0.0, "C": 0.5, "R": 1.0}
 ANCHOR_FY = {"T": 1.0, "M": 0.5, "B": 0.0}
@@ -127,6 +149,30 @@ def run(plan):
     m = plan.get("map", {})
     layout = plan.get("layout", {})
     els = [e for e in plan.get("elements", []) if e.get("on", True)]
+
+    # ---- R15 page policy -------------------------------------------------
+    media = fig.get("media", "auto")
+    if media not in {"auto", "A4", "letter"}:
+        r.add("FAIL", "R15", None, f"figure.media={media!r} 不受支持",
+              "auto / A4 / letter", media)
+    margin = fig.get("page_margin_cm", 1.5)
+    if not isinstance(margin, (int, float)) or not 0.2 <= float(margin) <= 3.0:
+        r.add("FAIL", "R15", None,
+              f"figure.page_margin_cm={margin!r} 超出 [0.2, 3.0]cm",
+              "0.2–3.0cm（默认 1.5）", margin)
+
+    # ---- R16 CJK preflight ----------------------------------------------
+    cjk = sorted({s for k, s in text_values(plan) if CJK_RE.search(s)})
+    if cjk:
+        if not fig.get("cjk_ready"):
+            r.add("FAIL", "R16", None,
+                  "plan 含中文图上文字，但未声明 figure.cjk_ready=true；"
+                  "本机默认不会配置 GMT 的 CJK 字体/编码链",
+                  "figure.cjk_ready=true + cjk_font（或改用英文标签）",
+                  f"{len(cjk)} 条中文文本，例：{cjk[0]!r}")
+        elif not fig.get("cjk_font"):
+            r.add("FAIL", "R16", None, "figure.cjk_ready=true 但缺少 figure.cjk_font",
+                  "字体族名，如 'Noto Sans CJK SC'", None)
 
     width = fig.get("width_cm")
     base = fig.get("base_font_pt")

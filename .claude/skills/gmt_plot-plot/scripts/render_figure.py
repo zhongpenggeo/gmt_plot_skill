@@ -14,7 +14,7 @@ Writes:
     build/gmt_plot.py                 the script (executed by this command)
     build/steps/NN_<id>.pdf           cumulative snapshots, one per module
     build/manifest.json               id/kind/file per step
-    build/out.pdf                     final figure (uncropped)
+    build/out.pdf                     final figure (uncropped; auto page = content + margin)
 
 Re-running overwrites build/gmt_plot.py.  Keep hand edits as a separate copy
 (e.g. gmt_plot_hand.py) if you need both.
@@ -156,6 +156,79 @@ def _data_path(value, base):
         return value
     p = pathlib.Path(value)
     return str(p if p.is_absolute() else (base / p).resolve())
+
+
+# --- page geometry ---------------------------------------------------------
+
+# Page sizes in cm.  "auto" is not here: it is derived from the content.
+MEDIA_CM = {"A4": (21.0, 29.7), "letter": (21.59, 27.94)}
+
+
+COLORBAR_PAD_CM = 1.2     # room for tick numbers + label outside the bar
+
+
+def content_bbox(plan, fw, fh):
+    """Union of the map frame and every placed element, in frame cm.
+
+    A colorbar's plan bbox is only the bar; its tick numbers and label sit
+    outside it.  Pad the relevant side so an auto page does not clip them.
+    Text layers are map coordinates and normally inside the frame; they are
+    deliberately ignored.
+    """
+    boxes = [(0.0, 0.0, fw, fh)]
+    for el in plan.get("elements", []):
+        if not el.get("on", True):
+            continue
+        if not (el.get("anchor") and el.get("size_cm")):
+            continue
+        x0, y0, x1, y1 = element_bbox(el, fw, fh)
+        if el.get("type") == "colorbar":
+            w, h = el["size_cm"]
+            if h >= w:                      # vertical: labels left/right
+                if x0 >= fw:
+                    x1 += COLORBAR_PAD_CM
+                elif x1 <= 0:
+                    x0 -= COLORBAR_PAD_CM
+            else:                           # horizontal: labels below/above
+                if y1 <= 0:
+                    y0 -= COLORBAR_PAD_CM
+                elif y0 >= fh:
+                    y1 += COLORBAR_PAD_CM
+        boxes.append((x0, y0, x1, y1))
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def page_layout(plan, fw, fh):
+    """Return (PS_MEDIA, (xshift, yshift), (page_w, page_h), (content_w, content_h)).
+
+    ``media="auto"`` makes the page exactly the frame+elements plus
+    ``page_margin_cm`` on every side.  A fixed page (A4/letter) is kept but the
+    figure is centred on it, so a plan that asks for A4 still looks composed.
+    PyGMT's default one-inch page margin is bypassed by an explicit
+    ``fig.shift_origin``; that also makes the lower-left page corner a known
+    absolute origin for crop=False snapshots.
+    """
+    fig = plan.get("figure", {})
+    media = fig.get("media", "auto")
+    margin = float(fig.get("page_margin_cm", 1.5))
+    x0, y0, x1, y1 = content_bbox(plan, fw, fh)
+    cw, ch = x1 - x0, y1 - y0
+
+    if media == "auto":
+        pw, ph = cw + 2 * margin, ch + 2 * margin
+        shift = (margin - x0, margin - y0)
+        return f"{pw:g}cx{ph:g}c", shift, (pw, ph), (cw, ch)
+
+    if media not in MEDIA_CM:
+        raise ValueError(f"unsupported figure.media {media!r}; use 'auto', "
+                         f"'A4' or 'letter'")
+    pw, ph = MEDIA_CM[media]
+    if pw < cw or ph < ch:
+        raise ValueError(f"figure.media={media} is {pw:g}x{ph:g}cm but content "
+                         f"is {cw:.2f}x{ch:.2f}cm; use media='auto'")
+    shift = ((pw - cw) / 2 - x0, (ph - ch) / 2 - y0)
+    return media, shift, (pw, ph), (cw, ch)
 
 
 def emit_layer(layer, region, projection, out, indent="", base=None):
@@ -319,6 +392,7 @@ CPT = OUT / "cpt"
 STEPS.mkdir(parents=True, exist_ok=True)
 CPT.mkdir(parents=True, exist_ok=True)
 PLAN = pathlib.Path({plan_path!r})
+PAGE_CM = {page_cm!r}
 
 pygmt.config(
 {config_lines}
@@ -335,8 +409,12 @@ pygmt.config(
 #   * the frame is drawn after the data layers so its annotations sit on top.
 #
 # Frame size from plan: {frame_cm}
+# Page: {page_note}
+# shift_origin below zeroes PyGMT's default one-inch page margin; the frame
+# then sits at the planned offset inside a page of known absolute size.
 
 fig = pygmt.Figure()
+fig.shift_origin(xshift={xshift!r}, yshift={yshift!r})
 manifest = []
 
 
@@ -361,16 +439,19 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     base = plan["figure"].get("base_font_pt", 8)
     title = plan["figure"].get("title_pt", round(base * 1.25, 1))
     panel = plan["figure"].get("panel_label_pt", round(base * 1.3, 1))
-    cfg = [f"    PS_MEDIA={'%r' % plan['figure'].get('media', 'A4')},",
-           f"    FONT_ANNOT_PRIMARY={f'{base}p,Helvetica,black'!r},",
-           f"    FONT_LABEL={f'{base}p,Helvetica,black'!r},",
-           f"    FONT_TITLE={f'{title}p,Helvetica-Bold,black'!r},",
-           f"    FONT_HEADING={f'{panel}p,Helvetica-Bold,black'!r},"]
+    family = plan["figure"].get("cjk_font") or "Helvetica"
+    fw, fh = plan["map"]["frame_cm"]
+    media, (sx, sy), (pw, ph), (cw, ch) = page_layout(plan, fw, fh)
+    cfg = [f"    PS_MEDIA={media!r},",
+           "    MAP_FRAME_TYPE='plain',  # GMT 6.7 defaults to fancy (checkerboard)",
+           f"    FONT_ANNOT_PRIMARY={f'{base}p,{family},black'!r},",
+           f"    FONT_LABEL={f'{base}p,{family},black'!r},",
+           f"    FONT_TITLE={f'{title}p,{family}-Bold,black'!r},",
+           f"    FONT_HEADING={f'{panel}p,{family}-Bold,black'!r},"]
 
     body = ["", "# ================================================== layers", ""]
     region = plan["map"]["region"]
     projection = plan["map"]["projection"]
-    fw, fh = plan["map"]["frame_cm"]
 
     idx = 0
     for layer in plan.get("layers", []):
@@ -407,16 +488,23 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
              "# crop=False keeps the page origin absolute; measure.py needs that.",
              "(OUT / 'manifest.json').write_text(json.dumps(",
              f"    {{'plan': str(PLAN), 'final': str(OUT / {final_name!r}),",
+             f"     'page_cm': [round({pw:g}, 2), round({ph:g}, 2)],",
              "     'steps': manifest}, ensure_ascii=False, indent=2))",
              f"print('rendered', len(manifest), 'steps ->', OUT / {final_name!r})",
              ""]
 
+    page_note = (f"{plan['figure'].get('media', 'auto')} {pw:.2f} x {ph:.2f} cm "
+                 f"(content {cw:.2f} x {ch:.2f} cm, "
+                 f"margin {plan['figure'].get('page_margin_cm', 1.5):g} cm)")
     header = HEADER.format(plan_path=str(pathlib.Path(plan_path).resolve()),
                            final_path=str(final.resolve()),
                            steps_dir=str(outdir.resolve() / "steps"),
                            out_expr=out_expr,
                            config_lines="\n".join(cfg),
-                           frame_cm=f"{fw:g} x {fh:g} cm")
+                           frame_cm=f"{fw:g} x {fh:g} cm",
+                           page_cm=[round(pw, 2), round(ph, 2)],
+                           page_note=page_note,
+                           xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
     return header + "\n".join(body)
 
 

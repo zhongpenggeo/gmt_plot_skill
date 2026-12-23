@@ -32,7 +32,7 @@
 - 投影：墨卡托 `M14c`，图框 14.00 × 17.83 cm
 - 区域：105/122/2/23
 - 字体：基准 9pt，标题 12pt
-- 边框：`af` + `WSne`，标题 "中国南海及邻区地形图"
+- 边框：`af` + `WSne`，标题 "South China Sea and Adjacent Topography"
 - 输出：`build/out.pdf`（未裁边）+ 逐模块快照
 
 ## 5. 图层

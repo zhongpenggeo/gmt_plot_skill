@@ -12,6 +12,10 @@
 | `profile_section.json` | 非地图投影 `X12c/6c` 的剖面线，frame 分 x/y 轴项写标签 |
 | `scs_relief.json` | 完整示例：带标题 frame、海岸线/国界/陆地掩膜、框外竖色标 + 框内比例尺 |
 
+所有范例都是 `figure.media: "auto"`：页面按图框/元素 + `page_margin_cm` 生成，
+不是 A4。只有用户明确要求固定纸张时才改成 `"A4"`/`"letter"`（渲染器会居中）。
+图上文字用中文时，必须加 `figure.cjk_ready: true` + `figure.cjk_font`，否则 preflight R16 会拒绝。
+
 ## 怎么读
 
 - `_demo` 字段：这条 plan 想演示/钉住什么

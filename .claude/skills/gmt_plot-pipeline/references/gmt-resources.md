@@ -68,6 +68,27 @@ GMT 内置很多 CPT：
 "cpt": {"base": "geo", "range": [-8000, 8000, 1000]}
 ```
 
+## 中文文本（CJK）
+
+GMT 6.7 不自动支持中文。只把 `FONT_TITLE`/`FONT_LABEL` 指到中文字体（如
+`Droid Sans Fallback`）仍然会在 PDF 里得到 `ä¸­...` 乱码；即使设置
+`PS_CHAR_ENCODING` 也不够。完整链路至少包括：
+
+1. 在 `~/.gmt/PSL_custom_fonts.txt` 注册可用的 CJK 字体；
+2. 给 Ghostscript 配 `cidfmap`（把 PostScript 的 CID 字体名映射到本机字体文件）；
+3. 设置 `PS_CHAR_ENCODING=Standard+`（或按 GMT 中文社区文档处理编码）。
+
+这不是本流水线会自动改的用户环境。因此 preflight 的 R16 要求：plan 里出现图上中文
+（title/label/frame/text）时，必须写
+
+```json
+"figure": {"cjk_ready": true, "cjk_font": "Noto Sans CJK SC"}
+```
+
+否则直接 FAIL，提示要么先配环境，要么改用英文标签。内置范例一律用英文，
+避免乱码图被当成成功。配置方法以 GMT 中文社区文档为准：
+<https://docs.gmt-china.org/latest/>。
+
 ## 获取最新文档
 
 1. **Context7 查 PyGMT**（首选）：`resolve-library-id "PyGMT"` → `query-docs "/GenericMappingTools/pygmt"`

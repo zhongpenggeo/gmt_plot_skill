@@ -9,7 +9,7 @@ module call drew, so every new text span / image belongs to manifest[k]["id"].
 No image recognition, no guessing.
 
 Checks (v0):
-  G1  page size matches PS_MEDIA             (else coordinates are meaningless)
+  G1  page size matches PS_MEDIA or manifest.page_cm (auto)
   G2  map frame size vs plan map.frame_cm
   G3  colorbar bar bbox vs plan anchor/offset/size, delta in cm
   G4  legend/scalebar/northarrow/inset anchor corner vs plan (0.20 cm)
@@ -371,18 +371,26 @@ def main():
     manifest = json.loads(pathlib.Path(args.manifest).read_text())
     plan = json.loads(pathlib.Path(args.plan or manifest["plan"]).read_text())
     base_pt = float(plan["figure"].get("base_font_pt", 8.0))
-    media = plan["figure"].get("media", "A4")
+    media = plan["figure"].get("media", "auto")
 
     steps_dir = pathlib.Path(args.manifest).parent / "steps"
     d = Defects()
 
-    # G1 page size
+    # G1 page size.  media="auto" has no printable name, so the renderer
+    # records the computed page in manifest.json; fixed media is still checked
+    # against its known size.
     first = pymupdf.open(steps_dir / manifest["steps"][0]["file"])[0]
-    want = MEDIA_PT.get(media)
+    if media == "auto":
+        page_cm = manifest.get("page_cm")
+        want = (page_cm[0] * PT_CM, page_cm[1] * PT_CM) if page_cm else None
+        label = (f"auto {page_cm[0]:g}x{page_cm[1]:g}cm" if page_cm else "auto")
+    else:
+        want, label = MEDIA_PT.get(media), media
     if want and (abs(first.rect.width - want[0]) > 2 or abs(first.rect.height - want[1]) > 2):
         d.add("FAIL", "G1", None,
-              f"页面 {first.rect.width:.0f}x{first.rect.height:.0f}pt 与 {media} 不符",
-              f"{want[0]}x{want[1]}pt", f"{first.rect.width:.0f}x{first.rect.height:.0f}")
+              f"页面 {first.rect.width:.0f}x{first.rect.height:.0f}pt 与 {label} 不符",
+              f"{want[0]:.0f}x{want[1]:.0f}pt",
+              f"{first.rect.width:.0f}x{first.rect.height:.0f}")
 
     # G2 frame
     final = pymupdf.open(pathlib.Path(args.manifest).parent / pathlib.Path(manifest["final"]).name)[0]
