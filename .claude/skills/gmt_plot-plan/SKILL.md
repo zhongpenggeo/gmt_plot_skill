@@ -11,6 +11,10 @@ description: >
 
 # GMT 绘图计划技能
 
+> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-plan/`）。
+> 文中 `scripts/...`、`references/...` 都相对它；`../gmt_plot-*/...` 是相邻技能。
+> 执行命令前先把 `<SKILL_DIR>` 换成绝对路径——**不要假设当前工作目录是技能目录**。
+
 你是一个 GMT 地学绘图专家。你的任务是分析用户的绘图需求，制定完整、可执行的绘图方案。
 
 ## 工作流程
@@ -20,7 +24,7 @@ description: >
 如果用户在需求中附带了一张或多张风格参考图件（例如 "参考这张图的风格"、"用类似这样的配色"、"模仿这个图件的排版"），则先调用 `scripts/extract_style.py` 脚本对参考图件进行风格提取：
 
 ```bash
-python3 scripts/extract_style.py <style_image> --output STYLE.md --output-dir <输出目录>
+python3 <SKILL_DIR>/scripts/extract_style.py <style_image> --output STYLE.md --output-dir <输出目录>
 ```
 
 **参数说明：**
@@ -61,16 +65,17 @@ python3 scripts/extract_style.py <style_image> --output STYLE.md --output-dir <�
 7. **风格参考**: 用户是否提供了风格参考图件？如果有，已提取的风格要素有哪些？
 8. **特殊要求**: 有什么特殊要求或约束？（特定投影、特定色标、多子图等）
 
-### 第二步：检索参考（本地案例优先，网络次之）
+### 第二步：检索参考（本技能范例优先，网络次之）
 
 制定方案前先找同类图件的**已验证写法**。优先级：
 
-1. **本地案例**（首选）：`../../../cases/` 与 `../../../test/` 下的 `plan.json` + `expect.json`。
-   这些案例都跑过 preflight + 渲染 + 测量，位置、字号、CPT 的写法是验证过的
-   （如 `test/global_seismicity` 的 CPT 区间写法、`test/horizontal_colorbar` 的横标翻面、
-   `cases/layout_elements` 的四类修饰组件锚点）
-2. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
-3. **网络**（本地和文档都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
+1. **本技能范例**（首选）：`references/plan-examples/` 下 6 份跑过 preflight + 渲染 + 测量的
+   plan.json，覆盖地形图、全球震中、横/竖色标、剖面图、南海完整示例。
+   先读 `references/plan-examples/README.md` 的索引，挑同类图件抄结构。
+2. **字段定义**：`references/plan.example.json`（完整的字段清单），
+   `references/layout-guide.md`（区域/投影/空白区速查与组件位置公式）
+3. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
+4. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
 
 > 注意：网上能搜到的 GMT 脚本绝大多数是 **Bash** 写法，而本流水线落笔是 PyGMT + plan.json。
 > 参考脚本只作**技法参考**（模块组合、参数取值、色标用法），不要直接沿用其 bash 写法或位置字符串；
@@ -301,7 +306,7 @@ EOF
 写完后渲染成人读版本（**不要手改 plan.md**）：
 
 ```bash
-python3 scripts/render_plan.py plan.json --output plan.md
+python3 <SKILL_DIR>/scripts/render_plan.py plan.json --output plan.md
 ```
 
 将以上分析汇总，生成一个结构化的计划。计划格式如下：
@@ -414,7 +419,7 @@ python3 scripts/render_plan.py plan.json --output plan.md
 ✅ 无冲突  /  ⚠️ [冲突描述及解决方案]
 
 ### 7. 参考来源
-- 本地案例: [cases/ 或 test/ 下同类 plan.json，借鉴了哪些写法]
+- 本技能范例: [references/plan-examples/ 下同类 plan，借鉴了哪些写法]
 - 参考脚本: reference_plot_1.py / .sh: [来源URL] — [用途描述]（仅技法参考）
 - 使用建议: [哪些参数借鉴了它，最终如何落到 plan.json]
 
@@ -425,7 +430,7 @@ python3 scripts/render_plan.py plan.json --output plan.md
 ### 第九步：preflight 硬门（必做，不通过不许进入 plot）
 
 ```bash
-python3 scripts/preflight.py plan.json --json preflight.json
+python3 <SKILL_DIR>/scripts/preflight.py plan.json --json preflight.json
 ```
 
 - **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。

@@ -40,6 +40,22 @@ python test/run_all.py --only regional_relief --verbose
 
 `measure_warn_rules` 是**精确集合**：多出一条 WARN 也算不通过，因为那意味着图变了。
 
+## 范例同步
+
+plan 技能里有一份只读副本 `gmt_plot-plan/references/plan-examples/`（agent 运行时读它）。
+真源仍是本目录的 `test/*/plan.json`，`check_examples.py` 比对两者（忽略 `grid`/`data` 与说明字段），
+`run_all.py` 结束时会自动跑：
+
+```bash
+python3 test/check_examples.py --verbose
+```
+
+改了 test 里的 plan，就同步一次（`--write` 从 `_source` 重新生成，保留 `_demo`）：
+
+```bash
+python3 test/check_examples.py --write
+```
+
 ## 为什么缺口也要写成 PASS
 
 `subplot_4panel` 的 `render` 是 `unsupported`，案例仍然 PASS —— 因为 `expect.json` 承诺的就是"现在不支持"。等哪天渲染器补上 subplot，这条会立刻 FAIL，提醒把预期改成 `ok`。测试钉住的是**当前能力边界**，不是"全绿"。

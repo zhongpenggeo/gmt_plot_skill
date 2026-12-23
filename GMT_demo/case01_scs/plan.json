@@ -31,7 +31,7 @@
     {
       "id": "relief",
       "type": "grdimage",
-      "grid": "relief_scs_05m.grd",
+      "grid": "@earth_relief_05m",
       "cmap": {
         "base": "etopo1",
         "range": [
@@ -89,5 +89,5 @@
       "length_km": 500
     }
   ],
-  "note": "由旧版 gmt_plot.sh（Bash）改写：grdgradient + grdimage -I 的阴影叠加改为 PyGMT 的 shading=\"+a135+nt0.6\" 一步完成；色标与比例尺位置按 anchor/offset_cm 表达。"
+  "note": "由旧版 gmt_plot.sh（Bash）改写：grdgradient + grdimage -I 的阴影叠加改为 PyGMT 的 shading=\"+a135+nt0.6\" 一步完成；色标与比例尺位置按 anchor/offset_cm 表达。 本目录为旧演示；数据已移到 test/scs_relief/，这里按远程数据写，完整走查见 gmt_plot-pipeline/references/walkthrough-scs.md。"
 }

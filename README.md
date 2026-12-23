@@ -66,24 +66,29 @@ claude
 
 ```
 gmt_plot_skill/
-├── .claude/skills/
-│   ├── gmt_plot-pipeline/           # Orchestrator + GMT module/CPT reference
+├── .claude/skills/                  # ← self-contained: everything the agent reads
+│   ├── gmt_plot-pipeline/
+│   │   ├── references/gmt-resources.md
+│   │   └── references/walkthrough-scs.md   # end-to-end walkthrough
 │   ├── gmt_plot-plan/
-│   │   └── scripts/{preflight.py, render_plan.py}
-│   ├── gmt_plot-download/
-│   │   └── references/datasets.md   # Data catalog
-│   ├── gmt_plot-plot/
-│   │   └── scripts/render_figure.py # plan.json → PyGMT, snapshots
-│   ├── gmt_plot-verify/
-│   │   └── scripts/measure.py       # PDF → defects.json
-│   ├── gmt_plot-polish/
-│   │   └── agents/gmt-diagnose.md
+│   │   ├── scripts/{preflight.py, render_plan.py, extract_style.py}
+│   │   └── references/{layout-guide.md, plan.example.json, plan-examples/}
+│   ├── gmt_plot-download/references/datasets.md
+│   ├── gmt_plot-plot/scripts/render_figure.py   # plan.json → PyGMT, snapshots
+│   ├── gmt_plot-verify/scripts/measure.py       # PDF → defects.json
+│   ├── gmt_plot-polish/agents/gmt-diagnose.md
 │   └── gmt_plot-compare/            # Deprecated (vision model)
-├── cases/                           # Curated regression cases (passing)
-├── test/                            # End-to-end scenarios with expect.json
-├── GMT_demo/                        # Legacy bash demo (pre-PyGMT)
+├── cases/                           # dev-only: regression cases that must fail
+├── test/                            # dev-only: end-to-end scenarios + examples sync
+├── GMT_demo/                        # legacy reference (walkthrough supersedes it)
 └── README.md
 ```
+
+**Packaging.** Skills are project-level and must work when `.claude/skills/` is copied on its own:
+every path a SKILL.md mentions is relative to its own directory (`.claude/skills/<skill>/`),
+never to the repo root or the agent's cwd. Therefore the plans an agent reads at runtime live in
+`gmt_plot-plan/references/plan-examples/`, not in `test/`. `cases/`, `test/` and `GMT_demo/` are
+developer artifacts and are not required by any skill.
 
 ### Workflow Files
 
@@ -181,24 +186,29 @@ claude
 
 ```
 gmt_plot_skill/
-├── .claude/skills/
-│   ├── gmt_plot-pipeline/           # 编排器 + GMT 模块/CPT 速查
+├── .claude/skills/                  # ← 自包含：agent 运行时要读的东西都在这里
+│   ├── gmt_plot-pipeline/
+│   │   ├── references/gmt-resources.md
+│   │   └── references/walkthrough-scs.md   # 端到端走查
 │   ├── gmt_plot-plan/
-│   │   └── scripts/{preflight.py, render_plan.py}
-│   ├── gmt_plot-download/
-│   │   └── references/datasets.md   # 数据目录
-│   ├── gmt_plot-plot/
-│   │   └── scripts/render_figure.py # plan.json → PyGMT，带快照
-│   ├── gmt_plot-verify/
-│   │   └── scripts/measure.py       # PDF → defects.json
-│   ├── gmt_plot-polish/
-│   │   └── agents/gmt-diagnose.md
+│   │   ├── scripts/{preflight.py, render_plan.py, extract_style.py}
+│   │   └── references/{layout-guide.md, plan.example.json, plan-examples/}
+│   ├── gmt_plot-download/references/datasets.md
+│   ├── gmt_plot-plot/scripts/render_figure.py   # plan.json → PyGMT，带快照
+│   ├── gmt_plot-verify/scripts/measure.py       # PDF → defects.json
+│   ├── gmt_plot-polish/agents/gmt-diagnose.md
 │   └── gmt_plot-compare/            # 已停用（视觉模型）
-├── cases/                           # 已验证的精选案例
-├── test/                            # 带 expect.json 的端到端场景
-├── GMT_demo/                        # 旧的 bash 演示（PyGMT 之前）
+├── cases/                           # 仅开发期：必须能失败的回归用例
+├── test/                            # 仅开发期：端到端场景 + 范例同步检查
+├── GMT_demo/                        # 旧参考（已被走查文档取代）
 └── README.md
 ```
+
+**分发约定。** 技能是项目级、按目录独立分发的：把 `.claude/skills/` 单独拷走也必须能用。
+所以 SKILL.md 里提到的所有路径都以**该技能自己的目录**为基准（`.claude/skills/<skill>/`），
+既不是仓库根，也不是 agent 的工作目录。plan 阶段运行时引用的范例因此放在
+`gmt_plot-plan/references/plan-examples/`，而不是 `test/`；
+`cases/`、`test/`、`GMT_demo/` 是开发期产物，任何技能都不依赖它们。
 
 ### 中间产物
 

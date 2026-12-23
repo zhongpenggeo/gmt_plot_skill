@@ -8,12 +8,16 @@ description: >
 
 # GMT 绘图技能
 
+> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-plot/`）。
+> `scripts/...`、`references/...` 相对它；`../gmt_plot-*/...` 是相邻技能。
+> 执行命令前把 `<SKILL_DIR>` 换成绝对路径，**不要假设当前工作目录是技能目录**。
+
 你是一个 GMT 绘图脚本编写专家。你的任务是根据绘图计划，渲染出图件并保留可审查的中间产物。
 
 ## 首选：用 render_figure.py 从 plan.json 渲染
 
 ```bash
-python3 scripts/render_figure.py plan.json --outdir build
+python3 <SKILL_DIR>/scripts/render_figure.py plan.json --outdir build
 ```
 
 - plan.json → **PyGMT**；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
@@ -102,7 +106,7 @@ fig.savefig("build/steps/02_colorbar.pdf", crop=False)
 
 ```bash
 conda activate gmt
-python3 scripts/render_figure.py plan.json --outdir build
+python3 <SKILL_DIR>/scripts/render_figure.py plan.json --outdir build
 ```
 
 ### 2. 检查产物
@@ -152,5 +156,5 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 
 ## 已知缺口
 
-- `render_figure.py` 尚无 `subplot` 分支（`test/subplot_4panel` 以 `render: "unsupported"` 钉住）。遇到多面板需求时手写 `with fig.subplot(...)`，但快照命名需按面板拆分。
+- `render_figure.py` 尚无 `subplot` 分支。遇到多面板需求时手写 `with fig.subplot(...)`，但快照要按面板拆分命名，否则 measure 无法归因。
 - `symbol` 类型只记录、不绘制（`PLAN_ONLY`）。

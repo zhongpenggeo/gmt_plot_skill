@@ -1,0 +1,77 @@
+{
+  "figure": {
+    "width_cm": 17.5,
+    "media": "A4",
+    "dpi": 300,
+    "base_font_pt": 8
+  },
+  "map": {
+    "region": [
+      105,
+      125,
+      3,
+      25
+    ],
+    "projection": "M15c",
+    "frame_cm": [
+      15.0,
+      17.02
+    ],
+    "span_km": 2224,
+    "color_layers": 1,
+    "frame": [
+      "af",
+      "WSne"
+    ]
+  },
+  "layers": [
+    {
+      "id": "coast",
+      "type": "coast",
+      "shorelines": "0.5p,black",
+      "water": "lightblue",
+      "land": "gray"
+    }
+  ],
+  "elements": [
+    {
+      "id": "colorbar_main",
+      "type": "colorbar",
+      "cpt": {
+        "base": "geo",
+        "range": [
+          -8000,
+          8000,
+          2000
+        ]
+      },
+      "label": "Elevation (m)",
+      "frame": "af+lElevation (m)",
+      "anchor": "ML",
+      "offset_cm": [
+        -1.1,
+        0.0
+      ],
+      "size_cm": [
+        0.3,
+        10.5
+      ]
+    },
+    {
+      "id": "northarrow",
+      "type": "northarrow",
+      "anchor": "TR",
+      "offset_cm": [
+        -0.6,
+        -0.6
+      ],
+      "size_cm": [
+        1.2,
+        1.2
+      ],
+      "fancy": 1
+    }
+  ],
+  "_demo": "竖置色标放图框左侧：标注默认在尺右侧（压图），靠 +mal 翻到左侧；offset x 为负且要减去厚度。",
+  "_source": "test/left_colorbar/plan.json"
+}

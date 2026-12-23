@@ -23,7 +23,7 @@
 
 | 数据 | 来源 | 说明 |
 |------|------|------|
-| 地形 `relief_scs_05m.grd` | `@earth_relief_05m` 裁剪 | 已在本目录 |
+| 地形 `relief_scs_05m.grd` | `@earth_relief_05m` 裁剪 | 样例数据在 `test/scs_relief/`；本目录 plan 按远程数据写 |
 | 海岸线/国界 | GSHHG + DCW（GMT 内置） | `fig.coast` 直接调用 |
 | 色标 etopo1 | GMT 内置 CPT | plan 里以 `{"base","range"}` 声明 |
 

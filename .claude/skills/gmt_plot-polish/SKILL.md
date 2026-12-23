@@ -8,6 +8,10 @@ description: >
 
 # GMT 图件修饰技能
 
+> **路径约定**：本文件所在目录记为 `<SKILL_DIR>`（即 `.claude/skills/gmt_plot-polish/`）。
+> `scripts/...`、`references/...` 相对它；`../gmt_plot-*/...` 是相邻技能。
+> 执行命令前把 `<SKILL_DIR>` 换成绝对路径，**不要假设当前工作目录是技能目录**。
+
 你的任务是接收反馈，**改 plan.json → 重渲染 → 重测量**，产出改进后的图件。
 主链路是 PyGMT（`render_figure.py`），所以绝大多数修改只是改 json 里的数值，
 不需要动代码。
@@ -119,9 +123,9 @@ cp defects.json defects_v$v.json 2>/dev/null || true
 ### 4. 改 json 并重跑全链路
 
 ```bash
-python3 ../gmt_plot-plan/scripts/preflight.py plan.json   # 必须先过
-python3 ../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
-python3 ../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
+python3 <SKILL_DIR>/../gmt_plot-plan/scripts/preflight.py plan.json   # 必须先过
+python3 <SKILL_DIR>/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
+python3 <SKILL_DIR>/../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
 ```
 
 preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字、比例尺长度），**以 preflight 为准调整**。

@@ -1,0 +1,103 @@
+{
+  "figure": {
+    "width_cm": 17.5,
+    "media": "A4",
+    "dpi": 300,
+    "base_font_pt": 8
+  },
+  "map": {
+    "region": [
+      105,
+      125,
+      3,
+      25
+    ],
+    "projection": "M15c",
+    "frame_cm": [
+      15.0,
+      17.02
+    ],
+    "span_km": 2224,
+    "color_layers": 1,
+    "frame": [
+      "af",
+      "WSne"
+    ]
+  },
+  "layers": [
+    {
+      "id": "relief",
+      "type": "grdimage",
+      "grid": "build/relief.nc",
+      "cmap": {
+        "base": "geo",
+        "range": [
+          0,
+          4000,
+          500
+        ]
+      },
+      "shading": "+d"
+    },
+    {
+      "id": "coast",
+      "type": "coast",
+      "shorelines": "0.4p,black"
+    }
+  ],
+  "elements": [
+    {
+      "id": "colorbar_relief",
+      "type": "colorbar",
+      "cpt": {
+        "base": "geo",
+        "range": [
+          0,
+          4000,
+          500
+        ]
+      },
+      "label": "Elevation (m)",
+      "frame": "af+lElevation (m)",
+      "anchor": "MR",
+      "offset_cm": [
+        0.8,
+        0.0
+      ],
+      "size_cm": [
+        0.3,
+        10.5
+      ]
+    },
+    {
+      "id": "scalebar",
+      "type": "scalebar",
+      "anchor": "BL",
+      "offset_cm": [
+        0.6,
+        0.6
+      ],
+      "size_cm": [
+        3.4,
+        0.4
+      ],
+      "length_km": 500
+    },
+    {
+      "id": "northarrow",
+      "type": "northarrow",
+      "anchor": "TL",
+      "offset_cm": [
+        0.6,
+        -0.6
+      ],
+      "size_cm": [
+        1.2,
+        1.2
+      ],
+      "fancy": 1
+    }
+  ],
+  "_demo": "栅格地形 + 光照 + 自定义 CPT 区间；色标/比例尺/指北针三种修饰同图。看 cpt 的 dict 写法与 anchor/offset。",
+  "_source": "test/regional_relief/plan.json"
+}

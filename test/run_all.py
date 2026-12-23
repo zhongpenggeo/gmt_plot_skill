@@ -121,7 +121,14 @@ def main():
     gaps = [r for r in rows if r.get("render") == "unsupported"]
     print(f"\n{len(rows) - len(bad)}/{len(rows)} cases match expectations, "
           f"{len(gaps)} known gap(s)")
-    return 0 if not bad else 1
+
+    # The plan skill ships read-only copies of these plans; keep them honest.
+    code, out = run([sys.executable, str(HERE / "check_examples.py")], HERE)
+    line = out.strip().splitlines()[-1] if out.strip() else "check failed"
+    print(f"plan examples: {'PASS' if code == 0 else 'FAIL'}  ({line})")
+    if code != 0 and args.verbose:
+        print(out)
+    return 0 if (not bad and code == 0) else 1
 
 
 if __name__ == "__main__":

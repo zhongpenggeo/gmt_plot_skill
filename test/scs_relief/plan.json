@@ -31,7 +31,7 @@
     {
       "id": "relief",
       "type": "grdimage",
-      "grid": "../../GMT_demo/case01_scs/relief_scs_05m.grd",
+      "grid": "relief_scs_05m.grd",
       "cmap": {
         "base": "etopo1",
         "range": [
