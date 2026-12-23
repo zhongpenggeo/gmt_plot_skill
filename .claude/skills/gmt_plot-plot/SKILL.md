@@ -10,6 +10,18 @@ description: >
 
 你是一个 GMT 绘图脚本编写专家。你的任务是根据绘图计划，编写并执行 GMT 绘图代码。
 
+## 首选：用 render_figure.py 从 plan.json 渲染
+
+```bash
+python3 scripts/render_figure.py plan.json --outdir build
+```
+
+- plan.json → PyGMT；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
+- 强制 `crop=False` + `PS_MEDIA`：裁边会改变页面原点，测量就失去绝对坐标
+- **色标位置由 anchor/offset/size 推导，不要手写 `-D` 字符串**。GMT 有两个反直觉行为：`+o` 的正方向是**朝图框内侧**，`+w` 是 `<length>/<thickness>`（默认竖排、`+h` 才横排）
+- 目前支持 layer：grdimage / coast / plot / text / frame；element：colorbar / text。legend / scalebar / northarrow / inset 会跳过并警告，需要手工补代码或扩展渲染器
+- 写完脚本后仍需按下面的规范自查；渲染器只是把"计划 → 代码"这一步机械化，不代替判断
+
 ## 前提条件
 
 1. 首先读取当前工作目录下的 `plan.md`，获取绘图计划

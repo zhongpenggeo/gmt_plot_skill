@@ -20,6 +20,7 @@
 | case | 防的事故 |
 |---|---|
 | `subplot_2x2` | subplot 的 `frame` 写成 `"lrtb"`（而非 `["af","WSne"]`）时，四个面板变成无刻度的空框，**PyGMT 不抛异常、文件正常生成**。只有对账"每个面板至少 4 个数字标注"才能发现。 |
+| `coast_colorbar` | 端到端最小闭环：coast 图层 + 竖直色标 + 文本。验证逐步快照归因、色标 bbox 与 plan 的 Δ、字号偏差。GMT 的 `+o` 是**朝内为正**、`+w` 是 `<length>/<thickness>`，写错不会报错，只会把色标放进图里。`check.py --self-test` 用篡改过的 plan 证明检查真的会失败。 |
 
 ## 运行
 
@@ -27,6 +28,9 @@
 cd cases/subplot_2x2
 python render.py && python check.py          # 应 PASS
 python render.py --broken && python check.py # 应 FAIL
+
+cd cases/coast_colorbar
+python render.py && python check.py --self-test   # PASS，并自检"篡改后必 FAIL"
 ```
 
 环境：`conda activate gmt`（GMT 6.7.0 + Python 3.12 + PyGMT 0.19 + PyMuPDF）。

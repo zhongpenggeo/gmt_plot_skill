@@ -8,7 +8,26 @@ description: >
 
 # GMT 图件布局校验技能
 
-你是一个地学图件排版审阅专家。核心流程：调用 `scripts/verify_plot.py` 脚本，对 GMT 图件（PNG/JPG）进行两项核心检测：
+你是一个地学图件排版审阅专家。
+
+## 首选：measure.py（对账 plan.json，不做图像识别）
+
+```bash
+python3 scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
+```
+
+前置依赖：`build/` 必须由 `gmt_plot:plot` 的 `render_figure.py` 生成（含 `steps/*.pdf` 与 `manifest.json`）。
+
+- 元素身份来自**逐步快照差分**：第 k 版 PDF 减第 k-1 版，新增的文本/图像就属于第 k 个模块，不需要猜
+- 检查项：页面尺寸与 PS_MEDIA、主图框实测尺寸 vs `map.frame_cm`、色标 bbox vs anchor/offset/size（Δ 以 cm 报告）、字号偏差、文本两两重叠
+- 输出 `defects.json`：每条带 `element_id / rule / expected / observed`，可直接交给 `gmt_plot:polish` 做定向修改
+- 只读 `crop=False` 的 PDF。**不要读 PNG/JPG 做测量**，也不要把 PS 文本喂给模型
+
+`defects.json` 非空时不要凭感觉改代码——先看 `element` 字段定位到具体模块。
+
+## 兼容路径：verify_plot.py（无 plan.json 时的 pixel 检测）
+
+以下旧流程仅在没有 plan.json、或需要"数据密度分布"时使用。它不是首选：组件检测靠 CV 启发式，认不出来会和"元素缺失"混为一谈。
 1. 图例/色标/比例尺是否覆盖了主图框边框
 2. 图例/色标/比例尺是否放置在数据高密度区域
 

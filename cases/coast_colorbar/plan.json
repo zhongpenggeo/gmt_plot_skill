@@ -1,0 +1,62 @@
+{
+  "case": "coast_colorbar",
+  "figure": {
+    "width_cm": 17.5,
+    "media": "A4",
+    "dpi": 300,
+    "base_font_pt": 8
+  },
+  "map": {
+    "region": [
+      105,
+      125,
+      3,
+      25
+    ],
+    "projection": "M15c",
+    "frame_cm": [
+      15.0,
+      17.02
+    ],
+    "frame": [
+      "af",
+      "WSne"
+    ]
+  },
+  "layers": [
+    {
+      "id": "coast",
+      "type": "coast",
+      "shorelines": "0.5p,black",
+      "water": "lightblue",
+      "land": "gray"
+    }
+  ],
+  "elements": [
+    {
+      "id": "colorbar_main",
+      "type": "colorbar",
+      "cpt": "geo",
+      "label": "Elevation (m)",
+      "frame": "af+lElevation (m)",
+      "anchor": "MR",
+      "offset_cm": [
+        0.8,
+        0.0
+      ],
+      "size_cm": [
+        0.3,
+        10.5
+      ]
+    },
+    {
+      "id": "ann",
+      "type": "text",
+      "x": 112,
+      "y": 18,
+      "text": "Mw 7.0",
+      "font": "9p,Helvetica,black"
+    }
+  ],
+  "note": "最小闭环：coast 图层 + 竖直色标 + 一个文本标注。验证逐步快照、色标几何测量与字号检测。"
+}
