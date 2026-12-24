@@ -311,7 +311,12 @@ EOF
 - `layout`：`grid`（如 4×4）、`blank_cells`（声明为空白的格子）、
   `panels`（多面板：`{"rows": 2, "cols": 2, "gap_cm": 0.3}`，`gap_cm` 可为 `[dx,dy]`）。
   声明 panels 后 measure 会核对面板数量、每个面板尺寸（= `map.frame_cm`）和行列间距
-- `elements[]`：每个元素必须有 `id`、`type`、`on`、`anchor`、`offset_cm`、`size_cm`，并按需给 `cells`
+- `elements[]`：每个元素必须有 `id`、`type`、`on`、`anchor`、`offset_cm`、`size_cm`
+  （`panel_label` 例外：它按字体自动定框，不写 `size_cm`），并按需给 `cells`
+  - `panel_label`：图框角上的方框标签（`{"type": "panel_label", "text": "(a)",
+    "anchor": "TL", "offset_cm": [0.3, -0.3]}`）。`anchor` 是图框角，`offset_cm` 让文字角点
+    从该角往图框内侧收（顶角 +x/-y，底角 +x/+y）；字号取 `figure.panel_label_pt`（元素上给
+    `font` 可覆盖）。measure G4 用文字角点核对 anchor+offset
   - `panel: N`（1-based）表示元素只锚定到第 N 个面板；多面板图里每个面板各有一个色标/图例时必须写，
     否则 measure 会按“最近面板”解释并给 WARN
   - `shared: true` 表示元素按整幅版面（`layout.panels` 的总宽/高）计算锚点，用于跨面板共享的

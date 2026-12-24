@@ -73,6 +73,12 @@ measure 的 G3 会用 `layout.panels` 的总宽高核对。注意 `anchor` 是�
 某一个面板，必须写 `"panel": N`（1-based），否则 measure 会按最近面板
 解释并给 WARN。
 
+面板标签（"(a)" 这类）在模板里由 `PANELS[i]["label"]` 画；结构化单幅图可以在 plan 里写
+`{"id": "tag_a", "type": "panel_label", "text": "(a)", "anchor": "TL",
+"offset_cm": [0.3, -0.3]}`，渲染器生成的 `fig.text(position="TL", offset=("0.3c","-0.3c"),
+fill="white", pen="0.6p,black", clearance=...)` 与模板同款白底黑框，字号取
+`figure.panel_label_pt`。
+
 ## 版面参数建议
 
 - **页面**：`figure.page_cm` 要容得下“图框/面板网格 + 2×页边距”，并给

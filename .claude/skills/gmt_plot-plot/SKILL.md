@@ -53,7 +53,11 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
   - frame 列表里的 `+t/+s/...` 修饰必须**并入某个轴项**（`["af", "WSne+t标题"]`）。单独写成 `"+t标题"` 时 PyGMT 会把它拆成独立的一次 `-B`，GMT 直接拒绝整条边框（`Offending option -BWSne`）；渲染器的 `normalize_frame` 会兜底合并，但手写代码时要自己注意
   - 一次 basemap 里传两个 `-B`（如 `af` + `WSne`）可能把图框描两遍，两圈线相距约 0.1cm；measure 会在近等面积候选里取内圈，不要被外圈多出的 0.2cm 吓到
 - 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw / categorical；
-  element：colorbar / legend / scalebar / northarrow / inset / text
+  element：colorbar / legend / scalebar / northarrow / inset / text / panel_label
+  （`frame` 元素仍只走手写/模板路线）
+- `panel_label` 是图框角上的方框标签（"(a)" 这类）：`anchor` 给图框角，`offset_cm` 往图框内侧收
+  （顶角用 `[0.3, -0.3]`），字号取 `figure.panel_label_pt`，默认白底黑框；它不写 `x/y`（不是地图坐标），
+  也不需要 `size_cm`（GMT 按字体自动定框）。measure G4 用文字角点核对 anchor+offset（0.25cm）
 - **生成脚本是给用户手改的**：每个图层/元素上方都有注释，逐项说明 anchor、offset_cm、
   size_cm、颜色、字号、CPT 等参数的含义和正负方向；不要为了"代码干净"删掉这些注释，
   它们就是修改说明书。`legend` 的每个 item 也会逐行列出 symbol/size/fill/pen/text。

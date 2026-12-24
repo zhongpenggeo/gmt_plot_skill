@@ -24,7 +24,7 @@ python test/run_all.py --only regional_relief --verbose
 `render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
 （不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
 
-`check_contract.py` 另外守住十六条契约：
+`check_contract.py` 另外守住十七条契约：
 
 1. 生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
 2. `media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；
@@ -54,7 +54,10 @@ python test/run_all.py --only regional_relief --verbose
     覆盖对数轴、误差棒、置信带、共享轴标题、图例、栅格掩膜和顶部色标；
 16. `finalize.py` 对缺 `preflight.json`、空 `visual_check.md`、`manifest.plan=null`
     的工作区退出 1；`--promote` 把原型复制成 `build/out.pdf` 并更新 manifest；
-    `--rerun` 在删掉 plan 链的干净副本里重跑，独立脚本通过、读 plan 的脚本失败。
+    `--rerun` 在删掉 plan 链的干净副本里重跑，独立脚本通过、读 plan 的脚本失败；
+17. 结构化计划可以声明 `panel_label`（图框角方框标签）：preflight 不再提示
+    “仅手写/模板支持”，脚本生成 `fig.text(position=..., offset=...)`，
+    measure G4 用文字角点核对 anchor+offset，偏移改错即 FAIL。
 
 `run_all.py` 最后会自动调用它。
 

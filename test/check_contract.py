@@ -35,7 +35,11 @@ analysis, kept as machine checks so they cannot silently regress:
 15. the four advanced templates render their fixture and pass measure (3D
     surface, 3D bars, panels, patterns), with panel snapshots per panel;
 16. finalize.py refuses a workspace with a missing preflight/defects/plan or
-    an empty visual_check.md, and promotes a chosen PDF to build/out.pdf.
+    an empty visual_check.md, and promotes a chosen PDF to build/out.pdf;
+17. a structured plan can declare a boxed ``panel_label`` element: preflight
+    accepts it (no "hand/template only" WARN), the generated script uses
+    ``fig.text(position=..., offset=...)``, G4 measures the text corner, and a
+    wrong offset_cm is a FAIL.
 
     python test/check_contract.py
 
@@ -506,6 +510,55 @@ def check_relation_layout():
         elif "A1" not in (g6[0].get("acceptance") or []):
             errs.append(f"G6 defect missing acceptance id: {g6[0]}")
     return errs, "relation render + G6"
+
+
+def check_panel_label():
+    """panel_label: emitted as -F+c text, measured by G4, wrong offset fails."""
+    errs = []
+    plan = raw_plan()
+    plan["render_mode"] = "structured"
+    plan["figure"]["panel_label_pt"] = 10.5
+    plan["elements"] = [{"id": "tag_a", "type": "panel_label", "text": "(a)",
+                         "anchor": "TL", "offset_cm": [0.3, -0.3]}]
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        (p / "plan.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), str(p / "plan.json"),
+                 "--no-json"], td)
+        if r.returncode != 0 or "[FAIL]" in r.stdout:
+            errs.append(f"panel_label plan rejected by preflight: exit "
+                        f"{r.returncode}\n{r.stdout[-300:]}")
+        if "仅手写/模板路线支持" in r.stdout:
+            errs.append("panel_label still reported as hand/template-only")
+
+        r = run([sys.executable, str(RENDER), "plan.json", "--outdir", "build",
+                 "--no-preview"], td)
+        if r.returncode != 0:
+            return [f"panel_label render failed: {r.stderr[-400:]}"], "panel_label"
+        text = (p / "build" / "gmt_plot.py").read_text()
+        if ("fig.text(position='TL', offset=('0.3c', '-0.3c'), "
+                "text='(a)'") not in text:
+            errs.append("panel_label not emitted as fig.text(position/offset)")
+
+        r = run([sys.executable, str(MEASURE), "--manifest",
+                 "build/manifest.json", "--out", "build/defects.json"], td)
+        d = json.loads((p / "build" / "defects.json").read_text())
+        if r.returncode != 0 or d["fail"]:
+            errs.append(f"panel_label render has defects: {d['defects']}")
+
+        # A tag 2cm away from the planned corner is drift, not style.
+        bad = json.loads(json.dumps(plan))
+        bad["elements"][0]["offset_cm"] = [2.0, -2.0]
+        (p / "bad.json").write_text(json.dumps(bad))
+        r = run([sys.executable, str(MEASURE), "--manifest",
+                 "build/manifest.json", "--plan", "bad.json",
+                 "--out", "build/bad.json"], td)
+        d = json.loads((p / "build" / "bad.json").read_text())
+        if r.returncode != 1 or not any(
+                x["rule"] == "G4" and x.get("element") == "tag_a"
+                for x in d["defects"]):
+            errs.append("G4 did not catch a wrong panel_label offset")
+    return errs, "panel_label + G4"
 
 
 def check_legend_internal():
@@ -1031,6 +1084,7 @@ def main():
              ("finalize gate", check_finalize()),
              ("preflight policy", check_preflight_policy()),
              ("relation layout", check_relation_layout()),
+             ("panel label", check_panel_label()),
              ("legend internals", check_legend_internal()),
              ("categorical", check_categorical()),
              ("optional review", check_optional_review())]

@@ -78,8 +78,8 @@ Severity policy（这是契约检查器，不是美术指导）
       合法 map.frame_cm（3D 可改用 map.perspective），并给出 layers/elements/
       layout.grid/layout.panels/acceptance 之一，避免“只有一段说明文字”的空
       计划；layout.panels 的 rows/cols/gap_cm 也在这里校验；
-      未知元素类型、非法 element.panel/shared、空 legend items、合并地名摘要
-      WARN；未知顶层字段 WARN（--strict 升级）
+      未知元素类型、非法 element.panel/shared、空 legend items、合并地名摘要、
+      panel_label 缺 text/offset_cm 或锚点非法 WARN；未知顶层字段 WARN（--strict 升级）
 """
 import argparse
 import json
@@ -121,9 +121,9 @@ def text_values(obj, key=None):
 ANCHOR_FX = {"L": 0.0, "C": 0.5, "R": 1.0}
 ANCHOR_FY = {"T": 1.0, "M": 0.5, "B": 0.0}
 GEOMETRIC = {"colorbar", "legend", "scalebar", "northarrow", "inset"}
-# Element types a human can reasonably write in a hand/template plan.  Only
-# the first six are implemented by the structured renderer; panel_label and
-# frame are valid on the hand/template route and are called out as such.
+# Element types a human can reasonably write in a hand/template plan.  All but
+# ``frame`` are implemented by the structured renderer; a ``frame`` element is
+# hand/template-only and is called out as such.
 KNOWN_ELEMENT_TYPES = {"colorbar", "legend", "scalebar", "northarrow",
                        "inset", "text", "panel_label", "frame"}
 SIDES = {"colorbar": ("L", "R", "T", "B")}
@@ -433,10 +433,24 @@ def check_plan_contract(plan, fig, m, layout, els):
             r.add("WARN", "R20", eid,
                   f"未知元素类型 {etype!r}；结构化渲染器不会消费",
                   "使用已声明类型；手写/模板路线需自行实现", etype)
-        elif etype in {"panel_label", "frame"} and mode == "structured":
+        elif etype == "frame" and mode == "structured":
             r.add("WARN", "R20", eid,
                   f"元素类型 {etype} 仅手写/模板路线支持，结构化渲染器未实现",
                   "改用 text/frame 图层，或继续手写", etype)
+        if etype == "panel_label":
+            if not el.get("text"):
+                r.add("WARN", "R20", eid, "panel_label 缺少 text",
+                      "例如 \"(a)\"", el.get("text"))
+            lab_anchor = str(el.get("anchor") or "TL").upper()
+            if (len(lab_anchor) != 2 or lab_anchor[0] not in ANCHOR_FY
+                    or lab_anchor[1] not in ANCHOR_FX):
+                r.add("WARN", "R20", eid,
+                      f"panel_label.anchor={el.get('anchor')!r} 不是合法锚点",
+                      "TL/TC/TR/ML/MC/MR/BL/BC/BR", el.get("anchor"))
+            if not el.get("offset_cm"):
+                r.add("WARN", "R20", eid,
+                      "panel_label 未给 offset_cm，标签会贴在图框角上",
+                      "往图框内侧收，如 [0.3, -0.3]（+x 右 / +y 上）", None)
         panel = el.get("panel")
         if panel is not None and (not isinstance(panel, int) or panel < 1
                                   or (n_panels and panel > n_panels)):

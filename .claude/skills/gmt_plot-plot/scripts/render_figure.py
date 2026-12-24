@@ -72,6 +72,10 @@ ELEMENT_KEYS = {
     "northarrow": {"fancy", "labels"},
     "inset": {"region", "projection", "layers", "box"},
     "text": {"x", "y", "text", "font", "justify", "dense_ok"},
+    # A boxed "(a)"-style tag that lives at a frame corner rather than at map
+    # coordinates.  Position comes from anchor+offset_cm, so the same numbers
+    # preflight and measure use; no size_cm is needed (GMT sizes the box).
+    "panel_label": {"text", "font", "box", "fill", "pen", "clearance"},
 }
 
 # Raw layers execute plan-supplied source.  The plan is local and trusted, but
@@ -526,11 +530,19 @@ def relation_for(a, relations):
 
 
 def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
-                 relations=None, workdir=None):
+                 relations=None, workdir=None, label_font=None):
     kind = el["type"]
     anchor = el["anchor"].upper() if el.get("anchor") else "-"
-    out.append(f"{indent}# --- element {el['id']} ({kind}, anchor {anchor}, "
-               f"offset {el.get('offset_cm', [0, 0])}, size {el.get('size_cm')})")
+    # Only print the fields the element actually has: a panel label has no
+    # size_cm, and "size None" in the generated header is just noise.
+    desc = f"# --- element {el['id']} ({kind}"
+    if anchor != "-":
+        desc += f", anchor {anchor}"
+    if el.get("offset_cm"):
+        desc += f", offset {el['offset_cm']}"
+    if el.get("size_cm"):
+        desc += f", size {el['size_cm']}"
+    out.append(f"{indent}{desc})")
     if el.get("anchor"):
         out.append(f"{indent}# anchor={anchor}: which corner/edge of this element "
                    "is pinned to the same corner/edge of the map frame")
@@ -571,6 +583,14 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
                    f"text={el.get('text')!r}; font={el.get('font')!r}; "
                    f"font_pt={el.get('font_pt')!r} (used when font is omitted); "
                    f"justify={el.get('justify', 'CM')!r}")
+    elif kind == "panel_label":
+        out.append(f"{indent}# text={el.get('text')!r}: panel tag, e.g. '(a)'")
+        out.append(f"{indent}# anchor+offset_cm: the text-corner lands on that "
+                   "frame corner plus offset_cm (inward = +x/-y at a top corner)")
+        out.append(f"{indent}# box={el.get('box', True)!r}: white box + black "
+                   "outline; the box grows by clearance beyond the text corner")
+        out.append(f"{indent}# font: element font/font_pt or figure.panel_label_pt "
+                   f"({label_font or 'default'})")
     if kind == "colorbar":
         cpt_lines, cpt_expr = emit_cpt(el.get("cpt", "geo"), el["id"], out, indent)
         out.extend(cpt_lines)
@@ -593,6 +613,27 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
             f"font={font!r}, "
             f"justify={el.get('justify', 'CM')!r}, "
             f"region={region!r}, projection={projection!r})")
+    elif kind == "panel_label":
+        # GMT's -F+c<anchor> places the *text* corner at the frame corner and
+        # justifies the string to match, so the label grows into the map.  The
+        # box (fill/pen/clearance) pads outwards from that corner; keep
+        # offset_cm larger than the clearance to leave the outline inside.
+        code = (el.get("anchor") or "TL").upper()
+        dx, dy = (el.get("offset_cm") or [0.0, 0.0])[:2]
+        # `font` wins; `font_pt` keeps the default family; otherwise the
+        # figure-wide panel-label font (bold, panel_label_pt).
+        font = el.get("font")
+        if not font and el.get("font_pt") is not None:
+            font = f"{float(el['font_pt']):g}p"
+        font = font or label_font or "8p,Helvetica-Bold,black"
+        call = [f"position={code!r}",
+                f"offset=({_cm(dx)!r}, {_cm(dy)!r})",
+                f"text={el['text']!r}", f"font={font!r}"]
+        if el.get("box", True):
+            call += [f"fill={el.get('fill', 'white')!r}",
+                     f"pen={el.get('pen', '0.6p,black')!r}",
+                     f"clearance={el.get('clearance', '0.15c/0.08c')!r}"]
+        out.append(f"{indent}fig.text(" + ", ".join(call) + ")")
     elif kind == "legend":
         spec = legend_spec(el)
         rel = relation_for(el["id"], relations)
@@ -781,6 +822,10 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     title = plan["figure"].get("title_pt", round(base * 1.25, 1))
     panel = plan["figure"].get("panel_label_pt", round(base * 1.3, 1))
     family = plan["figure"].get("cjk_font") or "Helvetica"
+    # panel_label elements share figure.panel_label_pt (preflight R11 asks for
+    # >= 1.3x body text); panel_label_bold=False drops the Bold style.
+    bold = "" if plan["figure"].get("panel_label_bold", True) is False else "-Bold"
+    label_font = f"{float(panel):g}p,{family}{bold},black"
     fw, fh = plan["map"]["frame_cm"]
     media, (sx, sy), (pw, ph), (cw, ch) = page_layout(plan, fw, fh)
     relations = plan.get("relations") or []
@@ -829,7 +874,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
             continue
         emit_element(el, region, projection, fw, fh, body,
                      base=plan_path.parent, relations=relations,
-                     workdir=outdir)
+                     workdir=outdir, label_font=label_font)
         idx += 1
         body.append(f"snap({idx}, {el['id']!r}, {el['type']!r})")
         body.append("")

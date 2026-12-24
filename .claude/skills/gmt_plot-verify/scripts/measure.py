@@ -17,7 +17,8 @@ Checks (v0):
       and row/column gaps; clipped frames fail.  3D (map.perspective) has no
       rectangular frame and skips G2/D1 with a WARN
   G3  colorbar bar bbox vs plan anchor/offset/size, delta in cm
-  G4  legend/scalebar/northarrow/inset anchor corner vs plan (0.20 cm)
+  G4  legend/scalebar/northarrow/inset anchor corner vs plan (0.20 cm);
+      panel_label text corner vs plan anchor/offset_cm (0.25 cm)
   G5  their sizes; auto-sized dimensions (legend height, scalebar length)
       are WARN only
   D1  text drawn on top of the densest 20% of an 8x8 ink grid (WARN)
@@ -44,6 +45,9 @@ import pymupdf
 PT_CM = 28.3464567
 MEDIA_PT = {"A4": (595, 842), "letter": (612, 792)}
 TOL_CM = 0.20
+# A panel tag is positioned by its text corner; GMT's line box and the glyph
+# ink PyMuPDF reports differ by a few hundredths of a cm, so allow 0.25.
+PANEL_LABEL_TOL_CM = 0.25
 SHIFT_SLACK = 0.01          # pdf coords come back as floats; compare with slack
 
 
@@ -1123,6 +1127,30 @@ def main():
                                 efr or fr, efw or fw, efh or fh, plan,
                                 relation_placed=step["id"] in rel_placed)
             if len(rects) > 1 and not el.get("panel") and not el.get("shared") and pidx > 1:
+                d.add("WARN", "G4", step["id"],
+                      f"多面板图未声明 element.panel；按最近面板 {pidx} 解释",
+                      "在元素上写 \"panel\": N（1-based，行优先）", f"panel {pidx}")
+
+        # G4 for panel tags.  check_embellishment() needs size_cm, which a
+        # label does not have; compare the text's anchor corner with the
+        # planned frame corner + offset_cm instead.  The tolerance is wider
+        # than TOL_CM because GMT justifies by its line box while PyMuPDF
+        # reports glyph ink (a few hundredths of a cm apart).
+        if el and el.get("type") == "panel_label" and new_spans and fr:
+            obs_bbox = union_bbox([s["bbox"] for s in new_spans])
+            efr, efw, efh, pidx = resolve_element_frame(el, rects, obs_bbox)
+            code = str(el.get("anchor") or "TL").upper()
+            got = corner_of(to_frame_cm(obs_bbox, efr or fr), code)
+            exp = anchor_point(el, efw or fw, efh or fh)
+            dist = math.hypot(got[0] - exp[0], got[1] - exp[1])
+            if dist > PANEL_LABEL_TOL_CM:
+                d.add("FAIL", "G4", step["id"],
+                      f"面板标签锚点 {code} 与计划相差 {dist:.2f}cm",
+                      [round(v, 2) for v in exp], [round(v, 2) for v in got])
+            else:
+                print(f"  [ok] {step['id']}: panel_label anchor Δ {dist:.2f} cm")
+            if (len(rects) > 1 and not el.get("panel") and not el.get("shared")
+                    and pidx > 1):
                 d.add("WARN", "G4", step["id"],
                       f"多面板图未声明 element.panel；按最近面板 {pidx} 解释",
                       "在元素上写 \"panel\": N（1-based，行优先）", f"panel {pidx}")
