@@ -148,14 +148,17 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 
 ## 分类多边形：categorical 图层
 
-OGR/GMT 文件（`>` 分段 + `# @D` 属性，例如 geo3al）用 `categorical` 图层，
-不要把原始文件直接塞给 `plot`：
+OGR/GMT 文件（`>` 分段 + `# @D` 属性，例如 geo3al）用 `categorical` 图层。
+默认由 GMT 原生读取属性和洞，不需要先在 Python 里转换：
 
 ```json
 {"id": "geology", "type": "categorical", "data": "geo3al.gmt",
- "cpt": "geoage.cpt", "category_field": "GEN_GLG",
- "cpt_aliases": {"N": "\\N"}, "pen": "0.2p,black"}
+ "cpt": "geoage.cpt", "category_field": "GEN_GLG"}
 ```
+
+生成的是 `fig.plot(data=..., cmap=..., aspatial='Z=GEN_GLG', fill='+z')`，等价于
+`gmt plot geo3al.gmt -Cgeoage.cpt -aZ=GEN_GLG -G+z`。默认不描边；要边界线时再给
+`pen`。
 
 - `# @D` 属于**它前面**的 `>` 环，后续无属性的 `>` 环继承它（洞）。解析错一位，
   整片区域就会拿到相邻类别的颜色。
@@ -164,9 +167,10 @@ OGR/GMT 文件（`>` 分段 + `# @D` 属性，例如 geo3al）用 `categorical` 
   python3 ${CLAUDE_SKILL_DIR}/scripts/ogr_gmt.py geo3al.gmt \
       --cpt geoage.cpt --field GEN_GLG --json audit.json
   ```
-- 渲染器把每个环转成 `> -G r/g/b` 临时分段，再用 `fig.plot` 绘制；找不到分类的环
-  用 `missing_colour`（默认灰色）兜底，生成脚本会注明兜底数量。
-- 完整规则、CPT 格式、别名和分类型图例写法见
+- 需要 `cpt_aliases`、`missing_colour`、`strict_categories` 时，显式写
+  `"render": "preprocess"`；只有回退路径才会生成 `> -G r/g/b` 临时分段。
+- 原生 OGR/GMT、洞标记、CPT 前缀匹配和抽取子集见
+  `${CLAUDE_SKILL_DIR}/references/ogr-gmt-native.md`；完整 plan 字段和图例写法见
   `${CLAUDE_SKILL_DIR}/references/categorical-ogr-gmt.md`。
 
 ## 手写代码规范（render_figure.py 不支持时）

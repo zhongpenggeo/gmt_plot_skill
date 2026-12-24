@@ -50,16 +50,16 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/ogr_gmt.py geo3al.gmt \
 - `categories` / `unresolved`：各分类计数，以及 CPT 里找不到的分类。
   分类名的大小写、全角/半角、`N` 与 `\N` 都算不同键。
 
-`--alias 数据值=CPT键` 可做显式映射（可重复），例如：
+`--alias 数据值=CPT键` 可做 Python 审计时的显式映射（可重复），例如：
 
 ```bash
 python3 ogr_gmt.py geo3al.gmt --cpt geoage.cpt --field GEN_GLG \
     --alias 'N=\N'
 ```
 
-`--strict` 让"有分类不在 CPT 中"也返回退出码 1。默认只报告，不阻断；
-真正渲染时这些环会用 `missing_colour`（默认灰色）兜底，并在生成脚本里
-写明兜底了多少个环。
+`--strict` 让"精确键不在 CPT 中"也返回退出码 1。默认只报告，不阻断；它不改变
+GMT 原生渲染的查表结果。只有 `render: preprocess` 才会用 `missing_colour`
+（默认灰色）兜底，并在生成脚本里写明兜底了多少个环。
 
 CPT 的格式是 `键 颜色 ; 标签`：
 
@@ -82,23 +82,32 @@ N 128/128/128
   "type": "categorical",
   "data": "data/geo3al.gmt",
   "cpt": "data/geoage.cpt",
-  "category_field": "GEN_GLG",
-  "cpt_aliases": {"N": "\\N"},
-  "missing_colour": [200, 200, 200],
-  "strict_categories": false,
-  "pen": "0.2p,black"
+  "category_field": "GEN_GLG"
 }
 ```
 
-- `data`、`cpt`：相对 plan.json 的路径，渲染器会解析成绝对路径。
+- `data`、`cpt`：相对 plan.json 的路径；生成脚本使用相对路径，移动工作区后仍可重跑。
 - `category_field`：默认 `GEN_GLG`；列名存在时按列名定位，否则按默认列序。
-- `cpt_aliases`：数据值 → CPT 键的映射，用来吸收命名差异。
-- `missing_colour`：CPT 中找不到分类时的兜底色（RGB 0–255）。
-- `strict_categories`：`true` 时分类缺失直接报错；默认 `false`，只警告并兜底。
-- `pen`：每个多边形的描边，默认 `0.2p,black`；`"none"` 可去掉描边。
+- `render`：默认 `"native"`；只有显式写 `"preprocess"` 才走 Python 回退。
+- `pen`：可选描边；默认不描边，与参考命令 `-G+z` 一致。
+- `cpt_aliases`：Python 回退时数据值 → CPT 键的映射；原生模式不允许出现。
+- `missing_colour`：Python 回退时找不到分类的兜底色（RGB 0–255）。
+- `strict_categories`：Python 回退时精确键缺失直接报错；原生模式不允许出现。
 
-渲染器不会把原始 OGR/GMT 直接交给 `fig.plot`（GMT 不认识 `@D`）。
-它先审计，再把每个环写成
+默认渲染路径会把原始 OGR/GMT 直接交给 `fig.plot`。GMT 原生认识 `@D`、`@H` 和
+CPT 分类，这样洞拓扑不会在转换中丢失：
+
+```python
+fig.plot(data="geo3al.gmt", cmap="geoage.cpt",
+         aspatial="Z=GEN_GLG", fill="+z")
+```
+
+渲染器仍会先审计，确认没有环缺 `@D`、目标字段没有空值；审计结果写进生成脚本
+注释。原生格式、CPT 前缀匹配和等价 GMT 命令见
+`references/ogr-gmt-native.md`。
+
+只有需要 `cpt_aliases`、`missing_colour` 或 `strict_categories` 时，才显式写
+`"render": "preprocess"`。回退路径会把每个环写成
 
 ```text
 > -G255/0/0
@@ -107,9 +116,10 @@ x y
 ```
 
 形式的临时文件（`build/data/<layer_id>_categories.gmt`），然后
-`fig.plot(data=..., pen=..., region=..., projection=...)`。临时文件保留原始
-环顺序和洞的继承关系，颜色来自 CPT；生成脚本里会注明输入、CPT、分类数、
-未解析数和兜底环数，方便手改。
+`fig.plot(data=..., region=..., projection=...)`。临时文件保留原始环顺序和洞的
+继承关系，颜色由 Python 从 CPT 精确查表后写入；生成脚本里会注明输入、CPT、分类数、
+未解析数和兜底环数，方便手改。原生模式默认不写 `pen`，需要边界线时再显式给
+`pen`。
 
 ## 4. 图例与配色
 

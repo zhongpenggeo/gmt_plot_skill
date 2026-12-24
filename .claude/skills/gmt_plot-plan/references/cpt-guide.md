@@ -53,8 +53,9 @@ Crameri SCM。文中出现的 CPT 名字都在本机 GMT 6.7 上 `gmt makecpt -C
   **给了数据范围就写字典** `{"base", "range", "reverse", "continuous"}`，渲染器会落成
   `makecpt` 文件，标注才是真实数据区间。
 - 色标元素 `cpt` 与图层的 `cmap` 用同一个 spec，保证图例和图层一致。
-- 分类图层用 `{"type": "categorical", ...}` + `cpt_aliases`，见
-  `../../gmt_plot-plot/references/categorical-ogr-gmt.md`。
+- 分类图层用 `{"type": "categorical", ...}`，默认由 GMT 原生按 aspatial 属性查
+  CPT；只有在需要 `cpt_aliases` 等 Python 回退选项时才写 `"render": "preprocess"`。
+  见 `../../gmt_plot-plot/references/categorical-ogr-gmt.md`。
 
 ## 4. preflight R22 能提醒什么
 

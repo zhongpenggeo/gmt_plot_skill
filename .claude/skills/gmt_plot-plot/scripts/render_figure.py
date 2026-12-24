@@ -60,8 +60,8 @@ LAYER_KEYS = {
     "coast": {"shorelines", "water", "land", "borders",
               "area_thresh", "resolution"},
     "plot": {"data", "fill", "pen", "style"},
-    "categorical": {"data", "category_field", "cpt", "pen", "cpt_aliases",
-                    "missing_colour", "strict_categories"},
+    "categorical": {"data", "category_field", "cpt", "render", "pen",
+                    "cpt_aliases", "missing_colour", "strict_categories"},
     "meca": {"event", "spec", "scale", "convention", "component",
              "compression_fill", "extension_fill", "pen", "outline", "nodal"},
     "histogram": {"data", "series", "histtype", "fill", "pen", "bar_width",
@@ -750,13 +750,20 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
         out.append(f"{indent}fig.plot({', '.join(args)})")
     elif kind == "categorical":
         # OGR/GMT polygons coloured by one attribute through an external CPT.
-        # @D belongs to the preceding '>' ring; ogr_gmt.py implements that
-        # rule once so hand-written parsers cannot shift the attributes.
+        # GMT reads @D and @H natively, so the default route hands the original
+        # file straight to fig.plot: holes stay holes and no per-ring copy can
+        # shift attributes or destroy topology.  Python conversion remains an
+        # explicit fallback for options that need a rewritten colour table.
         data = _data_path(layer["data"], base)
         cpt = _data_path(layer["cpt"], base)
         data_abs = _abs_path(layer["data"], base)
         cpt_abs = _abs_path(layer["cpt"], base)
         field = layer.get("category_field", ogr_gmt.DEFAULT_FIELD)
+        mode = layer.get("render", "native")
+        if mode not in {"native", "preprocess"}:
+            raise ValueError(
+                f"categorical layer {lid!r}: render must be 'native' or "
+                f"'preprocess', got {mode!r}")
         aliases = layer.get("cpt_aliases") or {}
         info = ogr_gmt.audit(data_abs, cpt_abs, field, aliases)
         if info["rings_without_attrs"] or info["rings_with_empty_field"]:
@@ -765,30 +772,62 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
                 f"without @D attrs, {info['rings_with_empty_field']} with empty "
                 f"{field!r}; first lines {info['first_missing_lines']}"
                 f"{info['first_empty_lines']}")
-        if info["unresolved"] and layer.get("strict_categories"):
+        fallback_keys = []
+        if aliases:
+            fallback_keys.append("cpt_aliases")
+        if "missing_colour" in layer:
+            fallback_keys.append("missing_colour")
+        if layer.get("strict_categories"):
+            fallback_keys.append("strict_categories")
+        if mode == "native" and fallback_keys:
             raise ValueError(
-                f"categorical layer {lid!r}: categories missing from CPT "
-                f"{info['unresolved']} (use cpt_aliases or fix the CPT)")
-        missing = tuple(layer.get("missing_colour", (200, 200, 200)))
-        target_abs = (pathlib.Path(workdir or base) / "data" /
-                      f"{lid}_categories.gmt").resolve()
-        target_abs.parent.mkdir(parents=True, exist_ok=True)
-        stats = ogr_gmt.write_category_gmt(data_abs, cpt_abs, target_abs,
-                                           field, missing, aliases)
-        target = _data_path(str(target_abs), base)
+                f"categorical layer {lid!r}: {fallback_keys} only apply to "
+                "Python preprocessing; set \"render\": \"preprocess\" "
+                "explicitly or remove them")
+
         out.append(f"{indent}# --- layer {lid} (categorical: {field} -> CPT)")
         out.append(f"{indent}# input: {data}")
         out.append(f"{indent}# CPT: {cpt}")
-        out.append(f"{indent}# categories: {len(info['categories'])}; "
-                   f"unresolved in CPT: {len(info['unresolved'])}; "
-                   f"rings coloured with fallback: {stats['missing_colour']}")
-        if aliases:
-            out.append(f"{indent}# cpt_aliases: {aliases}")
-        out.append(f"{indent}# converted polygons (one > -G segment per ring): "
-                   f"{target}")
-        out.append(f"{indent}fig.plot(data={str(target)!r}, "
-                   f"pen={layer.get('pen', '0.2p,black')!r}, "
-                   f"region={reg!r}, projection={proj!r})")
+        out.append(f"{indent}# categories (exact audit): "
+                   f"{len(info['categories'])}; unresolved (exact audit): "
+                   f"{len(info['unresolved'])}")
+        if mode == "native":
+            out.append(f"{indent}# native OGR/GMT: GMT reads @D attributes and "
+                       "hole rings directly; no converted polygon file")
+            if info["unresolved"]:
+                out.append(
+                    f"{indent}# note: GMT category lookup may resolve a missing "
+                    "exact key by CPT prefix; inspect the rendered colours")
+            args = [f"data={data!r}", f"cmap={cpt!r}",
+                    f"aspatial={'Z=' + field!r}", "fill='+z'"]
+            if layer.get("pen") is not None:
+                args.append(f"pen={layer['pen']!r}")
+            args += [f"region={reg!r}", f"projection={proj!r}"]
+            out.append(f"{indent}fig.plot({', '.join(args)})")
+        else:
+            if info["unresolved"] and layer.get("strict_categories"):
+                raise ValueError(
+                    f"categorical layer {lid!r}: categories missing from CPT "
+                    f"{info['unresolved']} (use cpt_aliases or fix the CPT)")
+            missing = tuple(layer.get("missing_colour", (200, 200, 200)))
+            target_abs = (pathlib.Path(workdir or base) / "data" /
+                          f"{lid}_categories.gmt").resolve()
+            target_abs.parent.mkdir(parents=True, exist_ok=True)
+            stats = ogr_gmt.write_category_gmt(data_abs, cpt_abs, target_abs,
+                                               field, missing, aliases)
+            target = _data_path(str(target_abs), base)
+            out.append(f"{indent}# preprocess fallback: categories resolved in "
+                       f"Python; rings coloured with fallback: "
+                       f"{stats['missing_colour']}")
+            if aliases:
+                out.append(f"{indent}# cpt_aliases: {aliases}")
+            out.append(f"{indent}# converted polygons (one > -G segment per "
+                       f"ring): {target}")
+            args = [f"data={target!r}"]
+            if layer.get("pen") is not None:
+                args.append(f"pen={layer['pen']!r}")
+            args += [f"region={reg!r}", f"projection={proj!r}"]
+            out.append(f"{indent}fig.plot({', '.join(args)})")
     elif kind == "meca":
         # Focal mechanism: event is a PyGMT meca dict (for "aki": strike,
         # dip, rake, magnitude, longitude, latitude, depth).  ``scale`` is
