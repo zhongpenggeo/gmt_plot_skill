@@ -17,6 +17,26 @@ description: >
 你是一个 GMT 地学绘图全流程专家。主链路是 **plan.json → preflight → PyGMT 渲染 → PDF 几何测量**：
 先把位置和字号定死，再画，再量。不靠事后看图猜问题。
 
+## 0. 先落盘，再探索（硬顺序）
+
+**开工后 5 次工具调用内必须写出 `plan.json` v0 并跑完 preflight。** 计划可以先粗、后面再改，
+但不允许“先把图在 `/tmp` 里试到完美，最后再补 plan”。预算通常会在补文档之前用完。
+
+```text
+0–5 次：  plan.json v0 + preflight.py + checkpoint.py --stage plan
+6–15 次： 复制模板/骨架 → build/gmt_plot_hand.py → 第一版完整 PDF
+          checkpoint.py --stage render
+16–25 次：measure.py + 看图 + build/visual_check.md
+          finalize.py --rerun（第一次 0 FAIL 就跑，不要留到最后）
+50 turns 或预算过半：冻结功能，只修 FAIL/内容错误/不可读文字
+```
+
+- 任何只存在于 `/tmp` 的原型，下一次工具调用必须复制进 `build/` 或丢弃。
+- 单个审美参数连续试 3 次仍不满意：保留当前版本，把残留写进 `visual_check.md`，继续交付。
+- 完整清单见 `references/quickstart.md`；阶段交界处用
+  `python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage plan|render|verify|delivery`
+  自检。
+
 ## 全流程概览
 
 ```
@@ -188,7 +208,9 @@ measure 只判几何，不判内容。0 FAIL 之后仍必须自己看一眼最�
 
 ## 阶段四点二：finalize 交付门（必做）
 
-视觉自检写完后跑一次 finalize。它不判美丑，只确认“可复核、可复现”的产物齐全且互相一致：
+视觉自检写完后跑一次 finalize。它不判美丑，只确认“可复核、可复现”的产物齐全且互相一致。
+**第一次 measure 0 FAIL 后就先跑一次**（让 plan/preflight/defects/visual_check 早落盘），
+修饰完成后再跑一次作为最终门禁：
 
 ```bash
 python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun

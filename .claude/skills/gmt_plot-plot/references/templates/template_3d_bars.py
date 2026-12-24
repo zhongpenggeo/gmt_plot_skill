@@ -62,6 +62,15 @@ def compose(extra_shift=(0.0, 0.0), record=False, title=True):
         FONT_ANNOT_PRIMARY="8p,Helvetica,black",
         FONT_LABEL="8p,Helvetica,black",
     )
+    # Reset GMT's one-inch first-plot inset, then draw page-level furniture
+    # before any map projection is installed.
+    fig.shift_origin(xshift="0c", yshift="0c")
+    if TITLE and title:
+        fig.text(x=PAGE_W / 2, y=PAGE_H - 0.5, text=TITLE,
+                 region=[0, PAGE_W, 0, PAGE_H],
+                 projection=f"X{PAGE_W:g}c/{PAGE_H:g}c",
+                 font=f"{TITLE_PT}p,Helvetica-Bold,black",
+                 justify="CT", no_clip=True)
     fig.shift_origin(xshift=f"{ox:g}c", yshift=f"{oy:g}c")
 
     def snap(idx, sid, kind):
@@ -91,12 +100,6 @@ def compose(extra_shift=(0.0, 0.0), record=False, title=True):
         fig.colorbar(cmap=CMAP, frame=[f"af+l{CB_LABEL}"],
                      position=f"{CB_POSITION}+w{CB_LENGTH:g}c/{CB_WIDTH:g}c")
         snap(3, "colorbar", "element")
-
-    if TITLE and title:
-        fig.text(x=PAGE_W / 2 - ox, y=PAGE_H - oy - 0.2,
-                 text=TITLE, font=f"{TITLE_PT}p,Helvetica-Bold,black",
-                 justify="CT", no_clip=True)
-        snap(4, "title", "text")
     return fig
 
 

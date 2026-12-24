@@ -771,7 +771,7 @@ def check_templates():
         plan = {
             "case": "tpl_panels", "render_mode": "template",
             "figure": {"page_cm": [14.0, 8.0], "base_font_pt": 8,
-                       "font_sizes": [9]},
+                       "font_sizes": [9, 10]},
             "map": {"region": [0, 1, 0, 1], "projection": "X5c/4c",
                     "frame_cm": [5.0, 4.0]},
             "layout": {"panels": {"rows": 1, "cols": 2, "gap_cm": 0.6}},
@@ -788,8 +788,10 @@ def check_templates():
             text = text[:start] + block + text[end:]
             # CONFIG must mirror plan: gap 0.6cm and page 14x8cm.
             text = text.replace("GAP_CM = 0.3", "GAP_CM = 0.6")
-            return text.replace("PAGE_W, PAGE_H = 15.0, 11.0",
+            text = text.replace("PAGE_W, PAGE_H = 15.0, 11.0",
                                 "PAGE_W, PAGE_H = 14.0, 8.0")
+            return text.replace('MAIN_TITLE = ""',
+                                'MAIN_TITLE = "Panel comparison"')
 
         root, r = _template_case(td, "template_panels.py", plan, edit=edit)
         if r.returncode != 0:
@@ -797,11 +799,113 @@ def check_templates():
         else:
             manifest = json.loads((root / "build" / "manifest.json").read_text())
             ids = [s["id"] for s in manifest.get("steps", [])]
-            if ids != ["panel_1", "panel_2"]:
+            if ids != ["title", "panel_1", "panel_2"]:
                 errs.append(f"panels snapshots: {ids}")
             r, d = _measure_case(td)
             if r.returncode != 0 or d.get("fail"):
                 errs.append(f"panels measure: {d.get('defects')}")
+
+    # --- shared colorbar across two panels -----------------------------
+    with tempfile.TemporaryDirectory() as td:
+        plan = {
+            "case": "tpl_shared", "render_mode": "template",
+            "figure": {"page_cm": [15.0, 11.0], "base_font_pt": 8,
+                       "font_sizes": [8, 9, 10]},
+            "map": {"region": [0, 1, 0, 1], "projection": "X5c/4c",
+                    "frame_cm": [5.0, 4.0]},
+            "layout": {"panels": {"rows": 1, "cols": 2, "gap_cm": 0.6}},
+            "elements": [{"id": "cbar", "type": "colorbar", "on": True,
+                          "anchor": "BC", "offset_cm": [0.0, 5.7],
+                          "size_cm": [8.0, 0.35], "shared": True,
+                          "label": "Elevation (m)"}],
+            "acceptance": acceptance,
+        }
+
+        def edit(text):
+            start = text.index("PANELS = [")
+            end = text.index("\nROWS =", start)
+            text = text[:start] + (
+                'PANELS = [\n'
+                '    {"region": [0, 1, 0, 1], "title": "(a)"},\n'
+                '    {"region": [0, 1, 0, 1], "title": "(b)"},\n'
+                ']') + text[end:]
+            text = text.replace("GAP_CM = 0.3", "GAP_CM = 0.6")
+            start = text.index("SHARED_COLORBARS = [")
+            end = text.index("\n# ========================================================================",
+                             start)
+            return text[:start] + (
+                'SHARED_COLORBARS = [\n'
+                '    {"cmap": "geo", "x": 6.8, "y": 7.2, "length": 8.0,\n'
+                '     "width": 0.35, "horizontal": True, "anchor": "BC",\n'
+                '     "frame": ["a1000", "+lElevation (m)"], "nan": True},\n'
+                ']') + text[end:]
+
+        root, r = _template_case(td, "template_panels.py", plan, edit=edit)
+        if r.returncode != 0:
+            errs.append(f"shared colorbar render: {r.stderr[-300:]}")
+        else:
+            r, d = _measure_case(td)
+            if r.returncode != 0 or d.get("fail"):
+                errs.append(f"shared colorbar measure: {d.get('defects')}")
+            if any(x["rule"] == "G3" for x in d.get("defects", [])):
+                errs.append("shared colorbar G3 did not use the layout frame")
+
+    # --- XY panels: log axes, bands, error bars, shared labels, legend ---
+    with tempfile.TemporaryDirectory() as td:
+        plan = {
+            "case": "tpl_xy", "render_mode": "template",
+            "figure": {"page_cm": [14.0, 12.0], "base_font_pt": 8,
+                       "font_sizes": [8, 9, 10]},
+            "map": {"region": [0, 10, 0, 5], "projection": "X5c/3.6c",
+                    "frame_cm": [5.0, 3.6]},
+            "layout": {"panels": {"rows": 2, "cols": 2,
+                                  "gap_cm": [0.5, 0.6]}},
+            "acceptance": acceptance,
+        }
+        root, r = _template_case(td, "template_xy_panels.py", plan)
+        if r.returncode != 0:
+            errs.append(f"XY panels render: {r.stderr[-300:]}")
+        else:
+            r, d = _measure_case(td)
+            if r.returncode != 0 or d.get("fail"):
+                errs.append(f"XY panels measure: {d.get('defects')}")
+
+    # --- clipped raster: mask + top colorbar + note box -----------------
+    with tempfile.TemporaryDirectory() as td:
+        td = pathlib.Path(td)
+        rr = subprocess.run(
+            ["gmt", "grdmath", "-R-10/10/30/45", "-I0.2", "X", "100", "MUL",
+             "Y", "100", "MUL", "ADD", "=", "topo.nc"],
+            cwd=td, capture_output=True, text=True)
+        if rr.returncode != 0:
+            return errs + [f"clipped fixture: {rr.stderr[-200:]}"], "templates"
+        plan = {
+            "case": "tpl_clip", "render_mode": "template",
+            "figure": {"page_cm": [15.0, 11.0], "base_font_pt": 8,
+                       "font_sizes": [7.5, 8, 10]},
+            "map": {"region": [-10, 10, 30, 45], "frame_cm": [10.0, 7.0]},
+            "layout": {"panels": {"rows": 1, "cols": 1, "gap_cm": 0}},
+            "elements": [{"id": "cbar", "type": "colorbar", "on": True,
+                          "anchor": "BC", "offset_cm": [0.0, 0.75],
+                          "size_cm": [8.0, 0.35]}],
+            "acceptance": acceptance,
+        }
+        poly = "> \n-8 32\n8 32\n8 43\n-8 43\n-8 32\n"
+
+        def edit(text):
+            text = text.replace("LAND_ONLY = True", "LAND_ONLY = False")
+            text = text.replace("CLIP_POLY = None", 'CLIP_POLY = "poly.txt"')
+            text = text.replace('TITLE = ""', 'TITLE = "Clipped relief"')
+            return text.replace('NOTE = ""', 'NOTE = "Masked land\\nNaN outside"')
+
+        root, r = _template_case(td, "template_clipped_image.py", plan,
+                                 {"poly.txt": poly}, edit=edit)
+        if r.returncode != 0:
+            errs.append(f"clipped raster render: {r.stderr[-300:]}")
+        else:
+            r, d = _measure_case(td)
+            if r.returncode != 0 or d.get("fail"):
+                errs.append(f"clipped raster measure: {d.get('defects')}")
 
     # --- patterns + legend ---------------------------------------------
     with tempfile.TemporaryDirectory() as td:

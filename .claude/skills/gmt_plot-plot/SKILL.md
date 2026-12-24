@@ -295,14 +295,24 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 |---|---|
 | 3D 曲面、drape 贴图 | `references/templates/template_3d_surface.py` |
 | 3D 柱/杆 | `references/templates/template_3d_bars.py` |
-| 多面板 subplot | `references/templates/template_panels.py` |
+| 多面板地图/组合图（逐格内容、共享色标、面板标签） | `references/templates/template_panels.py` |
+| XY 多面板（折线/散点/误差棒/置信带、对数轴、共享轴标题） | `references/templates/template_xy_panels.py` |
+| 栅格掩膜/陆地裁剪 + 顶部色标 + 说明框 | `references/templates/template_clipped_image.py` |
 | 图案/纹理填充 | `references/templates/template_patterns.py` |
+
+模板之外的实测坑位（页面原点、色标字号/bbox、图例 spec、掩膜、描边地名、
+斜 Mercator）见：
+
+- `references/pygmt-gotchas.md`
+- `references/oblique-mercator.md`
+- `references/outlined-labels.md`
 
 用法：复制到 `build/gmt_plot_hand.py`，改顶部 CONFIG。流程仍要求
 `plan.json`（`render_mode: "template"`），但模板运行时**不读**它：CONFIG 里的页面、
 图框、视角、面板行列/间距必须与 plan 对齐；产出相同的 `steps/`、`manifest.json`、
 `out.pdf`，因此 measure/finalize 照常工作。多面板必须在 plan 里写
-`layout.panels` 和单面板 `map.frame_cm`；3D 用 `map.perspective`。
+`layout.panels` 和单面板 `map.frame_cm`；3D 用 `map.perspective`。共享色标在
+plan 的 `elements` 里写 `shared: true`，只属于某个面板的色标/图例写 `panel: N`。
 
 - 只有单项参数缺失时，优先用 plan 的 `raw` 图层补那一块，仍保留快照。
 - `element.type == "symbol"` 尚未实现；需要时手写 `fig.plot(style="c...")` 并保留对应快照。

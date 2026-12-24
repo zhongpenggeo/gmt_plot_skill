@@ -51,8 +51,8 @@ Severity policy（这是契约检查器，不是美术指导）
   WARN  期刊/版式惯例；--strict 时才升为失败。
 
 规则（阈值来自 references/layout-guide.md 与期刊制图惯例）
-  R1  色标长边 = 图框对应边 × 0.60~0.80                 [WARN]
-  R2  色标短边（厚度）0.25~0.45 cm，标准 0.30            [WARN]
+  R1  色标长边 = 图框/总版面宽高 × 0.60~0.80             [WARN]
+  R2  色标短边（厚度）0.25~0.45 cm                       [WARN]
   R3  色标与图框净距推荐 >= 0.5cm；压框仍由 R9 判 FAIL
   R4  图例必须放得下（FAIL）；宽 3.0~5.0cm、高 <= 30% 图框高 [WARN]
   R5  无关系的元素不得 bbox 相交（FAIL）；同锚点 [WARN]；
@@ -65,8 +65,7 @@ Severity policy（这是契约检查器，不是美术指导）
   R11 标题 1.2~1.4×base；面板标签 >= 1.3×base 且加粗      [WARN]
   R12 点/方块符号 <= 0.35 cm，箭头 <= 0.6 cm，覆盖 <= 5%   [WARN]
   R13 元素占用格必须落在空白格里                          [FAIL]
-  R14 每个色标必须有标签/有颜色映射图层必须有色标 [FAIL]；
-      不同 CPT <= 2                                      [WARN]
+  R14 每个色标必须有标签；有颜色映射图层必须有色标       [FAIL]
   R15 页面只能是 auto/A4/letter；auto 的 page_margin_cm ∈ [0.2, 3] [FAIL]
   R16 含中文文本时必须声明 figure.cjk_ready=true 和 figure.cjk_font [FAIL]
   R17 raw 图层不可几何测量（WARN；渲染器原样输出，稳定后应补结构化分支）
@@ -79,7 +78,8 @@ Severity policy（这是契约检查器，不是美术指导）
       合法 map.frame_cm（3D 可改用 map.perspective），并给出 layers/elements/
       layout.grid/layout.panels/acceptance 之一，避免“只有一段说明文字”的空
       计划；layout.panels 的 rows/cols/gap_cm 也在这里校验；
-      未知顶层字段 WARN（--strict 升级）
+      未知元素类型、非法 element.panel/shared、空 legend items、合并地名摘要
+      WARN；未知顶层字段 WARN（--strict 升级）
 """
 import argparse
 import json
@@ -121,6 +121,11 @@ def text_values(obj, key=None):
 ANCHOR_FX = {"L": 0.0, "C": 0.5, "R": 1.0}
 ANCHOR_FY = {"T": 1.0, "M": 0.5, "B": 0.0}
 GEOMETRIC = {"colorbar", "legend", "scalebar", "northarrow", "inset"}
+# Element types a human can reasonably write in a hand/template plan.  Only
+# the first six are implemented by the structured renderer; panel_label and
+# frame are valid on the hand/template route and are called out as such.
+KNOWN_ELEMENT_TYPES = {"colorbar", "legend", "scalebar", "northarrow",
+                       "inset", "text", "panel_label", "frame"}
 SIDES = {"colorbar": ("L", "R", "T", "B")}
 
 
@@ -155,6 +160,25 @@ def element_bbox(el, frame_w, frame_h):
     x0 = ax - fx * ew
     y0 = ay - fy * eh
     return (x0, y0, x0 + ew, y0 + eh)
+
+
+def layout_extent(layout, fw, fh):
+    """Total width/height of a declared panel grid (cm).
+
+    A shared horizontal colorbar under a 2x2 layout spans the grid, not one
+    7 cm panel; R1 needs the former denominator.
+    """
+    panels = (layout or {}).get("panels") if isinstance(layout, dict) else None
+    if not isinstance(panels, dict) or not fw or not fh:
+        return None
+    rows, cols = panels.get("rows"), panels.get("cols")
+    if not isinstance(rows, int) or not isinstance(cols, int) or rows < 1 or cols < 1:
+        return None
+    gap = panels.get("gap_cm", 0.0)
+    gx, gy = ((float(gap), float(gap)) if isinstance(gap, (int, float))
+              else (float(gap[0]), float(gap[1])))
+    return (cols * float(fw) + (cols - 1) * gx,
+            rows * float(fh) + (rows - 1) * gy)
 
 
 def intersects(a, b, tol=0.0):
@@ -387,6 +411,63 @@ def check_plan_contract(plan, fig, m, layout, els):
 
     layers = plan.get("layers") or []
     elements = plan.get("elements") or []
+    if not isinstance(layers, list):
+        layers = []
+    if not isinstance(elements, list):
+        elements = []
+
+    # Content lint: a plan that is syntactically valid can still be a poor
+    # design record.  These are WARNs because the hand/template route may
+    # intentionally use a type the structured renderer does not implement.
+    panel_cfg = layout.get("panels") if isinstance(layout, dict) else None
+    n_panels = 0
+    if isinstance(panel_cfg, dict):
+        rr, cc = panel_cfg.get("rows"), panel_cfg.get("cols")
+        if isinstance(rr, int) and isinstance(cc, int) and rr > 0 and cc > 0:
+            n_panels = rr * cc
+    for el in elements:
+        if not isinstance(el, dict):
+            continue
+        eid, etype = el.get("id"), el.get("type")
+        if etype not in KNOWN_ELEMENT_TYPES:
+            r.add("WARN", "R20", eid,
+                  f"未知元素类型 {etype!r}；结构化渲染器不会消费",
+                  "使用已声明类型；手写/模板路线需自行实现", etype)
+        elif etype in {"panel_label", "frame"} and mode == "structured":
+            r.add("WARN", "R20", eid,
+                  f"元素类型 {etype} 仅手写/模板路线支持，结构化渲染器未实现",
+                  "改用 text/frame 图层，或继续手写", etype)
+        panel = el.get("panel")
+        if panel is not None and (not isinstance(panel, int) or panel < 1
+                                  or (n_panels and panel > n_panels)):
+            r.add("WARN", "R20", eid,
+                  f"element.panel={panel!r} 不是有效的 1-based 面板编号",
+                  f"1..{n_panels}" if n_panels else "正整数", panel)
+        if "shared" in el and not isinstance(el["shared"], bool):
+            r.add("WARN", "R20", eid, "element.shared 必须是布尔值",
+                  True, el["shared"])
+        if etype == "legend" and not el.get("items"):
+            r.add("WARN", "R20", eid,
+                  "legend 元素没有 items，画不出示例符号",
+                  "至少 1 个 item", 0)
+
+    for layer in layers:
+        if not isinstance(layer, dict):
+            continue
+        lid, ltype = layer.get("id"), layer.get("type")
+        if ltype == "legend" and not layer.get("items"):
+            r.add("WARN", "R20", lid,
+                  "legend 图层没有 items，结构化渲染器无法画示例符号",
+                  "改用 elements 里的 legend + items", 0)
+        if ltype == "text":
+            text = layer.get("text")
+            if (isinstance(text, str) and " / " in text
+                    and layer.get("x") is None and layer.get("y") is None):
+                r.add("WARN", "R20", lid,
+                      f"text 图层内容 {text!r} 看起来是多个地名合并的摘要，"
+                      "不是可定位的单一文本",
+                      "拆成多个带 x/y 的 text 图层，或移到 note 字段", text)
+
     if mode == "structured":
         if not layers and not elements:
             r.add("FAIL", "R20", None,
@@ -568,9 +649,11 @@ def run(plan):
                 r.add("WARN", "R11", None, "面板标签未加粗", "加粗", "normal")
 
     # ---- element geometry ------------------------------------------------
+    layout_w, layout_h = layout_extent(layout, fw, fh) or (None, None)
     bboxes = {}
     for el in els:
-        bbox = element_bbox(el, fw, fh)
+        ebw, ebh = (layout_w, layout_h) if (el.get("shared") and layout_w) else (fw, fh)
+        bbox = element_bbox(el, ebw, ebh)
         if bbox is None:
             if el.get("type") in GEOMETRIC:
                 r.add("WARN", "R0", el.get("id"), "缺少 anchor 或 size_cm，几何规则跳过")
@@ -587,17 +670,25 @@ def run(plan):
             long_dim = (y1 - y0) if vertical else (x1 - x0)
             thick = (x1 - x0) if vertical else (y1 - y0)
             ref = fh if vertical else fw
+            ref_what = "高" if vertical else "宽"
+            # A bar that spans a multi-panel layout is not a single panel's
+            # colorbar.  Use the total grid extent when the plan says
+            # shared:true, or when the bar is clearly wider/taller than one
+            # panel (the old single-frame denominator produced a false 171%
+            # for a requested 12 cm bar under two 7 cm panels).
+            total_w, total_h = layout_extent(layout, fw, fh) or (None, None)
+            total_ref = total_h if vertical else total_w
+            if total_ref and (el.get("shared") or long_dim > ref * 1.05):
+                ref = total_ref
+                ref_what = "总版面高" if vertical else "总版面宽"
             ratio = long_dim / ref
             if not 0.60 <= ratio <= 0.80:
                 r.add("WARN", "R1", eid,
-                      f"色标长边 {long_dim:.2f}cm = 图框 {'高' if vertical else '宽'}的 {ratio:.0%}",
+                      f"色标长边 {long_dim:.2f}cm = {ref_what}的 {ratio:.0%}",
                       "60–80%（版式惯例）", f"{ratio:.0%}")
             if not 0.25 <= thick <= 0.45:
                 r.add("WARN", "R2", eid, f"色标厚度 {thick:.2f}cm 超出 [0.25, 0.45]",
                       "0.30cm（宽图 0.40cm）", round(thick, 2))
-            elif abs(thick - (0.40 if (width and float(width) > 18) else 0.30)) > 0.01:
-                r.add("WARN", "R2", eid, f"色标厚度 {thick:.2f}cm 偏离标准值",
-                      "0.40cm" if (width and float(width) > 18) else "0.30cm", round(thick, 2))
 
             if x0 >= fw:
                 gap = x0 - fw
@@ -764,15 +855,10 @@ def run(plan):
 
     # ---- R14 CPT semantics ----------------------------------------------
     bars = [e for e in els if e.get("type") == "colorbar"]
-    def cpt_key(v):
-        if isinstance(v, dict):
-            return f"{v.get('base', 'geo')}:{v.get('range')}"
-        return v
-
-    cpts = {cpt_key(e.get("cpt")) for e in bars if e.get("cpt")}
-    if len(cpts) > 2:
-        r.add("WARN", "R14", None, f"图中 {len(cpts)} 个不同 CPT", "<= 2（版式惯例）",
-              sorted(cpts))
+    # A figure may legitimately compare 3+ CPTs (e.g. original vs several
+    # histogram-equalized versions); the old "<=2" style warning was not a
+    # contract and produced noise on requested layouts.  R14 keeps only the
+    # hard rule: color layers need a colorbar or a categorical legend.
     has_legend_key = any(e.get("type") == "legend" and e.get("items") for e in els)
     if (m.get("color_layers") or 0) > 0 and not bars and not has_legend_key:
         r.add("FAIL", "R14", None,

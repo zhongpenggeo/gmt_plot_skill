@@ -312,6 +312,10 @@ EOF
   `panels`（多面板：`{"rows": 2, "cols": 2, "gap_cm": 0.3}`，`gap_cm` 可为 `[dx,dy]`）。
   声明 panels 后 measure 会核对面板数量、每个面板尺寸（= `map.frame_cm`）和行列间距
 - `elements[]`：每个元素必须有 `id`、`type`、`on`、`anchor`、`offset_cm`、`size_cm`，并按需给 `cells`
+  - `panel: N`（1-based）表示元素只锚定到第 N 个面板；多面板图里每个面板各有一个色标/图例时必须写，
+    否则 measure 会按“最近面板”解释并给 WARN
+  - `shared: true` 表示元素按整幅版面（`layout.panels` 的总宽/高）计算锚点，用于跨面板共享的
+    长色标；此时 `size_cm` 是共享元素自身尺寸，不是单面板尺寸
 - `layers[]`：每个图层给 `id`、`type` 和该类型支持的键；**支持表以
   `render_figure.py --list-support` 为准**，不要凭印象加字段（未知键会 WARN，`--strict` 失败）。
   单个图层/参数确实表达不了时，可写一条 `{"type": "raw", "code": "fig.<...>"}`：

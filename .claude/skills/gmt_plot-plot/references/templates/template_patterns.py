@@ -62,7 +62,9 @@ pygmt.config(
 )
 
 fig = pygmt.Figure()
-fig.shift_origin(xshift=f"{MARGIN:g}c", yshift=f"{MARGIN:g}c")
+# GMT/PyGMT starts the first plot one inch inside the page. Reset to the true
+# lower-left corner so page coordinates and MARGIN are absolute.
+fig.shift_origin(xshift="0c", yshift="0c")
 
 manifest = []
 
@@ -73,19 +75,34 @@ def snap(idx, sid, kind):
     manifest.append({"index": idx, "id": sid, "kind": kind, "file": name})
 
 
+# ---------------------------------------------------------------- title
+# 页面级标题必须在任何面板/地图投影之前画，或者给 text 显式页面投影。
+# 否则它会继承最后一次 basemap 的 X9c/7c，坐标被解释成地图坐标而跑到框外。
+if TITLE:
+    fig.text(x=PAGE_W / 2, y=PAGE_H - MARGIN / 2, text=TITLE,
+             region=[0, PAGE_W, 0, PAGE_H],
+             projection=f"X{PAGE_W:g}c/{PAGE_H:g}c",
+             font=f"{TITLE_PT}p,Helvetica-Bold,black",
+             justify="CT", no_clip=True)
+    snap(1, "title", "text")
+
 # ---------------------------------------------------------------- map
+fig.shift_origin(xshift=f"{MARGIN:g}c", yshift=f"{MARGIN:g}c")
+step = 2 if TITLE else 1
 base = dict(region=REGION, projection=PROJECTION)
 fig.basemap(frame=FRAME, **base)
 if MAP_FILL:
     fig.coast(**base, land=MAP_FILL, water="white")
 if COAST:
     fig.coast(**base, **COAST)
-snap(1, "base", "frame")
+snap(step, "base", "frame")
+step += 1
 
-for i, layer in enumerate(LAYERS, 2):
+for i, layer in enumerate(LAYERS):
     fig.plot(data=layer["data"], fill=layer["fill"],
              pen=layer.get("pen", "0.4p,black"), **base)
-    snap(i, f"layer_{i - 1}", "data")
+    snap(step + i, f"layer_{i + 1}", "data")
+step += len(LAYERS)
 
 # ---------------------------------------------------------------- legend
 # GMT 图例用文本规范（S 行），PyGMT 0.19 的 spec 不接受 dict 列表。
@@ -97,13 +114,7 @@ if LEGEND:
                      f"0.2c {label}")
     fig.legend(spec=io.StringIO("\n".join(lines) + "\n"), position=LEGEND_POS,
                box=LEGEND_BOX)
-    snap(len(LAYERS) + 2, "legend", "element")
-
-if TITLE:
-    fig.text(x=PAGE_W / 2 - MARGIN, y=PAGE_H - MARGIN - 0.2,
-             text=TITLE, font=f"{TITLE_PT}p,Helvetica-Bold,black",
-             justify="CT", no_clip=True)
-    snap(len(LAYERS) + 3, "title", "text")
+    snap(step, "legend", "element")
 
 # ---------------------------------------------------------------- output
 fig.savefig(OUT / "out.pdf", crop=False)

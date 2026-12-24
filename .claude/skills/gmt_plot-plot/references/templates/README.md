@@ -12,7 +12,9 @@ CONFIG，照常要求 plan、preflight、steps、manifest、measure、finalize�
 |---|---|---|
 | 三维地形/曲面/贴图 | `template_3d_surface.py` | `render_mode: "template"`, `map.perspective` |
 | 三维柱/杆 | `template_3d_bars.py` | 同上 |
-| 多面板组合图 | `template_panels.py` | `layout.panels`, `map.frame_cm`（单面板） |
+| 多面板地图/组合图（每格内容不同、共享色标、面板标签） | `template_panels.py` | `layout.panels`, `map.frame_cm`（单面板） |
+| XY 多面板（折线/散点/误差棒/置信带、对数轴、共享轴标题） | `template_xy_panels.py` | `layout.panels`, `map.frame_cm` |
+| 栅格掩膜/陆地裁剪 + 顶部色标 + 说明框 | `template_clipped_image.py` | `map.region`, `map.frame_cm`, `elements.colorbar` |
 | 图案/纹理填充 | `template_patterns.py` | `render_mode: "template"`, `map.frame_cm` |
 
 ## 最小 plan（模板路线）
@@ -37,19 +39,56 @@ CONFIG，照常要求 plan、preflight、steps、manifest、measure、finalize�
 二维模板把 `map.perspective` 换成 `map.frame_cm: [w_cm, h_cm]`。多面板图
 用 `layout.panels` 声明行列和间距，`map.frame_cm` 写**单个面板**尺寸。
 
+## 面板元素与共享色标
+
+`template_panels.py` 的 `PANELS` 每项除了 `region/title`，还可以：
+
+- `grid`/`cmap`/`coast`：默认 `draw_panel_content()` 消费；
+- `label`：右上角白底黑框标签（Original / Equalized 之类）；
+- 需要每格完全不同的内容时，直接改 `draw_panel_content(n, spec, common)`
+  的分支，不要在调用方手算面板坐标。
+
+跨面板共享色标放在 `SHARED_COLORBARS`，使用**页面绝对坐标**，在面板之前画：
+
+```python
+SHARED_COLORBARS = [{
+    "cmap": "geo", "x": PAGE_W/2, "y": 1.0, "length": 12.0,
+    "width": 0.4, "horizontal": True, "anchor": "BC",
+    "frame": ["a500", "+lElevation (m)"], "nan": True,
+}]
+```
+
+plan 里对应写成 `elements`：
+
+```json
+{"id": "cbar", "type": "colorbar", "anchor": "TC",
+ "size_cm": [12.0, 0.4], "offset_cm": [0.0, 1.0], "shared": true}
+```
+
+`shared: true` 表示色标按**整幅版面**的宽/高计算锚点，而不是单个面板；
+measure 的 G3 会用 `layout.panels` 的总宽高核对。注意 `anchor` 是色标的哪个角
+对齐参考点：`TC` + `offset_cm=[0,1.0]` 表示色标**上边缘**在总版面上边之上
+1.0cm（色标厚度 0.4cm 时净距 0.6cm）；若写 `BC`，offset 是离**下边缘**的距离，
+放在网格上方要写成 `总版面高 + 净距`。多面板图里若色标只属于
+某一个面板，必须写 `"panel": N`（1-based），否则 measure 会按最近面板
+解释并给 WARN。
+
 ## 版面参数建议
 
-- **页面**：`figure.page_cm` 要容得下“图框 + 2×页边距”。3D 透视 + 竖直色标通常
-  需要 16×10.5cm；9×7cm 的二维图需要 13×10cm。measure 会检查图框是否越出页面。
-- **面板间距**：`gap_cm` 是图框之间的净间距。列间距 ≥0.5cm（相邻角的刻度注记
-  不会撞在一起），行间距 ≥0.8cm（上一行的底部注记与下一行标题之间留空）。
+- **页面**：`figure.page_cm` 要容得下“图框/面板网格 + 2×页边距”，并给
+  页面标题、图例、色标留出空间。2×2 的 5×3.6cm 面板建议 14×12cm；
+  单幅 10×7cm 地图建议 15×11cm。measure 会检查图框是否越出页面。
+- **面板间距**：`gap_cm` 是图框之间的净间距。列间距 ≥0.5cm，行间距 ≥0.8cm。
   间距不够时 measure 的 T2 会报文字重叠，或视觉自检能直接看出来。
-- **3D 自动居中**：3D 模板先画一张草稿、量出内容包围盒，再整体居中重画。内容超出
-  可用区域时会在 stderr 给出尺寸警告；先加大页面，或缩小 `PROJECTION`/`ZSIZE`。
-  3D 轴注记由 GMT 按 70% 绘制，measure 的 T1 已接受这一比例。
-- **面板模板不用 `fig.subplot`**：GMT 会在 margins 之外自动加刻度注记空间，实际
-  间距无法与 plan 对齐。模板按 `MARGIN + col*(SUB_W+gap)` 逐面板定位，间距即
-  `gap_cm`，且每个面板单独一张快照便于归因。
+- **3D 自动居中**：3D 模板先画一张草稿、量出内容包围盒，再整体居中重画。
+  内容超出可用区域时会在 stderr 给出尺寸警告；先加大页面，或缩小
+  `PROJECTION`/`ZSIZE`。3D 轴注记由 GMT 按 70% 绘制，measure 的 T1 已接受。
+- **面板模板不用 `fig.subplot`**：GMT 会在 margins 之外自动加刻度注记空间，
+  实际间距无法与 plan 对齐。模板按 `MARGIN + col*(SUB_W+gap)` 逐面板定位，
+  间距即 `gap_cm`，每个面板单独一张快照便于归因。
+- **页面原点**：所有模板开头都有 `fig.shift_origin("0c","0c")`。PyGMT 的
+  第一个绘图对象默认从页面内缩 1 英寸开始；不归零会让整幅图右移/上移
+  2.54cm，面板甚至越出页面。页面标题/图例/色标之前要先回到页面原点。
 
 ## 三条硬约束
 
@@ -68,3 +107,6 @@ python3 .../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json
 # 视觉检查写入 build/visual_check.md
 python3 .../gmt_plot-pipeline/scripts/finalize.py --workdir . --rerun
 ```
+
+版面/色标/文字的实测坑位见 `../pygmt-gotchas.md`；斜 Mercator 见
+`../oblique-mercator.md`；描边地名见 `../outlined-labels.md`。

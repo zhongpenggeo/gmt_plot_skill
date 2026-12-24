@@ -63,8 +63,9 @@ pygmt.config(
     FONT_ANNOT_PRIMARY=f"{BASE_FONT_PT:g}p,Helvetica,black",
     FONT_LABEL=f"{BASE_FONT_PT:g}p,Helvetica,black",
 )
-# Zero GMT's default one-inch page margin; the frame then sits at MARGIN from
-# a known absolute page corner.
+# GMT/PyGMT puts the first plot one inch inside the page. Reset to the true
+# lower-left corner, then move to MARGIN; both are absolute page coordinates.
+fig.shift_origin(xshift="0c", yshift="0c")
 fig.shift_origin(xshift=f"{MARGIN:g}c", yshift=f"{MARGIN:g}c")
 
 manifest = []

@@ -117,6 +117,12 @@ gmt colorbar -DjML+o-<水平偏移>c/0c+w<色标长度>c/<色标宽度>c+h
 #   底部色标垂直偏移：0.5 ~ 1.0 cm
 ```
 
+**注意**：`+o` 是“色标边缘离图框”的 GMT 语义；plan 的 `anchor + offset_cm`
+是“锚点在图框角 + 偏移，色标按 `size_cm` 从锚点展开”的 bbox 语义。手写脚本
+若要用 plan bbox 精确复现，改用 `x<左>c/<下>c+jBL+w<长>c/<宽>c`，而不是
+`JMR+o`；两者通常差一个色标厚度。GMT ≥6.5 还会按
+`sqrt(width/15)` 缩放色标字号，交付脚本用 `H=True`（`-H` 现代色标）避免。
+
 ---
 
 ## 4. 图例（Legend）排版参考

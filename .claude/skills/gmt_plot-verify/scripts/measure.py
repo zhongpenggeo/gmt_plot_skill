@@ -325,12 +325,32 @@ def frame_rects(page, min_side=40, expected=None):
 
 
 def text_items(page):
+    """Text spans keyed by (text, bbox).
+
+    ``script`` marks a superscript/subscript run (e.g. the ``2`` in
+    ``Coherency^2`` or the ``n`` in ``z_n``).  GMT renders those at ~70% of
+    the parent font; they are a typesetting detail, not a separate type size,
+    so T1 must not report them as a font-size defect.
+    """
     out = {}
     for b in page.get_text("dict")["blocks"]:
         for line in b.get("lines", []):
-            for s in line["spans"]:
+            spans = line["spans"]
+            max_size = max((s["size"] for s in spans), default=0.0)
+            base = max(spans, key=lambda s: s["size"]) if spans else None
+            for s in spans:
                 bbox = tuple(round(v, 1) for v in s["bbox"])
-                out[(s["text"], bbox)] = {"text": s["text"], "bbox": bbox, "size": s["size"]}
+                is_script = False
+                if base is not None and len(spans) > 1 and max_size > 0:
+                    if s["size"] < 0.80 * max_size:
+                        # PDF y grows downwards: a raised glyph has a smaller
+                        # origin.y than the baseline span, a lowered one larger.
+                        dy = s["origin"][1] - base["origin"][1]
+                        is_script = abs(dy) > 0.15 * max_size
+                out[(s["text"], bbox)] = {
+                    "text": s["text"], "bbox": bbox, "size": s["size"],
+                    "script": is_script,
+                }
     return out
 
 
@@ -386,6 +406,62 @@ def expected_bbox(el, fw, fh):
     ax = {"L": 0.0, "C": fw / 2, "R": fw}[anchor[1]] + dx
     ay = {"B": 0.0, "M": fh / 2, "T": fh}[anchor[0]] + dy
     return (ax - fx * ew, ay - fy * eh, ax - fx * ew + ew, ay - fy * eh + eh)
+
+
+def layout_frame(rects):
+    """Bounding frame of all panels (PDF top-left coordinates)."""
+    if not rects:
+        return None
+    return (min(r[0] for r in rects), min(r[1] for r in rects),
+            max(r[2] for r in rects), max(r[3] for r in rects))
+
+
+def _frame_cm(fr):
+    return ((fr[2] - fr[0]) / PT_CM, (fr[3] - fr[1]) / PT_CM)
+
+
+def _bbox_delta(el, fr, obs_bbox):
+    """Largest coordinate error (cm) when ``obs_bbox`` is read in frame ``fr``."""
+    if fr is None or obs_bbox is None:
+        return float("inf")
+    fw, fh = _frame_cm(fr)
+    obs = to_frame_cm(obs_bbox, fr)
+    exp = expected_bbox(el, fw, fh)
+    return max(abs(obs[i] - exp[i]) for i in range(4))
+
+
+def resolve_element_frame(el, rects, obs_bbox=None):
+    """Return (frame, frame_w, frame_h, panel_index) for one plan element.
+
+    Rules, in order:
+      * ``shared: true`` -> the bounding frame of all panels (a bar/label that
+        spans a 2x2 layout is not measured against one 7 cm panel);
+      * ``panel: N`` -> the N-th panel, row-major (1-based);
+      * no declaration -> the first panel, unless an observed bbox is given
+        and another panel is clearly closer.  The fallback exists so a
+        hand-written multi-panel script that forgot ``panel`` is not reported
+        at a nonsensical position; the caller can still warn about ambiguity.
+    """
+    if not rects:
+        return None, None, None, 0
+    if el.get("shared"):
+        fr = layout_frame(rects)
+        fw, fh = _frame_cm(fr)
+        return fr, fw, fh, 0
+    declared = el.get("panel")
+    if isinstance(declared, int) and 1 <= declared <= len(rects):
+        fr = rects[declared - 1]
+        fw, fh = _frame_cm(fr)
+        return fr, fw, fh, declared
+    if obs_bbox is not None and len(rects) > 1:
+        scored = [(_bbox_delta(el, r, obs_bbox), i + 1, r)
+                  for i, r in enumerate(rects)]
+        delta, idx, fr = min(scored, key=lambda v: v[0])
+        fw, fh = _frame_cm(fr)
+        return fr, fw, fh, idx
+    fr = rects[0]
+    fw, fh = _frame_cm(fr)
+    return fr, fw, fh, 1
 
 
 def anchor_point(el, fw, fh):
@@ -1020,8 +1096,9 @@ def main():
             if not bars:
                 bars = new_images
             bar = max(bars, key=lambda im: (im["bbox"][2] - im["bbox"][0]) * (im["bbox"][3] - im["bbox"][1]))
-            obs = to_frame_cm(bar["bbox"], fr)
-            exp = expected_bbox(el, fw, fh)
+            efr, efw, efh, pidx = resolve_element_frame(el, rects, bar["bbox"])
+            obs = to_frame_cm(bar["bbox"], efr or fr)
+            exp = expected_bbox(el, efw or fw, efh or fh)
             deltas = [obs[i] - exp[i] for i in range(4)]
             if max(abs(v) for v in deltas) > TOL_CM:
                 d.add("FAIL", "G3", step["id"],
@@ -1029,12 +1106,26 @@ def main():
                       + ", ".join(f"{v:+.2f}" for v in deltas) + " cm",
                       [round(v, 2) for v in exp], [round(v, 2) for v in obs])
             else:
+                panel_note = f" (panel {pidx})" if len(rects) > 1 else ""
                 print(f"  [ok] {step['id']}: colorbar delta "
-                      + ", ".join(f"{v:+.2f}" for v in deltas) + " cm")
+                      + ", ".join(f"{v:+.2f}" for v in deltas) + " cm"
+                      + panel_note)
+            if len(rects) > 1 and not el.get("panel") and not el.get("shared") and pidx > 1:
+                d.add("WARN", "G3", step["id"],
+                      f"多面板图未声明 element.panel；按最近面板 {pidx} 解释",
+                      "在 colorbar 元素上写 \"panel\": N（1-based，行优先）",
+                      f"panel {pidx}")
             # G4/G5 embellishments
         if el and el.get("type") in {"legend", "scalebar", "northarrow", "inset"} and fr:
-            check_embellishment(d, el, step["id"], new_draws, fr, fw, fh, plan,
+            obs_draws = union_bbox([x["bbox"] for x in new_draws]) if new_draws else None
+            efr, efw, efh, pidx = resolve_element_frame(el, rects, obs_draws)
+            check_embellishment(d, el, step["id"], new_draws,
+                                efr or fr, efw or fw, efh or fh, plan,
                                 relation_placed=step["id"] in rel_placed)
+            if len(rects) > 1 and not el.get("panel") and not el.get("shared") and pidx > 1:
+                d.add("WARN", "G4", step["id"],
+                      f"多面板图未声明 element.panel；按最近面板 {pidx} 解释",
+                      "在元素上写 \"panel\": N（1-based，行优先）", f"panel {pidx}")
 
         # D1 text over dense data.  Only free-standing text: a scalebar's tick
         # numbers (or a colorbar's labels) are inside a controlled element and
@@ -1091,11 +1182,17 @@ def main():
             ref = "/".join(f"{v:g}" for v in allowed)
             counts = {}
             for s in new_spans:
+                if s.get("script"):
+                    continue
                 counts[round(s["size"], 1)] = counts.get(round(s["size"], 1), 0) + 1
             for size, n in sorted(counts.items()):
                 if all(abs(size - a) / a > 0.20 for a in allowed):
+                    hint = ""
+                    if el and el.get("type") == "colorbar":
+                        hint = ("（GMT≥6.5 色标字号按 sqrt(width/15) 缩放；"
+                                "用 H=True 或按比例补偿）")
                     d.add("WARN", "T1", step["id"],
-                          f"{n} 处文本字号 {size}pt 偏离基准 {ref}pt 超过 20%",
+                          f"{n} 处文本字号 {size}pt 偏离基准 {ref}pt 超过 20%{hint}",
                           f"{ref}pt", f"{size}pt × {n}")
 
     # T2 overlap

@@ -1,0 +1,112 @@
+# 斜 Mercator（Hotine Oblique Mercator）版面
+
+适用：需要把一张经纬度栅格旋转到某个方位角展示（例如夏威夷海山链、
+转换断层走向、区域构造带），同时保留经纬网和四边注记。
+
+## 1. 投影字符串
+
+GMT 的 Hotine 斜 Mercator：
+
+```text
+-JOa<lon0>/<lat0>/<azimuth>/<width>
+```
+
+- `lon0/lat0`：投影中心；`azimuth`：投影平面内 x 轴相对北的方位角（度）。
+- `width`：图框长边宽度（cm），例如 `16c`；高度由区域长宽比决定。
+- PyGMT 直接写 `projection="Oa190/25.5/292/16c"`。
+- 中心经度用 0–360 还是 -180–180 必须和输入数据一致；案例 11 用
+  `190E`，区域写成 `[160, 220, 20, 30]`，不要混用 `-170`。
+
+## 2. 两种落版方式
+
+### A. 直接在地理坐标上画（省事，但图框是斜的）
+
+```python
+fig.basemap(region=[160, 220, 20, 30],
+            projection="Oa190/25.5/292/16c",
+            frame=["af", "WESN"])
+fig.grdimage(grid="topo.nc", cmap="geo", shading=True)
+fig.coast(shorelines="0.4p,black")
+```
+
+`WESN` 四个大写字母表示四边都画注记；`WSne` 只注记左/下。斜投影的
+上/右边界是斜的，GMT 的自动注记可能很稀，必要时手工补经纬网。
+
+### B. 先把栅格重投影成 XY 矩形（推荐交付）
+
+案例 11 的做法：用斜 Mercator 正变换把每个格点投到平面，重采样成
+`X`/`Y`（km）栅格，再用普通 `-JX` 画。好处是：
+
+- 图框是标准矩形，`plan.map.frame_cm` 与 measure G2 的矩形检测完全一致；
+- 色标、比例尺、说明框都按页面坐标放，不受曲面边界影响；
+- 经纬网可以按需要逐条画，密度可控。
+
+核心步骤：
+
+```python
+# 1) 把区域边界投到平面，得到投影后的 x/y 范围 X0/X1/Y0/Y1
+# 2) 在 (X0..X1, Y0..Y1) 上建规则网格，反变换回经纬度，采样原栅格
+# 3) gmt xyz2grd ... -R<X0>/<X1>/<Y0>/<Y1> -I<nx>+/<ny>+ -Gproj.nc
+# 4) fig.grdimage(grid="proj.nc", region=[X0,X1,Y0,Y1],
+#                 projection="X16c/8.63c")
+```
+
+正/反变换公式（与 GMT `-JOa` 等价，可直接复用案例 11 的 `fwd/inv`）：
+
+```text
+c  = 单位向量(lon0, lat0)
+e  = (-sin lon0, cos lon0, 0)
+n  = (-sin lat0 cos lon0, -sin lat0 sin lon0, cos lat0)
+r1 = cos(az) n + sin(az) e          # 投影平面 x 轴
+r3 = r1 × c
+r2 = r3 × r1
+fwd: X = R * atan2(v·r2, v·r1)
+     Y = R * ln(tan(pi/4 + phi/2))
+```
+
+反变换把平面点转回球面，再双线性采样原栅格。重采样网格的
+`nx/ny` 要按投影后长宽比取，避免把图拉变形。
+
+## 3. 四边经纬网与注记
+
+矩形化之后，经纬网不会自动出现，需要手工画：
+
+```python
+for lon in range(160, 221, 10):
+    lat = np.linspace(3, 47, 160)
+    x, y = fwd(np.full_like(lat, lon), lat)
+    fig.plot(x=x, y=y, pen="0.25p,gray55,-",
+             region=REGION_XY, projection=PROJ_XY)
+
+for lat in range(20, 31, 5):
+    lon = np.linspace(150, 230, 200)
+    x, y = fwd(lon, np.full_like(lon, lat))
+    fig.plot(x=x, y=y, pen="0.25p,gray55,-",
+             region=REGION_XY, projection=PROJ_XY)
+```
+
+四边标签不要依赖 `frame` 自动生成（斜边上的注记会错位/缺失）。做法：
+
+1. 取一条经线/纬线与目标图框边的交点（案例 11 的 `edge_cross_x/y`）；
+2. 用 `fig.text(x=..., y=..., text="170°E", justify="TC")` 画在框外；
+3. 标签字号写进 `figure.font_sizes`，并做视觉检查（T2 不会判断框外手工标签
+   与斜边的视觉贴合）。
+
+## 4. 版面尺寸
+
+- 斜 Mercator 的投影范围通常比经纬度矩形“更高/更扁”。先算
+  `(X1-X0)/(Y1-Y0)`，再定 `frame_cm`；不要直接拿经纬度差当长宽比。
+- 两个面板上下叠时，`layout.panels.gap_cm` 至少 0.8cm：上一面板的底部
+  注记和下一面板的顶部标题容易撞。
+- 竖直色标用绝对页面坐标（见 `pygmt-gotchas.md` §3.2），不要用
+  `JMR+o` 猜色标厚度。
+- 地图框外的经纬度标签、色标、标题都属于“页面级元素”；画之前先把原点
+  归零，或把它们放在面板绘制之前。
+
+## 5. 验收要点
+
+- `map.frame_cm` 是矩形化后的图框尺寸；measure G2 能直接量。
+- `acceptance` 里写清“中心/方位角/经纬网间隔”，让视觉检查有据可依。
+- 经纬网线不要压过海岸线/数据主线：放在数据层之下，或改用更浅的
+  `gray70`、虚线。
+- 斜投影的四角是空白三角区；不要把标题/色标塞进角落，放在页面边距。

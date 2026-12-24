@@ -49,8 +49,9 @@ python test/run_all.py --only regional_relief --verbose
     `render_mode`、缺 `frame_cm`/`perspective` 的手写或模板计划、非法 `layout.panels`；
 14. measure 能从四段刻度线拼出面板图框、按 `layout.panels` 核对每个面板与行列间距、
     检出越出页面的图框、对 3D 跳过 G2/D1、识别轴对齐 `qu`；
-15. 四个高级模板（3D 曲面/柱、面板、图案）各自渲染 fixture 并通过 measure；
-    面板模板每个面板一张快照；
+15. 六个高级模板（3D 曲面/柱、面板、XY 多面板、裁剪栅格、图案）各自渲染 fixture
+    并通过 measure；面板模板每个面板一张快照，页面标题使用页面坐标；XY/裁剪模板
+    覆盖对数轴、误差棒、置信带、共享轴标题、图例、栅格掩膜和顶部色标；
 16. `finalize.py` 对缺 `preflight.json`、空 `visual_check.md`、`manifest.plan=null`
     的工作区退出 1；`--promote` 把原型复制成 `build/out.pdf` 并更新 manifest；
     `--rerun` 在删掉 plan 链的干净副本里重跑，独立脚本通过、读 plan 的脚本失败。
