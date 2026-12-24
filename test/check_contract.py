@@ -23,7 +23,10 @@ analysis, kept as machine checks so they cannot silently regress:
    measure.py G6 confirms the measured gap (and rejects a wrong gap);
 10. measure.py T3 catches text drawn on top of legend swatches;
 11. a categorical OGR/GMT layer is audited, converted to ``> -G`` segments,
-    and the generated script explains its parameters for hand editing.
+    and the generated script explains its parameters for hand editing;
+12. the optional final-review packet is built deterministically (PNG + request
+    + plan + defects + JSON contract), and the review validator normalises the
+    model's JSON and recomputes the verdict.
 
     python test/check_contract.py
 
@@ -44,6 +47,8 @@ PREFLIGHT = SKILLS / "gmt_plot-plan" / "scripts" / "preflight.py"
 MEASURE = SKILLS / "gmt_plot-verify" / "scripts" / "measure.py"
 SKELETON = SKILLS / "gmt_plot-plot" / "references" / "handwritten_skeleton.py"
 OGR = SKILLS / "gmt_plot-plot" / "scripts" / "ogr_gmt.py"
+PREPARE_REVIEW = SKILLS / "gmt_plot-compare" / "scripts" / "prepare_review.py"
+VALIDATE_REVIEW = SKILLS / "gmt_plot-compare" / "scripts" / "validate_review.py"
 
 
 def run(cmd, cwd):
@@ -418,6 +423,90 @@ def check_categorical():
     return errs, "categorical + comments"
 
 
+def check_optional_review():
+    """Review packet is deterministic; validator normalises model JSON."""
+    errs = []
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        plan = raw_plan()
+        (p / "plan.json").write_text(json.dumps(plan))
+        (p / "request.md").write_text(
+            "Draw a 10x8 cm map titled 'contract review fixture'.\n")
+        (p / "defects.json").write_text(json.dumps(
+            {"fail": 0, "warn": 0, "defects": []}))
+
+        r = run([sys.executable, str(RENDER), "plan.json", "--outdir", "build",
+                 "--no-preview"], td)
+        if r.returncode != 0:
+            return [f"review fixture render failed: {r.stderr[-300:]}"], "review packet"
+        r = run([sys.executable, str(PREPARE_REVIEW),
+                 "--manifest", "build/manifest.json", "--plan", "plan.json",
+                 "--request", "request.md", "--defects", "defects.json",
+                 "--outdir", "build/review"], td)
+        if r.returncode != 0:
+            return [f"prepare_review failed: {r.stderr[-400:]}"], "review packet"
+        review = p / "build" / "review"
+        png = review / "final.png"
+        if not png.exists() or png.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
+            errs.append("final.png missing or not a PNG")
+        packet = (review / "review_packet.md").read_text()
+        for phrase in ("contract review fixture", "base(raw)",
+                       "review_model.json", "findings", "measure.py"):
+            if phrase not in packet:
+                errs.append(f"review packet lacks {phrase!r}")
+        meta = json.loads((review / "review_meta.json").read_text())
+        if not pathlib.Path(meta["final_png"]).exists():
+            errs.append("review_meta points at a missing PNG")
+
+        good = {
+            "verdict": "pass",
+            "summary": "layout is readable; one annotation could be clearer",
+            "scores": {k: 4 for k in
+                       ("geographic_accuracy", "data_presentation",
+                        "annotation_completeness", "layout_aesthetics",
+                        "requirement_consistency", "technical_quality")},
+            "findings": [{
+                "id": "R1", "severity": "warning", "dimension": "annotation",
+                "message": "the title does not state the data source",
+                "evidence": "top edge of final.png",
+                "suggestion": "add a source note",
+                "confidence": 0.8,
+            }],
+        }
+        (review / "review_model.json").write_text(json.dumps(good))
+        r = run([sys.executable, str(VALIDATE_REVIEW),
+                 "build/review/review_model.json", "--out",
+                 "build/review/review_findings.json"], td)
+        if r.returncode != 0:
+            errs.append(f"validator rejected a valid review: {r.stdout[-300:]}")
+        else:
+            out = json.loads((review / "review_findings.json").read_text())
+            if out["verdict"] != "warn" or out["counts"]["warn"] != 1:
+                errs.append(f"validator did not normalise verdict: {out['counts']}")
+            if out["findings"][0]["severity"] != "warn":
+                errs.append("severity alias 'warning' not normalised")
+
+        bad = {"verdict": "fail", "findings": [{"severity": "fail",
+                                                "dimension": "content"}]}
+        (review / "bad.json").write_text(json.dumps(bad))
+        r = run([sys.executable, str(VALIDATE_REVIEW), "build/review/bad.json"],
+                td)
+        if r.returncode != 1:
+            errs.append(f"validator accepted a finding without a message: {r.returncode}")
+
+        # A model cannot declare "pass" while listing a fail finding.
+        (review / "liar.json").write_text(json.dumps({
+            "verdict": "pass", "findings": [{
+                "severity": "fail", "dimension": "content",
+                "message": "wrong region"}]}))
+        r = run([sys.executable, str(VALIDATE_REVIEW), "build/review/liar.json",
+                 "--out", "build/review/liar_findings.json"], td)
+        out = json.loads((review / "liar_findings.json").read_text())
+        if r.returncode != 0 or out["verdict"] != "fail":
+            errs.append(f"validator did not recompute verdict: {out.get('verdict')}")
+    return errs, "optional review"
+
+
 def main():
     renderer = load_renderer()
     tests = [("plain frame", check_plain_frame()),
@@ -430,7 +519,8 @@ def main():
              ("preflight policy", check_preflight_policy()),
              ("relation layout", check_relation_layout()),
              ("legend internals", check_legend_internal()),
-             ("categorical", check_categorical())]
+             ("categorical", check_categorical()),
+             ("optional review", check_optional_review())]
     bad = 0
     for name, (errs, note) in tests:
         if errs:

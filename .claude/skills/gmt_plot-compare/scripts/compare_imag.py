@@ -5,8 +5,14 @@ GMT figure visual comparison and review script.
 Reads a generated GMT figure, reduces its resolution by half, then sends it
 together with the plotting plan to a vision model for evaluation.
 
-Usage:
-    python compare_imag.py <image_path> <plan.md> <output_report> [--iteration N] [--output-dir DIR]
+Usage (optional external-API fallback):
+    python compare_imag.py <final.png> <review_packet.md> <output_report> \
+        [--iteration N] [--output-dir DIR]
+
+The preferred path is the multimodal agent in ``agents/final-review.md``;
+this script is for environments without an agent but with a vision API.
+``review_packet.md`` is produced by ``prepare_review.py`` and already contains
+the user request, plan summary and measured defects.
 
 Environment (.env file):
     VISION_MODEL_NAME   Vision model name (e.g. claude-sonnet-4-6, gpt-4o, gemini-2.5-flash, kimi-k2)
@@ -32,8 +38,11 @@ import base64
 import argparse
 from pathlib import Path
 from datetime import datetime
-from dotenv import load_dotenv
-load_dotenv()
+try:                      # optional: only the external-API path needs dotenv
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -94,8 +103,7 @@ def halve_image_resolution(image_path: str, work_dir: Path) -> str:
     new_size = (w // 2, h // 2)
     img = img.resize(new_size, Image.LANCZOS)
 
-    # Save as JPEG with same extension style
-    out_path = str(work_dir)[:-4]+"_review_half.jpg"
+    out_path = str(Path(work_dir) / "_review_half.jpg")
     img = img.convert("RGB")  # ensure no alpha channel for JPEG
     img.save(out_path, "JPEG", quality=85, optimize=True)
     old_kb = os.path.getsize(image_path) / 1024

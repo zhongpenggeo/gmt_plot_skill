@@ -21,10 +21,15 @@ description: >
 
 ```
 用户需求 → [1.计划 plan.json + preflight] → [2.下载数据]
-         → [3.渲染 render_figure.py] → [4.校验 measure.py] → [5.修饰 polish]
-                                          │                        ↑
-                                          └── 0 FAIL 才可交付；有 FAIL → polish ┘
+         → [3.渲染 render_figure.py] → [4.校验 measure.py]
+                                          │ 0 FAIL
+                                          ├─→ [4.5 终审（可选，多模态模型）]
+                                          ↓                        ↑
+                                       [5.修饰 polish] ── 反馈 ────┘
 ```
+
+`4.5 终审` 默认关闭，只有用户明确要求时执行；它输出建议性反馈，不改变
+“0 FAIL 才交付”的几何门禁。
 
 > 第一次用这套流程，先读 `references/walkthrough-scs.md`：南海地形图的完整走查，
 > 每一步的命令、期望输出、常见 FAIL 与对应改法。
@@ -138,20 +143,62 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 
 **不要靠对 N 张累计 PDF 做心算定位**，也不要把生成脚本当第一修改现场（脚本用于核对参数或用户明确要手改时）。
 
+## 阶段四点五（可选）：模型终审
+
+**默认不跑。** 只有在用户明确说“让模型看一眼”“终审”“检查内容/审美”，
+或项目显式开启终审时执行。跑之前阶段四必须是 0 FAIL；终审不替代 measure。
+
+调用 `gmt_plot:compare`：
+
+1. 生成审查包（确定性，不调用模型）：
+   ```bash
+   python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-compare/scripts/prepare_review.py \
+       --manifest build/manifest.json --plan plan.json \
+       --request request.md --defects defects.json --outdir build/review
+   ```
+   得到 `final.png`、`review_packet.md`、`review_meta.json`。
+2. 让多模态 Agent 按 `${CLAUDE_SKILL_DIR}/../gmt_plot-compare/agents/final-review.md`
+   看图并写 `build/review/review_model.json`：
+   ```
+   Agent(description: "GMT 终审", subagent_type: "general-purpose",
+         prompt: "读取 <compare>/agents/final-review.md 并按其流程执行。
+         packet=build/review/review_packet.md, image=build/review/final.png,
+         review_json=build/review/review_model.json")
+   ```
+3. 校验并归一化：
+   ```bash
+   python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-compare/scripts/validate_review.py \
+       build/review/review_model.json --out build/review/review_findings.json
+   ```
+
+终审反馈怎么处理：
+
+- `fail`：优先改，或由用户明确接受；`warn`：视性价比处理；`info`：只记录。
+- 有要改的项 → 交给阶段五 polish，按 `dimension` / `plan_path` 转成 plan 修改，
+  然后**重跑阶段三、四**；改完仍须 0 FAIL。
+- 模型意见与用户需求冲突时，以用户为准，把冲突摆给用户裁决。
+- 没有可用的多模态 Agent 时，可跳过并在交付说明写“终审未执行”；
+  配置了视觉 API 的项目可用 `gmt_plot:compare` 的备选路径，但结论同样只是建议。
+
+**终审是建议性门，不是硬门**：它不改变 plan.json 的几何契约，也不能把
+measure 的 FAIL 说成通过。
+
 ## 阶段五：修饰
 
 有 FAIL 或用户提出意见时，调用 `gmt_plot:polish`：改 plan.json（位置、字号、颜色、图层顺序），
 重跑阶段三、四，直到 0 FAIL 或用户接受剩余 WARN。每轮先看 `defects.json` 指向的
 `preview/diff_NN_<id>.png`，确认改动只影响目标图层。
 
-这是半自动流程：**不看图的自动审美判断只做到几何与密度这一层**，内容是否正确、风格是否合适由用户看图决定。
-（v1 曾试过 VLM 反馈，效果差且贵，已从主链路移除。）
+这是半自动流程：几何与密度由 measure 自动判定；内容是否正确、风格是否合适，
+默认由用户看图决定。可选的终审（阶段四点五）会补一层模型审查，但结论是建议，
+最终取舍仍在用户。
 
 ## 重要原则
 
 1. **阶段之间让用户确认**：计划确认后才下载，数据核对后才渲染，校验报告给用户看
-2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`build/preview/`、`defects.json`
-   都要留在工作目录。不保留 PS——审查读 PDF
+2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`build/preview/`、`defects.json`；
+   跑了终审时还有 `build/review/`（`final.png`、`review_packet.md`、`review_model.json`、
+   `review_findings.json`）。不保留 PS——审查读 PDF/PNG
 3. **安全性优先**：互联网下载和本地搜索必须获用户同意
 4. **文档查询**：不确定模块参数时查文档，而不是猜
 5. **错误处理**：PyGMT 异常里有底层 GMT 的 ERROR 行，读它；最多重试 2 次再升级给用户
