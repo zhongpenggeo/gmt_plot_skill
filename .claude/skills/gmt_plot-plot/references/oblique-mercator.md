@@ -3,6 +3,27 @@
 适用：需要把一张经纬度栅格旋转到某个方位角展示（例如夏威夷海山链、
 转换断层走向、区域构造带），同时保留经纬网和四边注记。
 
+## 0. 先走结构化渲染器（推荐）
+
+plan 里写 `"projection": "Oa190/25.5/292/16c"`（或 `map.oblique: true`）后，
+`render_figure.py` 会自动：
+
+1. 在生成时采样区域边界，用 `gmt mapproject -JOa...` 算出投影平面上的矩形
+   `x0/x1/y0/y1`；
+2. 在生成的 `build/plot.py` 里内置 `oblique_grid()`，用
+   `mapproject -I`（投影坐标 → 经纬度）+ `grdtrack` 采样 + `xyz2grd` 把每个
+   `grdimage` 网格重采样到该矩形；
+3. 用 `-JX<宽>c/<高>c` 绘制，因此图框是标准矩形，measure G2 能量。
+
+注意：
+- 目前只重采样 `grdimage`；`coast`/`plot`/`text`/`scalebar` 走手写投影坐标
+  （preflight R24 会给 WARN）。先出网格首图，再按下面的手写配方补海岸线/经纬网；
+- 矩形框下 GMT 不会自动标注经纬度，默认 `frame=["wsne"]` 只画框和刻度；
+- `map.frame_cm` 的高宽要接近投影后的长宽比，否则 `-JX` 会把图拉伸
+  （渲染器会在偏差 >2% 时打印 WARN，`frame_cm` 应按实际投影范围重算）。
+
+下面的手写配方是渲染器覆盖不到的场景（海岸线、四边经纬网、手工注记）的兜底。
+
 ## 1. 投影字符串
 
 GMT 的 Hotine 斜 Mercator：

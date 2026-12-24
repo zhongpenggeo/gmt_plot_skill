@@ -247,7 +247,9 @@ EOF
 **先写 `plan.json`，再由它渲染 `plan.md`。** `plan.json` 是唯一的机器可读真源，`plan.md` 只是给人看的视图。字段结构见 `references/plan.example.json`：
 
 - `render_mode`：`structured`（默认，走渲染器）、`handwritten`（手写 PyGMT 脚本）、
-  `template`（复制 `../gmt_plot-plot/references/templates/`）。后两条**仍然必须有 plan**：
+  `template`（复制 `../gmt_plot-plot/references/templates/`）。**有 `layout.panels` 或
+  斜轴投影（`map.oblique` / `Oa`）时优先 structured**：渲染器已支持多面板与 Oa 矩形化；
+  preflight R24 会在你选 template/handwritten 时提醒。后两条**仍然必须有 plan**：
   R20 要求合法 `map.frame_cm`（3D 用 `map.perspective`），以及 layers/elements/
   `layout.grid`/`layout.panels`/`acceptance` 至少一项；只有渲染器被绕过，契约不绕过。
   **plan 是设计与测量记录，不是脚本的运行时配置**：手写/模板脚本必须把页面、图框、

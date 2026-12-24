@@ -67,6 +67,15 @@ UTM（`U`）只在 84°N–80°S 内有定义；圆锥投影（`B/L/D`）的两�
 - `S<lon0>/<lat0>/<width>`（立体；极区也可用 `S<slat>/<width>`）
 - `E<lon0>/<lat0>/<width>`、`G<lon0>/<lat0>/<width>`（方位等距 / 正交）
 
+**斜轴 Mercator（`Oa`）的 plan 写法**：
+- `render_mode` 用 `"structured"`，`map.oblique: true`，投影写
+  `"Oa<lon0>/<lat0>/<azimuth>/<width>c"`；渲染器会自动把地理网格重采样到投影矩形；
+- `map.frame_cm` 的 `[w,h]` 要按投影后的长宽比写，不能拿经纬度差估；
+  偏差超过 2% 时渲染器会打印 WARN 并可能拉伸图面；
+- 斜轴/极射还必须声明 `northarrow.on = true`（R7 FAIL），且 plan 至少要有
+  一个 `grdimage`/`grdview` 图层（R25 会抓“只有色标的空图”）；
+- 代码配方与限制见 `../gmt_plot-plot/references/oblique-mercator.md`。
+
 ## 4. preflight R21 能提醒什么
 
 R21 只看“范围 + 投影族”的明显冲突，全部是 **WARN**：

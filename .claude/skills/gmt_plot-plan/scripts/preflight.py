@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R23, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R25, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
     python preflight.py plan.json [--json report.json] [--no-json] [--strict]
@@ -88,6 +88,10 @@ test/check_docs.py 对照本脚本的实际行为核对）
       spec 里写 note 可豁免（规则见 references/cpt-guide.md）
   R23 对数轴（-JX..l）要求对应 region 下界 > 0              [WARN]
       （判断条件见 references/xy-axes-guide.md）
+  R24 斜轴（Oa）/声明了 layout.panels 却不用 structured 时 WARN；
+      斜轴结构化目前只重采样 grdimage，其它图层/text/scalebar WARN
+  R25 声明 color_layers 或色标元素却没有 grdimage/grdview 图层 WARN
+      （防止“只有图框和色标”的空图）
 """
 import argparse
 import json
@@ -393,6 +397,81 @@ def check_relation_geometry(relations, bboxes, enabled, r):
             r.add("WARN", "R18", rid,
                   f"{a} 在 {b} 的 {side} 侧，间隙 {gap:.2f}cm（尺寸为估算值）",
                   f"{lo:.2f}–{hi:.2f}cm", round(gap, 2))
+
+
+OBLIQUE_RE = re.compile(r"^\s*O[aA]")
+
+
+def _all_layers(plan):
+    """Flatten layers, including subplot panel layers."""
+    out = []
+    for layer in plan.get("layers", []) or []:
+        if not isinstance(layer, dict):
+            continue
+        out.append(layer)
+        if layer.get("type") == "subplot":
+            for panel in layer.get("panels") or []:
+                if isinstance(panel, dict) and isinstance(panel.get("layer"), dict):
+                    out.append(panel["layer"])
+    return out
+
+
+def check_render_route(plan, m, layout, els):
+    """R24/R25: route oblique/panel plans to the structured renderer.
+
+    Case 11 spent its whole turn budget hand-debugging -JOa basemap probes
+    while the plan asked for two panels; the renderer can now resample oblique
+    grids itself, so a plan should say so instead of quietly choosing a
+    hand/template route.  R25 catches plans that name colour layers but carry
+    no grid layer at all (a frame-only figure).
+    """
+    r = Report()
+    mode = plan.get("render_mode", "structured")
+    projection = str(m.get("projection") or "")
+    oblique = bool(m.get("oblique")) or bool(OBLIQUE_RE.match(projection))
+    panels = (layout or {}).get("panels")
+    layers = _all_layers(plan)
+
+    if mode != "structured" and oblique:
+        r.add("WARN", "R24", None,
+              "斜轴投影（Oa）已由结构化渲染器支持（自动重采样成矩形框）；"
+              "当前 render_mode 会绕开它",
+              "先跑 render_figure.py；确实失败再改手写/模板", mode)
+    if mode != "structured" and isinstance(panels, dict):
+        r.add("WARN", "R24", None,
+              "layout.panels 已声明，但 render_mode 不是 structured；"
+              "结构化渲染器逐面板 shift_origin 并生成可测量的图框",
+              "render_mode: structured；模板/手写只作兜底", mode)
+
+    if oblique:
+        supported = {"grdimage", "frame", "raw", "subplot"}
+        bad = sorted({layer.get("type") for layer in layers
+                      if layer.get("type") not in supported})
+        if bad:
+            r.add("WARN", "R24", None,
+                  f"斜轴渲染目前只重采样 grdimage；图层 {bad} 需要手写投影坐标",
+                  "先出 grdimage 首图，再按 oblique-mercator.md 补 coast/plot",
+                  ", ".join(map(str, bad)))
+        bad_el = sorted({el.get("type") for el in els
+                         if el.get("type") in {"text", "scalebar", "inset"}})
+        if bad_el:
+            r.add("WARN", "R24", None,
+                  f"斜轴图里的 {bad_el} 仍按经纬度定位，会落到错误位置",
+                  "先不要用；或在 generate 后手改投影坐标", ", ".join(bad_el))
+
+    colour_layers = m.get("color_layers")
+    grids = [layer for layer in layers
+             if layer.get("type") in {"grdimage", "grdview"}]
+    if isinstance(colour_layers, int) and colour_layers > 0 and not grids:
+        r.add("WARN", "R25", None,
+              f"map.color_layers={colour_layers}，但 layers 里没有 grdimage/"
+              "grdview；渲染结果只有图框和色标",
+              "补上数据图层，或去掉 color_layers", colour_layers)
+    if any(el.get("type") == "colorbar" for el in els) and not grids:
+        r.add("WARN", "R25", None,
+              "plan 有色标元素但没有网格图层；色标会指向不存在的数据",
+              "补 grdimage/grdview，或删除色标", 0)
+    return r
 
 
 def check_plan_contract(plan, fig, m, layout, els):
@@ -792,6 +871,9 @@ def run(plan):
 
     # ---- R20 plan contract ------------------------------------------------
     r.items.extend(check_plan_contract(plan, fig, m, layout, els).items)
+
+    # ---- R24/R25 route + data completeness -------------------------------
+    r.items.extend(check_render_route(plan, m, layout, els).items)
 
     # ---- R15 page policy -------------------------------------------------
     media = fig.get("media", "auto")

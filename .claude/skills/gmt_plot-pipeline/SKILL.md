@@ -127,6 +127,12 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
   `../gmt_plot-plot/SKILL.md` 与 `../gmt_plot-plot/references/templates/README.md`
 - 实验脚本放 `build/proto/`（`--script build/proto/<name>.py`），
   `build/plot.py` 只保留交付版本
+- **调试产物规则**：探针图先转 PNG 看；`build/proto/*.pdf` 只作临时文件，看完删掉。
+  `build/out.pdf` 是唯一交付 PDF——只有 proto PDF 没有 out.pdf 时，
+  下游会把最新调试框误当交付物
+- **两击规则**：同一个 GMT 选项/模块连续失败 2 次，停止手调，改查
+  `../gmt_plot-plot/references/`（投影、色标、坑位）或回到渲染器；
+  不要把一轮预算花在 basemap 探针上
 - 渲染成功后**自动跑 measure** 写 `build/defects.json`，并生成
   `build/preview/lowres/final.png`（30 dpi）。第一张完整图出来就进入下面的
   “首次闭环”，不要先修饰再看缺陷
@@ -150,6 +156,15 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 
 这一步是防止“80 轮都在调图、最后没有 defects/finalize”的预算事故：
 先形成 plan → render → measure → visual → finalize 的完整闭环，再迭代。
+
+**首图时限**：拿到 plan 后的前 ~15 次工具调用内必须跑出第一张完整图（粗样式也算）。
+如果 projection 含 `Oa`（斜轴）或 plan 声明了 `layout.panels`，第一选择是
+`render_figure.py`：它会在生成时算投影矩形、运行时重采样网格，并输出
+`build/out.pdf`；手写/模板只作为失败后的兜底。
+
+**缺件先查 checkpoint**：`checkpoint.py --stage render` 现在会把
+“只有 `build/proto/*.pdf`、没有 `build/out.pdf`”直接判 NOT READY，
+并提示最新调试 PDF 的路径。
 
 ## 阶段四：校验（几何测量）
 

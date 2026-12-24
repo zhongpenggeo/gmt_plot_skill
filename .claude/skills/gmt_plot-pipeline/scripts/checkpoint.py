@@ -73,11 +73,26 @@ def main():
     pre_ok = preflight.exists() and _gate(preflight) == 0
     checks.append(("preflight.json fail=0", pre_ok,
                    str(preflight) if preflight.exists() else "缺失"))
+    # Any PDF outside out.pdf and build/steps/ is a prototype/debug frame.
+    # If out.pdf is missing, the newest such PDF can look like a deliverable
+    # (case 11: a blank -JOa basemap probe became deliverable.pdf).
+    stray = []
+    if (wd / "build").exists():
+        stray = sorted(
+            p for p in (wd / "build").rglob("*.pdf")
+            if p != pdf and "steps" not in p.relative_to(wd / "build").parts)
     if args.stage in ("render", "verify", "delivery"):
         checks.append(("build/manifest.json", manifest.exists(),
                        str(manifest) if manifest.exists() else "缺失"))
+        if pdf is not None:
+            pdf_detail = str(pdf)
+        elif stray:
+            pdf_detail = (f"缺失；有 {len(stray)} 个调试 PDF（最新 "
+                          f"{stray[-1].relative_to(wd)}），不是交付物")
+        else:
+            pdf_detail = "缺失"
         checks.append(("build/out.pdf", pdf is not None and pdf.stat().st_size > 0,
-                       str(pdf or "缺失")))
+                       pdf_detail))
     if args.stage in ("verify", "delivery"):
         def_ok = defects is not None and _gate(defects) == 0
         checks.append(("defects.json fail=0", def_ok,
@@ -96,6 +111,15 @@ def main():
     print(f"checkpoint: stage={args.stage} workdir={wd}")
     for name, ok, detail in checks:
         print(f"  [{'OK' if ok else 'MISSING'}] {name:28s} {detail}")
+    # Warnings below do not fail the checkpoint; they guard the first loop.
+    if args.stage in ("render", "verify", "delivery") and pdf is not None:
+        low = wd / "build" / "preview" / "lowres" / "final.png"
+        if not low.exists():
+            print("  [WARN] build/preview/lowres/final.png 缺失：首次完整图"
+                  "出来后就该看 30 dpi 整图自检")
+        if stray:
+            print(f"  [WARN] build/ 下另有 {len(stray)} 个调试 PDF；"
+                  f"最新 {stray[-1].relative_to(wd)} 可能被误当交付物，交付前清理")
     bad = [name for name, ok, _ in checks if not ok]
     if bad:
         print(f"  -> NOT READY ({len(bad)} missing/invalid)")

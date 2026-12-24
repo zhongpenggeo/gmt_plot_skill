@@ -399,7 +399,13 @@ def main():
     if pdf is None or not pdf.exists():
         pdf = build / "out.pdf"
     if not pdf.exists():
-        bad("pdf", "找不到最终 PDF（manifest.final 或 build/out.pdf）")
+        stray = sorted(p for p in build.rglob("*.pdf")
+                       if "steps" not in p.relative_to(build).parts)
+        hint = ""
+        if stray:
+            hint = (f"；build/ 下只有 {len(stray)} 个调试 PDF"
+                    f"（最新 {stray[-1].relative_to(wd)}），它们不是交付物")
+        bad("pdf", "找不到最终 PDF（manifest.final 或 build/out.pdf）" + hint)
     else:
         try:
             import pymupdf  # type: ignore

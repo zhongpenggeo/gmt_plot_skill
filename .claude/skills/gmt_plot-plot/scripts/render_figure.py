@@ -391,6 +391,119 @@ def projection_footprint(projection, default=(8.0, 8.0)):
     return (w, h)
 
 
+OBLIQUE_RE = re.compile(r"\s*[Oo][Aa]")
+
+
+def _region_4(region):
+    """(lon0, lon1, lat0, lat1) from a plan region; oblique needs 2-D only."""
+    if isinstance(region, str):
+        parts = [p for p in re.split(r"[/,\s]+", region.strip()) if p]
+        if len(parts) < 4:
+            raise ValueError(f"oblique map region must be lon0/lon1/lat0/lat1; "
+                             f"got {region!r}")
+        vals = [float(p) for p in parts[:4]]
+    elif isinstance(region, (list, tuple)) and len(region) >= 4:
+        vals = [float(v) for v in region[:4]]
+    else:
+        raise ValueError(f"oblique map region must be a 4-element list or "
+                         f"'lon0/lon1/lat0/lat1'; got {region!r}")
+    lon0, lon1, lat0, lat1 = vals
+    if not (lon1 > lon0 and lat1 > lat0):
+        raise ValueError(f"oblique map region is not increasing: {region!r}")
+    return lon0, lon1, lat0, lat1
+
+
+def oblique_bbox(region, projection, samples=90):
+    """Projected (x0, x1, y0, y1) rectangle for a geographic region.
+
+    GMT draws an Oblique Mercator map as a rotated quadrilateral, which
+    measure.py cannot anchor and which leaves most of the page blank.  We
+    therefore sample the region boundary, project it once at generation time,
+    and let the generated script resample grids onto this rectangle.
+    """
+    if shutil.which("gmt") is None:
+        raise ValueError(
+            "oblique Mercator needs the gmt CLI on PATH to compute the "
+            "projected frame; activate the GMT environment")
+    lon0, lon1, lat0, lat1 = _region_4(region)
+    pts = []
+    for i in range(samples + 1):
+        f = i / samples
+        lon, lat = lon0 + (lon1 - lon0) * f, lat0 + (lat1 - lat0) * f
+        pts += [(lon, lat0), (lon, lat1),
+                (lon0, lat0 + (lat1 - lat0) * f),
+                (lon1, lat0 + (lat1 - lat0) * f)]
+    text = "\n".join(f"{x:.8f} {y:.8f}" for x, y in pts) + "\n"
+    r = subprocess.run(
+        ["gmt", "mapproject", f"-J{projection}",
+         f"-R{lon0}/{lon1}/{lat0}/{lat1}"],
+        input=text, capture_output=True, text=True)
+    if r.returncode or not r.stdout.strip():
+        tail = (r.stderr.strip().splitlines() or ["no output"])[-1]
+        raise ValueError(
+            f"cannot project oblique region {region!r} with -J{projection}: "
+            f"{tail}")
+    xs, ys = [], []
+    for line in r.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            xs.append(float(parts[0]))
+            ys.append(float(parts[1]))
+    if not xs:
+        raise ValueError(f"oblique projection returned no points for {region!r}")
+    return (min(xs), max(xs), min(ys), max(ys))
+
+
+OBLIQUE_HELP = '''
+# --- oblique Mercator: resample geographic grids onto the map plane --------
+# GMT's Oblique Mercator frame is rotated; measure.py needs a rectangular
+# frame, so each geographic grid is sampled onto the projected rectangle and
+# drawn with an ordinary X projection.  Paths stay relative to BASE.
+OBLIQUE_PROJ = {proj!r}                 # source projection (Oa...)
+OBLIQUE_GEO_REGION = {geo_region!r}     # geographic sampling region
+OBLIQUE_BBOX = {bbox!r}                 # projected x0,x1,y0,y1 (cm)
+OBLIQUE_NX = {nx}
+
+
+def oblique_grid(src, dst):
+    """Sample a geographic grid onto the oblique map plane (cm units)."""
+    import subprocess
+    import tempfile
+
+    x0, x1, y0, y1 = OBLIQUE_BBOX
+    ny = max(2, int(round(OBLIQUE_NX * (y1 - y0) / (x1 - x0))))
+    xs = [x0 + i * (x1 - x0) / (OBLIQUE_NX - 1) for i in range(OBLIQUE_NX)]
+    ys = [y0 + j * (y1 - y0) / (ny - 1) for j in range(ny)]
+    points = [(x, y) for y in ys for x in xs]
+    xy = "\\n".join(f"{{x:.6f}} {{y:.6f}}" for x, y in points) + "\\n"
+
+    def gmt(args, text=None):
+        r = subprocess.run(["gmt", *args], input=text, text=True,
+                           capture_output=True)
+        if r.returncode:
+            tail = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+            raise RuntimeError("gmt " + args[0] + " failed: " + tail)
+        return r.stdout
+
+    lonlat = gmt(["mapproject", "-J" + OBLIQUE_PROJ, "-I",
+                  "-R" + OBLIQUE_GEO_REGION], xy)
+    sampled = gmt(["grdtrack", "-G" + str(src)], lonlat)
+    rows = []
+    for (x, y), line in zip(points, sampled.splitlines()):
+        cols = line.split()
+        rows.append(f"{{x:.6f}} {{y:.6f}} {{cols[2]}}")
+    with tempfile.NamedTemporaryFile("w", suffix=".xyz", dir=OUT,
+                                     delete=False) as fh:
+        fh.write("\\n".join(rows) + "\\n")
+        xyz = fh.name
+    region = "-R{{:.6f}}/{{:.6f}}/{{:.6f}}/{{:.6f}}".format(x0, x1, y0, y1)
+    gmt(["xyz2grd", xyz, region,
+         "-I{{}}+/{{}}+".format(OBLIQUE_NX, ny), "-G" + str(dst)])
+    pathlib.Path(xyz).unlink(missing_ok=True)
+    return str(dst)
+'''
+
+
 def layout_extent(plan, fw, fh):
     """Total panel-grid width/height, or None without layout.panels."""
     panels = (plan.get("layout") or {}).get("panels")
@@ -573,21 +686,47 @@ def layer_comments(layer, kind, base, out, indent=""):
                    "and snapshot")
 
 
-def emit_layer(layer, region, projection, out, indent="", base=None, workdir=None):
-    """Emit one layer (and its CPT if needed) as PyGMT source lines."""
+def emit_layer(layer, region, projection, out, indent="", base=None, workdir=None,
+               oblique=None):
+    """Emit one layer (and its CPT if needed) as PyGMT source lines.
+
+    ``oblique`` (set by build_script for Oa projections) switches the map to
+    a rectangular X projection: geographic grids are resampled onto the
+    projected plane and only grid layers are currently supported.
+    """
     base = pathlib.Path(base or ".")
     kind = layer["type"]
-    reg = layer.get("region", region)
-    proj = layer.get("projection", projection)
+    if oblique is not None:
+        reg = oblique["region"]
+        proj = oblique["projection"]
+    else:
+        reg = layer.get("region", region)
+        proj = layer.get("projection", projection)
     lid = layer.get("id", kind)
     if kind not in {"raw", "categorical"}:
         out.append(f"{indent}# --- layer {lid} ({kind})")
         layer_comments(layer, kind, base, out, indent)
+    if oblique is not None and kind not in {"grdimage", "frame", "raw"}:
+        raise ValueError(
+            f"oblique layer {lid!r} ({kind}) is not supported yet: the "
+            "structured renderer can resample grdimage grids, while coast/"
+            "plot/text still need hand-projected coordinates.  Use a "
+            "template or keep only grdimage layers.")
     if kind == "grdimage":
         cpt_lines, cpt_expr = emit_cpt(layer.get("cmap", "geo"), lid, out, indent)
         out.extend(cpt_lines)
-        args = [f"grid={_data_path(layer['grid'], base)!r}", f"region={reg!r}", f"projection={proj!r}",
-                f"cmap={cpt_expr}"]
+        if oblique is not None:
+            src = _data_path(layer["grid"], base)
+            dst_name = f"{lid}_oblique.nc"
+            out.append(f"{indent}# oblique: resample the geographic grid onto "
+                       "the map plane so the frame stays rectangular")
+            out.append(f"{indent}grid = oblique_grid({src!r}, "
+                       f"str(OUT / {dst_name!r}))")
+            args = [f"grid=grid", f"region={reg!r}", f"projection={proj!r}",
+                    f"cmap={cpt_expr}"]
+        else:
+            args = [f"grid={_data_path(layer['grid'], base)!r}", f"region={reg!r}", f"projection={proj!r}",
+                    f"cmap={cpt_expr}"]
         if layer.get("shading"):
             args.append(f"shading={layer['shading']!r}")
         out.append(f"{indent}fig.grdimage({', '.join(args)})")
@@ -1088,6 +1227,32 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
         fw, fh = projection_footprint(plan["map"].get("projection"))
     else:
         raise ValueError("map.frame_cm is required for 2D plans")
+    region = plan["map"]["region"]
+    projection = plan["map"]["projection"]
+    is_oblique = (bool(plan["map"].get("oblique"))
+                  or bool(OBLIQUE_RE.match(str(projection))))
+    oblique = None
+    if is_oblique and is_3d:
+        raise ValueError("oblique Mercator and 3D perspective cannot be "
+                         "combined in one plan")
+    if is_oblique:
+        bbox = oblique_bbox(region, projection)
+        x0, x1, y0, y1 = bbox
+        aspect_h = fw * (y1 - y0) / (x1 - x0)
+        if abs(fh - aspect_h) > 0.02 * aspect_h:
+            print(f"WARN oblique frame_cm height {fh:g} cm does not match the "
+                  f"projected aspect ({aspect_h:.2f} cm); the X projection "
+                  "will stretch the map.  Update plan.map.frame_cm.",
+                  file=sys.stderr)
+        draw_region = [round(x0, 4), round(x1, 4), round(y0, 4), round(y1, 4)]
+        draw_projection = f"X{fw:g}c/{fh:g}c"
+        geo = _region_4(region)
+        oblique = {"region": draw_region, "projection": draw_projection,
+                   "geo_region": "/".join(f"{v:g}" for v in geo),
+                   "source_projection": projection, "bbox": bbox,
+                   "nx": max(240, int(round(fw * 40)))}
+    else:
+        draw_region, draw_projection = region, projection
     layout = plan.get("layout") or {}
     subplots = [l for l in plan.get("layers", [])
                 if l.get("type") == "subplot"]
@@ -1131,8 +1296,6 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
            f"    FONT_HEADING={f'{panel}p,{family}-Bold,black'!r},  # panel/inset headings"]
 
     body = ["", "# ================================================== layers", ""]
-    region = plan["map"]["region"]
-    projection = plan["map"]["projection"]
 
     idx = 0
 
@@ -1159,14 +1322,18 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                     raise ValueError(f"subplot layer {lid!r} panel {pid!r} "
                                      "needs a 'layer' object")
                 inner = dict(inner)
-                inner.setdefault("region", region)
-                inner.setdefault("projection", projection)
+                inner.setdefault("region", draw_region)
+                inner.setdefault("projection", draw_projection)
                 x, y = panel_offset(i, rows, cols, fw, fh, gx, gy)
                 emit_shift(x, y)
-                emit_layer(inner, region, projection, body,
-                           base=plan_path.parent, workdir=outdir)
-                frame = normalize_frame(plan["map"].get("frame",
-                                                        ["af", "WSne"]))
+                emit_layer(inner, draw_region, draw_projection, body,
+                           base=plan_path.parent, workdir=outdir,
+                           oblique=oblique)
+                # Oblique frames are in projected coordinates, so automatic
+                # lon/lat annotations would be wrong; draw the frame only.
+                frame = (["wsne"] if oblique else
+                         normalize_frame(plan["map"].get("frame",
+                                                         ["af", "WSne"])))
                 body.append(
                     f"fig.basemap(region={inner['region']!r}, "
                     f"projection={inner['projection']!r}, frame={frame!r})")
@@ -1184,8 +1351,8 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                     layer[key] = camera[key]
                 elif layer.get(key) is not None and camera.get(key) is None:
                     camera[key] = layer[key]
-        emit_layer(layer, region, projection, body, base=plan_path.parent,
-                   workdir=outdir)
+        emit_layer(layer, draw_region, draw_projection, body,
+                   base=plan_path.parent, workdir=outdir, oblique=oblique)
         idx += 1
         body.append(f"snap({idx}, {layer.get('id', layer['type'])!r}, "
                     f"{layer['type']!r})")
@@ -1210,10 +1377,12 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                 args.append(f"zsize={camera['zsize']!r}")
             body.append(f"fig.basemap({', '.join(args)})")
         else:
-            emit_layer({"type": "frame", "region": region,
-                        "projection": projection,
-                        "frame": plan["map"].get("frame", ["af", "WSne"])},
-                       region, projection, body, base=plan_path.parent)
+            emit_layer({"type": "frame", "region": draw_region,
+                        "projection": draw_projection,
+                        "frame": (["wsne"] if oblique else
+                                  plan["map"].get("frame", ["af", "WSne"]))},
+                       draw_region, draw_projection, body,
+                       base=plan_path.parent, oblique=oblique)
         idx += 1
         body.append(f"snap({idx}, 'frame', 'frame')")
     body += ["", "# ================================================ elements", ""]
@@ -1228,6 +1397,11 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                         "its markers come from a plot layer")
             body.append("")
             continue
+        if oblique and el["type"] in {"text", "scalebar", "inset"}:
+            raise ValueError(
+                f"oblique element {el['id']!r} ({el['type']}) needs map "
+                "coordinates or a map distance; project it by hand or move "
+                "it to a template")
         efw, efh, dx, dy = fw, fh, 0.0, 0.0
         if subplot_layer is not None:
             if el.get("shared"):
@@ -1237,7 +1411,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                 dx, dy = panel_offset(el["panel"] - 1, rows, cols,
                                       fw, fh, gx, gy)
         emit_shift(dx, dy)
-        emit_element(el, region, projection, efw, efh, body,
+        emit_element(el, draw_region, draw_projection, efw, efh, body,
                      base=plan_path.parent, relations=relations,
                      workdir=outdir, label_font=label_font)
         idx += 1
@@ -1283,6 +1457,12 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                            page_note=page_note,
                            xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
     helpers = STACK_HELP if needs_stack else ""
+    if oblique:
+        helpers += OBLIQUE_HELP.format(
+            proj=oblique["source_projection"],
+            geo_region=oblique["geo_region"],
+            bbox=tuple(round(v, 4) for v in oblique["bbox"]),
+            nx=oblique["nx"])
     init = INIT.format(xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
     return header + init + helpers + "\n".join(body + out_lines)
 

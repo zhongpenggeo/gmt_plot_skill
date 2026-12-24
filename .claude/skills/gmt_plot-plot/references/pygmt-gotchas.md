@@ -144,6 +144,22 @@ fig.grdimage(grid="topo_masked.nc", cmap="geo", region=REGION,
 - 掩膜后色标、标题、说明框都画在掩膜之外，不受 NaN 影响。
 - 栅格画完后再画一次 `basemap`，避免图像盖住边框/刻度。
 
+## 5.1 斜轴墨卡托 `Oa` 的页面尺寸
+
+直接把地理区域交给 `Oa`（如 `-R160/220/20/30 -JOa190/25.5/292/16c`）时，
+GMT 会按旋转后的图框重算页面：实测出过 1155cm 的页面和 16×1.8cm 的窄条，
+`measure.frame_rect` 也找不到矩形图框。正确链路：
+
+1. 生成期对区域四边采样，跑 `gmt mapproject -JOa... -R<地理区域>` 得到投影包围盒；
+2. 运行期用 `gmt mapproject -I -R<地理区域>` 在规则投影网格上求经纬度，
+   `gmt grdtrack -G<原栅格>` 采样，写 `x y z`，再 `gmt xyz2grd -R<x0>/<x1>/<y0>/<y1>`
+   重建栅格；
+3. 绘图时用 `-JX<宽>c/<高>c` + 投影包围盒 `-R`，图框保持矩形。
+
+结构化渲染器对 `map.oblique` / `projection` 含 `Oa` 的 `grdimage` 已自动这么做
+（见 `../oblique-mercator.md`）。不要用 `gmt psbasemap` 反复试探图框；
+同一个选项失败两次就停手，改走渲染器或参考文档。
+
 ## 6. 图案、透明与字体
 
 - 图案填充：`p8p`（内置 8 号）、`p24+r300`（栅格图案 24，300dpi）。
