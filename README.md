@@ -143,6 +143,12 @@ python3 test/check_prior.py    # 投影/CPT/对数轴先验与 guide 一致
 python3 test/check_docs.py     # layout-guide 与 preflight 阈值一致
 ```
 
+## 评测对比
+
+评测在 Claude Code 中使用 `DeepSeek-V4.1-Flash`（INT8 量化）完成，模型需要具备视觉能力以执行渲染结果自检。
+`full_20261224_j5` 批次的技能生成图与参考图逐案例对比见
+[`docs/eval_full_20261224.md`](docs/eval_full_20261224.md)。
+
 ## version
 
 - v0–v4：从 Bash 到 PyGMT 主链路；preflight/measure/finalize；relations/G6/T3；模板与交付门
