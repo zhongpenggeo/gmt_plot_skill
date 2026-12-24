@@ -11,9 +11,13 @@ plan 里写 `"projection": "Oa190/25.5/292/16c"`（或 `map.oblique: true`）后
 1. 在生成时采样区域边界，用 `gmt mapproject -JOa...` 算出投影平面上的矩形
    `x0/x1/y0/y1`；
 2. 在生成的 `build/plot.py` 里内置 `oblique_grid()`，用
-   `mapproject -I`（投影坐标 → 经纬度）+ `grdtrack` 采样 + `xyz2grd` 把每个
-   `grdimage` 网格重采样到该矩形；
+   `mapproject -I`（投影坐标 → 经纬度）+ `grdtrack -N` 采样 + `xyz2grd` 把每个
+   `grdimage` 网格重采样到该矩形。`-N` 保证每个输入点都有一行输出（网格外为
+   NaN），否则 `grdtrack` 会丢点、采样行整体错位；投影包围盒的四个空角
+   （在旋转区域之外）也会被显式置为 NaN，`COLOR_NAN='white'` 让它们留白；
 3. 用 `-JX<宽>c/<高>c` 绘制，因此图框是标准矩形，measure G2 能量。
+   重采样文件按源网格命名（`topo_oblique.nc`、`geoid_oblique.nc`），上下
+   面板不会互相覆盖。
 
 注意：
 - 目前只重采样 `grdimage`；`coast`/`plot`/`text`/`scalebar` 走手写投影坐标

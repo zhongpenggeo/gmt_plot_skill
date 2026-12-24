@@ -461,16 +461,24 @@ OBLIQUE_HELP = '''
 # drawn with an ordinary X projection.  Paths stay relative to BASE.
 OBLIQUE_PROJ = {proj!r}                 # source projection (Oa...)
 OBLIQUE_GEO_REGION = {geo_region!r}     # geographic sampling region
+OBLIQUE_GEO_BOUNDS = {geo_bounds!r}     # lon0, lon1, lat0, lat1
 OBLIQUE_BBOX = {bbox!r}                 # projected x0,x1,y0,y1 (cm)
 OBLIQUE_NX = {nx}
 
 
 def oblique_grid(src, dst):
-    """Sample a geographic grid onto the oblique map plane (cm units)."""
+    """Sample a geographic grid onto the oblique map plane (cm units).
+
+    The projected bounding box also covers the empty corners outside the
+    rotated quadrilateral.  Points whose inverse lon/lat fall outside the
+    geographic region are written as NaN so those corners stay blank instead
+    of sampling a source grid that extends beyond the region.
+    """
     import subprocess
     import tempfile
 
     x0, x1, y0, y1 = OBLIQUE_BBOX
+    lon0, lon1, lat0, lat1 = OBLIQUE_GEO_BOUNDS
     ny = max(2, int(round(OBLIQUE_NX * (y1 - y0) / (x1 - x0))))
     xs = [x0 + i * (x1 - x0) / (OBLIQUE_NX - 1) for i in range(OBLIQUE_NX)]
     ys = [y0 + j * (y1 - y0) / (ny - 1) for j in range(ny)]
@@ -485,21 +493,54 @@ def oblique_grid(src, dst):
             raise RuntimeError("gmt " + args[0] + " failed: " + tail)
         return r.stdout
 
+    def inside(lon, lat):
+        # mapproject may return the region's longitudes as -180..180.
+        for shift in (-360.0, 0.0, 360.0):
+            if lon0 <= lon + shift <= lon1 and lat0 <= lat <= lat1:
+                return True
+        return False
+
     lonlat = gmt(["mapproject", "-J" + OBLIQUE_PROJ, "-I",
                   "-R" + OBLIQUE_GEO_REGION], xy)
-    sampled = gmt(["grdtrack", "-G" + str(src)], lonlat)
-    rows = []
-    for (x, y), line in zip(points, sampled.splitlines()):
+    ll = lonlat.splitlines()
+
+    # mapproject may return a longitude in the other convention (-140 vs 220).
+    # Move each longitude into the source grid's x range before grdtrack,
+    # otherwise valid points look "outside the grid" and become NaN.
+    info = gmt(["grdinfo", "-C", str(src)]).split()
+    gx0, gx1 = float(info[1]), float(info[2])
+
+    def grid_lon(lon):
+        for shift in (0.0, 360.0, -360.0):
+            if gx0 <= lon + shift <= gx1:
+                return lon + shift
+        return lon
+
+    norm = []
+    for line in ll:
         cols = line.split()
-        rows.append(f"{{x:.6f}} {{y:.6f}} {{cols[2]}}")
-    with tempfile.NamedTemporaryFile("w", suffix=".xyz", dir=OUT,
-                                     delete=False) as fh:
-        fh.write("\\n".join(rows) + "\\n")
-        xyz = fh.name
-    region = "-R{{:.6f}}/{{:.6f}}/{{:.6f}}/{{:.6f}}".format(x0, x1, y0, y1)
-    gmt(["xyz2grd", xyz, region,
-         "-I{{}}+/{{}}+".format(OBLIQUE_NX, ny), "-G" + str(dst)])
-    pathlib.Path(xyz).unlink(missing_ok=True)
+        norm.append(f"{{grid_lon(float(cols[0])):.8f}} {{cols[1]}}"
+                    if len(cols) >= 2 else line)
+    # -N keeps one output line per input point (NaN outside the grid);
+    # without it grdtrack drops points and the rows misalign.
+    sampled = gmt(["grdtrack", "-N", "-G" + str(src)],
+                  "\\n".join(norm) + "\\n")
+    zz = sampled.splitlines()
+    rows = []
+    for i, (x, y) in enumerate(points):
+        z = "nan"
+        if i < len(ll) and i < len(zz):
+            lo, la = (float(v) for v in ll[i].split()[:2])
+            cols = zz[i].split()
+            if len(cols) >= 3 and inside(lo, la):
+                z = cols[2]
+        rows.append(f"{{x:.6f}} {{y:.6f}} {{z}}")
+    with tempfile.TemporaryDirectory() as tmp:
+        xyz = pathlib.Path(tmp) / "samples.xyz"
+        xyz.write_text("\\n".join(rows) + "\\n")
+        region = "-R{{:.6f}}/{{:.6f}}/{{:.6f}}/{{:.6f}}".format(x0, x1, y0, y1)
+        gmt(["xyz2grd", str(xyz), region,
+             "-I{{}}+/{{}}+".format(OBLIQUE_NX, ny), "-G" + str(dst)])
     return str(dst)
 '''
 
@@ -717,7 +758,9 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
         out.extend(cpt_lines)
         if oblique is not None:
             src = _data_path(layer["grid"], base)
-            dst_name = f"{lid}_oblique.nc"
+            # Name by source grid so stacked panels do not overwrite each
+            # other's resampled file (panel inner layers often share the id).
+            dst_name = f"{pathlib.Path(str(layer['grid'])).stem}_oblique.nc"
             out.append(f"{indent}# oblique: resample the geographic grid onto "
                        "the map plane so the frame stays rectangular")
             out.append(f"{indent}grid = oblique_grid({src!r}, "
@@ -1333,6 +1376,8 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
            f"    FONT_LABEL={f'{base}p,{family},black'!r},  # axis labels",
            f"    FONT_TITLE={f'{title}p,{family}-Bold,black'!r},  # map title",
            f"    FONT_HEADING={f'{panel}p,{family}-Bold,black'!r},  # panel/inset headings"]
+    if oblique:
+        cfg.append("    COLOR_NAN='white',  # masked oblique corners -> page white")
 
     body = ["", "# ================================================== layers", ""]
 
@@ -1500,6 +1545,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
         helpers += OBLIQUE_HELP.format(
             proj=oblique["source_projection"],
             geo_region=oblique["geo_region"],
+            geo_bounds=tuple(round(v, 4) for v in _region_4(region)),
             bbox=tuple(round(v, 4) for v in oblique["bbox"]),
             nx=oblique["nx"])
     init = INIT.format(xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
