@@ -23,12 +23,17 @@ relations, legend internals, font sizes, text overlap, text-over-data density). 
 User Input → [1. plan + preflight] → [2. download] → [3. plot (PyGMT)]
                                   → [4. verify (measure PDF)]
                                   → [4.1 visual self-check (required)]
-                                  → [5. polish]
-                                             │ FAIL ↑              │
-                                             └──── re-render ─────┘
+                                  → [4.2 finalize delivery gate] → READY → deliver
+                                             │ missing artifact / FAIL
+                                             → [5. polish] → re-render ──┘
 
 Optional side path: [independent review, fresh context] → feedback to polish
 ```
+
+`finalize.py` checks the canonical artifacts (`plan.json`, `preflight.json`,
+`build/manifest.json` with a non-null plan, `defects.json`, `steps/`, the editable
+script, `build/visual_check.md`, `build/out.pdf`). It also promotes a chosen prototype to
+`build/out.pdf` with `--promote`; experimental names such as `test.pdf` are never deliverables.
 
 `4.1` uses the executing agent's own multimodal reading of `build/out.png`; it adds no
 model call. The optional independent review is off by default and only runs when the user
@@ -119,6 +124,7 @@ are developer artifacts and are not required by any skill.
 | `build/manifest.json` | plot | Step → layer/element mapping consumed by measure |
 | `defects.json` | verify | FAIL/WARN findings with check id and owner |
 | `build/visual_check.md` | verify | Executing agent's own visual check of `out.png` (content/readability/layout) |
+| `build/finalize.json` | finalize | Delivery-gate result; READY means every contract artifact exists |
 | `build/review/*` | optional | Independent-review packet, model JSON and normalised findings |
 
 ### How verification works (summary)
@@ -207,9 +213,14 @@ dropped. For gaps:
 - **One layer or parameter** — add a `raw` layer to `plan.json`:
   `{"id":"x","type":"raw","code":"fig.meca(...)"}`. The code is emitted verbatim and snapshotted,
   but is not geometrically measured (preflight R17 WARN).
+- **3D / panels / drape / patterns** — copy the matching script from
+  `gmt_plot-plot/references/templates/` to `build/gmt_plot_hand.py` and edit its CONFIG block:
+  `template_3d_surface.py`, `template_3d_bars.py`, `template_panels.py`, `template_patterns.py`.
+  They write the same `steps/` + `manifest.json` + `out.pdf`, so measure/finalize keep working.
 - **Whole composite figure** — copy `gmt_plot-plot/references/handwritten_skeleton.py` to
-  `build/gmt_plot_hand.py`. It keeps `manifest.json`, cumulative `steps/` and `crop=False`;
-  `measure.py` then runs its plan-less checks (page, font size, overlap).
+  `build/gmt_plot_hand.py`. A minimal `plan.json` is still required
+  (`render_mode:"handwritten"`, `map.frame_cm` or `map.perspective`, one layout/acceptance item);
+  the skeleton exits without it, and `measure.py` measures against it.
 - **Do not patch `render_figure.py` inside a workspace copy** — the change never returns to the
   repository and has no tests. Extend the real renderer only when a raw usage keeps recurring.
 
@@ -234,9 +245,9 @@ dropped. For gaps:
 
 ```
 用户输入 → [1.计划 plan.json + preflight] → [2.下载数据] → [3.渲染 PyGMT]
-         → [4.校验 measure PDF] → [4.1 视觉自检（必做）] → [5.修饰 polish]
-                    │ FAIL ↑            │
-                    └──── 重渲染 ←──────┘
+         → [4.校验 measure PDF] → [4.1 视觉自检（必做）]
+         → [4.2 finalize 交付门] → READY → 交付
+                    ↑ 缺件/FAIL/视觉问题 → [5.修饰 polish] → 重渲染 ──┘
 
 可选旁路：[独立复核（fresh context，仅用户要求）] → 反馈给 polish
 ```
@@ -329,6 +340,7 @@ gmt_plot_skill/
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
 | `build/visual_check.md` | verify | 执行 Agent 自己看 `out.png` 后的视觉自检（内容/可读性/版式） |
+| `build/finalize.json` | finalize | 交付门结果；READY 表示契约产物齐全 |
 | `build/review/*` | 可选 | 独立复核的审查包、模型 JSON 与归一化反馈 |
 
 ### 手改生成的脚本
@@ -358,9 +370,13 @@ python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --check 
   `gmt_plot-plot/references/categorical-ogr-gmt.md`。
 - **单个图层/参数**：在 `plan.json` 的 `layers` 里写 `raw` 图层，`code` 原样进入生成脚本并照常
   `snap()`；它不参与几何测量（preflight R17 WARN），交付时要说明。
+- **3D / 多面板 / drape / 图案**：从 `gmt_plot-plot/references/templates/` 复制对应脚本为
+  `build/gmt_plot_hand.py`，改顶部 CONFIG：`template_3d_surface.py`、`template_3d_bars.py`、
+  `template_panels.py`、`template_patterns.py`。它们产出同样的 `steps/` + `manifest.json` +
+  `out.pdf`，measure/finalize 照常工作；3D 用 `map.perspective`，面板用 `layout.panels`。
 - **整张复合图**：复制 `gmt_plot-plot/references/handwritten_skeleton.py` 为
-  `build/gmt_plot_hand.py`。骨架保留 `manifest.json`、累计 `steps/`、`crop=False`；
-  `measure.py` 在 manifest 无 plan 时执行部分检查（G1 页面、T1 字号、T2 重叠）。
+  `build/gmt_plot_hand.py`。仍然必须写最小 `plan.json`（`render_mode` + `map.frame_cm`
+  或 `map.perspective` + 版面/验收项）；骨架缺 plan 会直接退出，measure 按 plan 检查。
 - **不要改 workspace 里的 `render_figure.py`**：改动不回流主仓库、没有测试。只有 raw 用法
   反复出现时，才回主仓库给渲染器补正式分支和 measure 检查。
 
@@ -393,11 +409,12 @@ measure 之后，阶段 4.1 要求它打开 `build/out.png`，对照 `request.md
 ### 实现原理
 
 整套流程只有一条硬约束：**布局在 plan.json 里是数字，画出来也必须是可测的数字**。
-四个脚本围绕这一条分工——preflight 算、render 画、measure 量、polish 改回去。
+脚本链围绕这一条分工——preflight 算、render 画、measure 量、finalize 收口、polish 改回去。
 
 ```
 plan.json
-   │  preflight.py     纯算术，不碰 GMT：R1–R19 几何/字号/占用格/页面/中文预检/raw 提示/relations 契约
+   │  preflight.py     纯算术，不碰 GMT：R1–R20 几何/字号/占用格/页面/中文预检/raw 提示/
+   │                   relations 契约/计划契约（render_mode、frame 或 perspective、panels）
    ▼
 render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
    │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
@@ -405,6 +422,9 @@ render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每
    ▼
 measure.py            PyMuPDF 读 PDF 结构，按 manifest 逐步差分
    │                  → defects.json（FAIL/WARN + rule + element + step/diff）
+   ▼
+finalize.py           交付门：plan/preflight/defects/manifest/steps/脚本/visual_check/out.pdf
+   │                  → build/finalize.json；--promote 可把原型收口为 build/out.pdf
    ▼
 polish               改 plan 字段 → 重跑上面三步
 ```
@@ -505,12 +525,13 @@ G4 只比较**渲染器能精确控制的坐标轴**：`CTRL_SIZE` 声明每个�
 `a` 排在 `b` 之后。渲染器生成 `_stack_position(...)`，运行时先量 `b` 的实际 bbox 再放 `a`；
 measure 用两个元素各自 step 的**矢量 bbox**（不含文本，避免页面标注平移污染）量间隙与对齐。
 `acceptance: [{id, text, check:{type:"relation", ref:"..."}}]` 把用户要求逐条挂到关系上，
-失败的缺陷会带 `acceptance` id。声明过的元素对不再按 R5“未声明重叠”报 FAIL。
+失败的缺陷会带 `acceptance` id；`check.type="visual"` 的条目（视角、纹理可辨性等几何判不了
+的内容）在 `build/visual_check.md` 逐条销号。声明过的元素对不再按 R5“未声明重叠”报 FAIL。
 
 **FAIL/WARN 的边界**：FAIL 只表示“画不出来/用不了/违反已声明契约”（页面、图框、越界、
 未声明重叠、relation 非法、色标缺 label、中文未声明字体）；图例 3–5cm、色标厚度、字号比例、
 四角惯例、贴框裕度、比例尺占比等**版式风格一律 WARN**。用户要求 10.5cm 图例时照写，
-不要为了消 WARN 改小，更不要因此交 `plan: null`。
+不要为了消 WARN 改小；手写/模板路线也必须有 plan，不存在 `plan: null` 的交付。
 
 #### 6. D1：文字压数据
 
@@ -550,7 +571,8 @@ measure 用两个元素各自 step 的**矢量 bbox**（不含文本，避免页
 #### 9. 已知局限
 
 - 曲线投影的图框只能取包围盒，G2 是近似值；
-- 多面板（subplot）尚未支持，快照无法按面板归因；
+- 渲染器不发射 subplot/3D/drape/pattern：这些走 `gmt_plot-plot/references/templates/`，
+  仍要求 plan + preflight + measure + finalize；多面板的面板几何可测，但快照仍按整图归因；
 - D1 只看矢量/文字墨迹，纯栅格底图的"数据密度"无法判断；
 - 图例高度、比例尺长度由 GMT 自适应，plan 只能估，因此最多 WARN；
 - 内容是否正确（数据、地质含义）不在测量范围内，仍需人看图。
@@ -572,3 +594,6 @@ measure 用两个元素各自 step 的**矢量 bbox**（不含文本，避免页
   主流程增加**必做视觉自检**（执行 Agent 自己读 `build/out.png`）；
   独立复核做成默认关闭的旁路：`prepare_review.py` 生成审查包 → 多模态 Agent 看图 →
   `validate_review.py` 归一化反馈 → polish，结论仅作建议
+- v4：交付契约收紧。`plan.json` 对手写/模板路线也必需（R20）；preflight 默认写
+  `preflight.json`；measure 支持四段线/`qu` 图框、多面板数量与间距、页面越界、3D 跳过
+  G2/D1、逐元素字号；新增 3D/面板/图案模板与 `finalize.py` 交付门（含 `--promote`）

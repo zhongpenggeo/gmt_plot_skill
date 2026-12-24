@@ -157,8 +157,10 @@ cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/gmt_plot_hand.py
 ```
 
 骨架已经写好 `OUT/STEPS`、`snap()`、`manifest.json`、`page_cm`、`crop=False` 和
-`shift_origin`，你只替换中间绘图段。这样 measure 仍能读快照（没有 plan 时走部分检查：
-G1 页面、T1 字号、T2 重叠），交付检查也仍能找到脚本和 PDF。
+`shift_origin`，你只替换中间绘图段。**plan.json 仍然必需**：骨架会读取
+`render_mode="handwritten"`、`map.frame_cm`（3D 用 `map.perspective`）和版面/验收项，
+缺 plan 直接退出；manifest 会登记它，measure 跑完整的 G2–G6，而不是降级检查。
+3D/多面板/drape/图案优先用 `references/templates/` 的现成模板。
 
 ### PyGMT 骨架
 
@@ -283,9 +285,22 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 
 `cjk_font` 会被渲染器写进 `FONT_*`；它只负责选字体，不负责装字体/编码链。
 
-## 已知缺口
+## 已知缺口与模板路线
 
-- `render_figure.py` 尚无 `subplot` 分支。遇到多面板需求时改用
-  `references/handwritten_skeleton.py` 手写 `with fig.subplot(...)`，按面板拆分
-  `snap()`；或先用 raw 图层只补 subplot 那一块。不要停在“无法渲染”。
-- `element.type == "symbol"` 尚未实现，渲染时直接报 `unsupported element type`；需要时手写 `fig.plot(style="c...")` 并保留对应快照。
+`render_figure.py` 不发射下列模块。它们有通用模板，不能因为换写法就绕过计划/测量：
+
+| 需求 | 模板 |
+|---|---|
+| 3D 曲面、drape 贴图 | `references/templates/template_3d_surface.py` |
+| 3D 柱/杆 | `references/templates/template_3d_bars.py` |
+| 多面板 subplot | `references/templates/template_panels.py` |
+| 图案/纹理填充 | `references/templates/template_patterns.py` |
+
+用法：复制到 `build/gmt_plot_hand.py`，改顶部 CONFIG。模板会读取必需的
+`plan.json`（`render_mode: "template"`），产出相同的 `steps/`、`manifest.json`、
+`out.pdf`，因此 measure/finalize 照常工作。多面板必须在 plan 里写
+`layout.panels` 和单面板 `map.frame_cm`；3D 用 `map.perspective`。
+
+- 只有单项参数缺失时，优先用 plan 的 `raw` 图层补那一块，仍保留快照。
+- `element.type == "symbol"` 尚未实现；需要时手写 `fig.plot(style="c...")` 并保留对应快照。
+- 不要停在“无法渲染”：要么走模板，要么用手写骨架，两条路都要求最小 plan。

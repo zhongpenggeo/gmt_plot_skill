@@ -64,7 +64,7 @@ LAYER_KEYS = {
     "raw": {"code", "note"},
 }
 COMMON_ELEMENT_KEYS = {"id", "type", "anchor", "offset_cm", "size_cm",
-                       "on", "cells"}
+                       "on", "cells", "font_pt"}
 ELEMENT_KEYS = {
     "colorbar": {"cpt", "label", "frame"},
     "legend": {"items", "box", "symbol_gap_cm", "text_gap_cm"},
@@ -569,6 +569,7 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
     elif kind == "text":
         out.append(f"{indent}# x={el.get('x')!r}, y={el.get('y')!r}: map coords; "
                    f"text={el.get('text')!r}; font={el.get('font')!r}; "
+                   f"font_pt={el.get('font_pt')!r} (used when font is omitted); "
                    f"justify={el.get('justify', 'CM')!r}")
     if kind == "colorbar":
         cpt_lines, cpt_expr = emit_cpt(el.get("cpt", "geo"), el["id"], out, indent)
@@ -579,9 +580,17 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
             f"frame={el.get('frame', 'af')!r}, "
             f"H=True)  # -H: keep plan font sizes (GMT>=6.5 auto-scales)")
     elif kind == "text":
+        # `font` wins when both are given; `font_pt` is the shorthand for
+        # "just this size, default family".  measure T1 reads both.
+        if el.get("font"):
+            font = el["font"]
+        elif el.get("font_pt") is not None:
+            font = f"{float(el['font_pt']):g}p"
+        else:
+            font = "8p,Helvetica,black"
         out.append(
             f"{indent}fig.text(x={el['x']!r}, y={el['y']!r}, text={el['text']!r}, "
-            f"font={el.get('font', '8p,Helvetica,black')!r}, "
+            f"font={font!r}, "
             f"justify={el.get('justify', 'CM')!r}, "
             f"region={region!r}, projection={projection!r})")
     elif kind == "legend":

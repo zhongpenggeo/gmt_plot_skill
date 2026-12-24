@@ -289,14 +289,26 @@ EOF
 
 **先写 `plan.json`，再由它渲染 `plan.md`。** `plan.json` 是唯一的机器可读真源，`plan.md` 只是给人看的视图。字段结构见 `references/plan.example.json`：
 
-- `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`media`、`page_margin_cm`、`dpi`
+- `render_mode`：`structured`（默认，走渲染器）、`handwritten`（手写 PyGMT 脚本）、
+  `template`（复制 `gmt_plot-plot/references/templates/`）。后两条**仍然必须有 plan**：
+  R20 要求合法 `map.frame_cm`（3D 用 `map.perspective`），以及 layers/elements/
+  `layout.grid`/`layout.panels`/`acceptance` 至少一项；只有渲染器被绕过，契约不绕过
+- `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`font_sizes`、`media`、`page_margin_cm`、`dpi`
+  - `font_sizes` 是逐个元素的例外字号白名单（如 `[10, 12]`）。元素自己的 `font_pt`/`font`
+    已自动允许；整图统一字号之外的“有意为之”都写进这里，避免 T1 误报
+  - `text` 元素的 `font_pt` 是简写：渲染器把它变成 `"<size>p"`（默认字体族）；
+    写了 `font` 则 `font` 优先。其它元素的 `font_pt` 只作为 T1 的期望字号
   - `width_cm` 是**设计画幅宽**，只用于 R10 的字号/图宽比和排版推算；实际页面由 `media` 与 `map.frame_cm` 决定
   - `media` 默认 `"auto"`：页面 = 图框/元素包围盒 + 每边 `page_margin_cm`（默认 1.5），
     不要把 `"A4"` 当默认值；只有用户明确要求固定纸张时才写 `"A4"`/`"letter"`，渲染器会把内容居中
   - 图上文字用中文时，必须同时写 `"cjk_ready": true` 和 `"cjk_font": "<字体族>"`；
     否则 preflight R16 直接 FAIL（GMT 6.7 需要额外的字体/编码配置，见 plot 技能）
-- `map`：`region`、`projection`、**`frame_cm`（主图框宽高，必须显式声明）**、`span_km`、`oblique`、`color_layers`
-- `layout`：`grid`（如 4×4）与 `blank_cells`（声明为空白的格子）
+- `map`：`region`、`projection`、**`frame_cm`（主图框宽高，二维图必须显式声明）**、`span_km`、`oblique`、`color_layers`
+  - 3D 透视视图用 `perspective: [方位角, 仰角]` 代替 `frame_cm`（坐标轴不是矩形，measure 会跳过
+    矩形核对）；不要同时把 2D 图框尺寸硬塞给 3D
+- `layout`：`grid`（如 4×4）、`blank_cells`（声明为空白的格子）、
+  `panels`（多面板：`{"rows": 2, "cols": 2, "gap_cm": 0.3}`，`gap_cm` 可为 `[dx,dy]`）。
+  声明 panels 后 measure 会核对面板数量、每个面板尺寸（= `map.frame_cm`）和行列间距
 - `elements[]`：每个元素必须有 `id`、`type`、`on`、`anchor`、`offset_cm`、`size_cm`，并按需给 `cells`
 - `layers[]`：每个图层给 `id`、`type` 和该类型支持的键；**支持表以
   `render_figure.py --list-support` 为准**，不要凭印象加字段（未知键会 WARN，`--strict` 失败）。
@@ -320,7 +332,9 @@ EOF
    "check": {"type": "relation", "ref": "rock_above_age"}}
   ```
   `check.type` 支持 `relation`（引用 `relations[].id`）和
-  `containment`（`{"type": "containment", "elements": ["legend_rock"]}`，检查元素是否在图框内）。
+  `containment`（`{"type": "containment", "elements": ["legend_rock"]}`，检查元素是否在图框内），
+  以及 `visual`（几何测量判不了、必须在 `build/visual_check.md` 逐条销号的内容项，
+  如“视角能看清主体”“纹理可辨”，条目要带 `text`）。
   acceptance 不通过时，measure 的缺陷项会带上对应的 `acceptance` id。
 
 三条容易写错的约定：
@@ -470,14 +484,20 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 ### 第九步：preflight 硬门（必做，不通过不许进入 plot）
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json --json preflight.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json
+# 默认写 plan 同目录的 preflight.json；自定义路径用 --json <file>，
+# 确实不需要结构化报告才用 --no-json
 ```
 
 - **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。
 - **FAIL 只留给"画不出来/用不了/违反已声明契约"**：数值非法、元素越出页面、未声明关系的元素互相重叠、色标缺 label、中文未声明字体、relation 引用不存在或顺序颠倒等。
-- **风格偏差一律 WARN**：图例不在 3.0–5.0cm、色标偏粗、字号比例、四角惯例、贴框裕度、比例尺不在 25–35%、CPT 数量等。用户明确要求大图例（例如 10.5cm）时，**不要为了消 WARN 把图例缩回去**，更不要因此放弃 plan（`plan: null`）；照写，把 WARN 理由写进计划即可。`--strict` 才会把 WARN 升级为退出码 1，正常流程不用。
+- **风格偏差一律 WARN**：图例不在 3.0–5.0cm、色标偏粗、字号比例、四角惯例、贴框裕度、比例尺不在 25–35%、CPT 数量等。用户明确要求大图例（例如 10.5cm）时，**不要为了消 WARN 把图例缩回去**，更不要因此放弃计划（手写/模板路线也必须有 plan）；照写，把 WARN 理由写进计划即可。`--strict` 才会把 WARN 升级为退出码 1，正常流程不用。
 - WARN 可以带病前进，但要在计划里写明理由。
-- 规则 R1–R19 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检、raw 图层提示、relations/acceptance 契约。
+- **R20 是计划契约**：`render_mode` 必须是 `structured/handwritten/template`；structured 至少要有
+  layers 或 elements；handwritten/template 要有合法 `map.frame_cm`（3D 用 `map.perspective`），
+  且 layers/elements/`layout.grid`/`layout.panels`/acceptance 至少一项。空计划、只有说明文字的
+  计划、未知顶层字段都会在这里暴露；`layout.panels` 的 rows/cols/gap_cm 也在这里校验。
+- 规则 R1–R20 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检、raw 图层提示、relations/acceptance 契约、计划契约。
 - 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标压框""元素重叠""字号与画幅不协调""relation 写反"。
 
 ## 重要提示

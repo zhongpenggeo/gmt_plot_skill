@@ -12,7 +12,10 @@ No image recognition, no guessing.
 
 Checks (v0):
   G1  page size matches PS_MEDIA or manifest.page_cm (auto)
-  G2  map frame size vs plan map.frame_cm
+  G2  map frame size vs plan map.frame_cm; frames are matched as re/qu/paths or
+      four split line edges (subplot panels); layout.panels checks count, size
+      and row/column gaps; clipped frames fail.  3D (map.perspective) has no
+      rectangular frame and skips G2/D1 with a WARN
   G3  colorbar bar bbox vs plan anchor/offset/size, delta in cm
   G4  legend/scalebar/northarrow/inset anchor corner vs plan (0.20 cm)
   G5  their sizes; auto-sized dimensions (legend height, scalebar length)
@@ -25,14 +28,15 @@ Checks (v0):
   G6  declared element relations (stacked/aligned) checked on the step bboxes;
       acceptance items can reference a relation or a containment check
 
-If the manifest has no plan (hand-written figures from handwritten_skeleton.py),
-only the plan-independent checks run: G1, T1 (base 8pt), T2, T3.  A missing main
-frame is not a defect without a plan to compare against.
+A plan is mandatory, including for hand-written/template figures: without
+manifest.plan this exits 2.  ``--allow-no-plan`` is only for legacy artifacts,
+and then just G1, T1 (base 8pt), T2 and T3 run.
 """
 import argparse
 import json
 import math
 import pathlib
+import re
 import sys
 
 import pymupdf
@@ -44,14 +48,166 @@ SHIFT_SLACK = 0.01          # pdf coords come back as floats; compare with slack
 
 
 # ---------------------------------------------------------------- extraction
-def frame_rect(page, min_side=40):
+def _quad_as_rect(item, tol=1.0):
+    """Return the bbox of an axis-aligned PDF ``qu``, else None."""
+    q = item[1]
+    xs = [q.ul.x, q.ur.x, q.ll.x, q.lr.x]
+    ys = [q.ul.y, q.ur.y, q.ll.y, q.lr.y]
+
+    def unique(vals):
+        out = []
+        for v in sorted(vals):
+            if not out or abs(v - out[-1]) > tol:
+                out.append(v)
+        return out
+
+    if len(unique(xs)) != 2 or len(unique(ys)) != 2:
+        return None
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _overlap_ratio(a, b):
+    dx = min(a[2], b[2]) - max(a[0], b[0])
+    dy = min(a[3], b[3]) - max(a[1], b[1])
+    if dx <= 0 or dy <= 0:
+        return 0.0
+    inter = dx * dy
+    small = min((a[2] - a[0]) * (a[3] - a[1]),
+                (b[2] - b[0]) * (b[3] - b[1]))
+    return inter / small if small else 0.0
+
+
+def _merge_near_rects(rects):
+    """Collapse double-stroked frames but keep distinct rows/columns."""
+    out = []
+    for r in sorted(rects, key=lambda v: (v[2] - v[0]) * (v[3] - v[1])):
+        if any(_overlap_ratio(r, o) > 0.80 for o in out):
+            continue
+        out.append(r)
+    return out
+
+
+def _line_frames(page, expected=None, min_side=40):
+    """Rectangles assembled from four split line edges.
+
+    GMT emits a subplot panel (and often a plain basemap) as many ``l``
+    segments, one per tick interval, rather than one ``re``/``qu`` path.  The
+    single-drawing matcher cannot see those; this one rebuilds candidate
+    rectangles from horizontal/vertical segments and keeps the ones matching
+    ``expected`` (cm) when given.
+    """
+    H, V = [], []
+    for d in page.get_drawings():
+        for it in d["items"]:
+            if it[0] != "l":
+                continue
+            (x1, y1), (x2, y2) = (it[1].x, it[1].y), (it[2].x, it[2].y)
+            if abs(y1 - y2) < 0.6 and abs(x1 - x2) > 0.08 * page.rect.width:
+                H.append((y1, min(x1, x2), max(x1, x2)))
+            elif abs(x1 - x2) < 0.6 and abs(y1 - y2) > 0.08 * page.rect.height:
+                V.append((x1, min(y1, y2), max(y1, y2)))
+
+    def cluster(vals):
+        out = []
+        for v in sorted(vals):
+            if out and v - out[-1] <= 1.0:
+                continue
+            out.append(v)
+        return out
+
+    ys, xs = cluster([s[0] for s in H]), cluster([s[0] for s in V])
+
+    def covered(intervals, a, b, tol=1.0):
+        cur = a
+        for s, e in sorted(intervals):
+            if s > cur + tol:
+                return False
+            cur = max(cur, e)
+            if cur >= b - tol:
+                return True
+        return cur >= b - tol
+
+    def edge_h(y, x0, x1):
+        return covered([(s[1], s[2]) for s in H if abs(y - s[0]) <= 1.0], x0, x1)
+
+    def edge_v(x, y0, y1):
+        return covered([(s[1], s[2]) for s in V if abs(x - s[0]) <= 1.0], y0, y1)
+
+    ew = eh = tol = None
+    if expected:
+        ew, eh = float(expected[0]) * PT_CM, float(expected[1]) * PT_CM
+        tol = (TOL_CM + 0.05) * PT_CM
+
+    out = []
+    for i in range(len(xs)):
+        for k in range(i + 1, len(xs)):
+            w = xs[k] - xs[i]
+            if w < min_side or (ew is not None and abs(w - ew) > tol):
+                continue
+            for j in range(len(ys)):
+                for m in range(j + 1, len(ys)):
+                    h = ys[m] - ys[j]
+                    if h < min_side or (eh is not None and abs(h - eh) > tol):
+                        continue
+                    x0, x1, y0, y1 = xs[i], xs[k], ys[j], ys[m]
+                    if (edge_h(y0, x0, x1) and edge_h(y1, x0, x1)
+                            and edge_v(x0, y0, y1) and edge_v(x1, y0, y1)):
+                        out.append((x0, y0, x1, y1))
+    return _merge_near_rects(out)
+
+
+def _expected_frame_rects(page, expected, min_side=40):
+    """All drawings whose bbox matches plan.map.frame_cm.
+
+    A GMT frame can be emitted as ``re``, axis-aligned ``qu``, or a long path
+    (Robinson/Mollweide).  Matching the planned size first is robust against
+    insets, legends and layout boxes; it also lets a multi-panel figure return
+    every panel frame instead of only the first one.
+    """
+    ew, eh = (float(expected[0]) * PT_CM, float(expected[1]) * PT_CM)
+    tol = (TOL_CM + 0.05) * PT_CM
+    found = []
+    for d in page.get_drawings():
+        r = d["rect"]
+        if (min(r.width, r.height) >= min_side
+                and abs(r.width - ew) <= tol and abs(r.height - eh) <= tol):
+            found.append((r.x0, r.y0, r.x1, r.y1))
+        for it in d["items"]:
+            if it[0] == "re":
+                rr = it[1]
+                box = (rr.x0, rr.y0, rr.x1, rr.y1)
+            elif it[0] == "qu":
+                box = _quad_as_rect(it)
+                if box is None:
+                    continue
+            else:
+                continue
+            if (abs((box[2] - box[0]) - ew) <= tol
+                    and abs((box[3] - box[1]) - eh) <= tol):
+                found.append(box)
+    return sorted(_merge_near_rects(found), key=lambda r: (r[1], r[0]))
+
+
+def frame_rect(page, min_side=40, expected=None):
     """Largest axis-aligned rectangle whose four edges exist as line segments."""
+    if expected:
+        matches = (_expected_frame_rects(page, expected, min_side)
+                   + _line_frames(page, expected, min_side))
+        if matches:
+            matches = sorted(_merge_near_rects(matches),
+                             key=lambda r: (r[1], r[0]))
+            return matches[0]
     H, V, rects = [], [], []
     for d in page.get_drawings():
         for it in d["items"]:
             if it[0] == "re":
                 r = it[1]
                 rects.append((r.x0, r.y0, r.x1, r.y1))
+                continue
+            if it[0] == "qu":
+                rect = _quad_as_rect(it)
+                if rect is not None:
+                    rects.append(rect)
                 continue
             if it[0] != "l":
                 continue
@@ -151,6 +307,21 @@ def frame_rect(page, min_side=40):
     near = [r for r in candidates
             if (r[2] - r[0]) * (r[3] - r[1]) >= 0.95 * top]
     return min(near, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+
+
+def frame_rects(page, min_side=40, expected=None):
+    """Return every panel frame matching ``expected`` (top-to-bottom).
+
+    Without an expected size, behave like :func:`frame_rect`: a single frame
+    plus the legacy fallback for curved projections.
+    """
+    if expected:
+        matches = (_expected_frame_rects(page, expected, min_side)
+                   + _line_frames(page, expected, min_side))
+        if matches:
+            return sorted(_merge_near_rects(matches), key=lambda r: (r[1], r[0]))
+    one = frame_rect(page, min_side=min_side)
+    return [one] if one else []
 
 
 def text_items(page):
@@ -603,21 +774,117 @@ def check_relations(d, plan, bboxes, fr):
                 d.items[-1]["acceptance"] = [aid]
 
 
+def _plan_3d(plan):
+    """True when the plan asks for a perspective view.
+
+    The axes of a 3D view are not an axis-aligned rectangle, so the G2
+    rectangle match cannot apply.  This is a capability switch, not a case
+    switch: any plan that declares ``map.perspective`` or ``map.three_d`` gets
+    the same treatment.
+    """
+    m = (plan or {}).get("map")
+    return isinstance(m, dict) and bool(m.get("perspective") or m.get("three_d"))
+
+
+def _panel_gaps(rects, along_y, edge_tol=2.0):
+    """Gaps between panel rows (along_y) or columns, in points.
+
+    Grouping by the near edge keeps a 2x2 layout from comparing a right-column
+    panel with the next row's left panel, which a flat sorted zip would do.
+    """
+    near = (lambda r: r[1]) if along_y else (lambda r: r[0])
+    far = (lambda r: r[3]) if along_y else (lambda r: r[2])
+    bands = []            # [[rect, ...], ...] one band per row/column
+    for rect in sorted(rects, key=near):
+        if bands and abs(near(rect) - near(bands[-1][0])) <= edge_tol:
+            bands[-1].append(rect)
+        else:
+            bands.append([rect])
+    return [(min(near(r) for r in b) - max(far(r) for r in a))
+            for a, b in zip(bands, bands[1:])]
+
+
+def check_panel_frames(d, rects, plan, frame_cm):
+    """G2b: composite/panel layout is a contract, not just the first frame.
+
+    A plan may declare ``layout.panels = {rows, cols, gap_cm}``.  When it does,
+    the number and size of matching frames are hard checks and the gaps are
+    checked to TOL_CM.  Without the declaration we still report multiple
+    matching frames, but only as a WARN: a legend/inset can legitimately have
+    the same outline size, and the skill should not guess.
+    """
+    if not plan or not rects:
+        return
+    panels = (plan.get("layout") or {}).get("panels")
+    if panels:
+        rows, cols = panels.get("rows"), panels.get("cols")
+        if not isinstance(rows, int) or not isinstance(cols, int):
+            return
+        want = rows * cols
+        if len(rects) != want:
+            d.add("FAIL", "G2", None,
+                  f"检测到 {len(rects)} 个面板图框，计划声明 {rows}x{cols}={want}",
+                  f"{want} 个图框", len(rects))
+        gap = panels.get("gap_cm", 0.0)
+        gx, gy = ((float(gap), float(gap)) if isinstance(gap, (int, float))
+                  else (float(gap[0]), float(gap[1])))
+        # Vertical gaps between rows, horizontal gaps between columns.
+        if rows > 1:
+            for gap_pt in _panel_gaps(rects, along_y=True):
+                actual = gap_pt / PT_CM
+                if abs(actual - gy) > TOL_CM:
+                    d.add("FAIL", "G2", None,
+                          f"面板竖向间距 {actual:.2f}cm 与计划 {gy:.2f}cm 不符",
+                          f"{gy:.2f}cm", f"{actual:.2f}cm")
+        if cols > 1:
+            for gap_pt in _panel_gaps(rects, along_y=False):
+                actual = gap_pt / PT_CM
+                if abs(actual - gx) > TOL_CM:
+                    d.add("FAIL", "G2", None,
+                          f"面板横向间距 {actual:.2f}cm 与计划 {gx:.2f}cm 不符",
+                          f"{gx:.2f}cm", f"{actual:.2f}cm")
+    elif len(rects) > 1:
+        d.add("WARN", "G2", None,
+              f"检测到 {len(rects)} 个同尺寸图框；plan.layout.panels 未声明，"
+              "无法校验面板数/间距",
+              "layout.panels={rows,cols,gap_cm}", len(rects))
+
+    if frame_cm and len(frame_cm) == 2:
+        for i, r in enumerate(rects, 1):
+            w, h = (r[2] - r[0]) / PT_CM, (r[3] - r[1]) / PT_CM
+            if abs(w - float(frame_cm[0])) > TOL_CM or abs(h - float(frame_cm[1])) > TOL_CM:
+                d.add("FAIL", "G2", None,
+                      f"面板 {i} 图框 {w:.2f}x{h:.2f}cm 与计划 "
+                      f"{frame_cm[0]}x{frame_cm[1]}cm 不符",
+                      f"{frame_cm[0]}x{frame_cm[1]}cm", f"{w:.2f}x{h:.2f}cm")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", default="build/manifest.json")
     ap.add_argument("--plan", default=None, help="plan.json (default: from manifest)")
     ap.add_argument("--out", default="defects.json")
+    ap.add_argument("--allow-no-plan", action="store_true",
+                    help="legacy mode: run page/text checks without a plan")
     args = ap.parse_args()
 
     manifest = json.loads(pathlib.Path(args.manifest).read_text())
     plan_path = args.plan or manifest.get("plan")
     plan = json.loads(pathlib.Path(plan_path).read_text()) if plan_path else None
+    if plan is None and not args.allow_no_plan:
+        print("ERROR: manifest has no plan.json; the pipeline now requires a "
+              "minimal plan even for hand-written/template figures. "
+              "Pass --allow-no-plan only for legacy artifacts.", file=sys.stderr)
+        return 2
     if plan is None:
-        print("note: no plan.json (hand-written figure) -- running page/text "
-              "checks only; plan geometry is not asserted")
-    base_pt = float(plan["figure"].get("base_font_pt", 8.0)) if plan else 8.0
-    media = plan["figure"].get("media", "auto") if plan else "auto"
+        print("note: legacy no-plan mode -- only page/text checks run")
+    def as_dict(value):
+        return value if isinstance(value, dict) else {}
+
+    fig_plan = as_dict(plan.get("figure")) if plan else {}
+    map_plan = as_dict(plan.get("map")) if plan else {}
+    base_pt = float(fig_plan.get("base_font_pt", 8.0))
+    media = fig_plan.get("media", "auto")
 
     steps_dir = pathlib.Path(args.manifest).parent / "steps"
     d = Defects()
@@ -638,20 +905,39 @@ def main():
               f"{want[0]:.0f}x{want[1]:.0f}pt",
               f"{first.rect.width:.0f}x{first.rect.height:.0f}")
 
-    # G2 frame
+    # G2 frame.  Match the planned frame size before choosing, so an inset or
+    # layout box cannot be mistaken for the map; keep every matching frame so
+    # composite figures can check all panels, not only the first.
     final = pymupdf.open(pathlib.Path(args.manifest).parent / pathlib.Path(manifest["final"]).name)[0]
-    fr = frame_rect(final)
+    _raw_frame = map_plan.get("frame_cm")
+    plan_frame = (_raw_frame if isinstance(_raw_frame, (list, tuple))
+                  and len(_raw_frame) == 2
+                  and all(isinstance(v, (int, float)) for v in _raw_frame)
+                  else None)
+    three_d = _plan_3d(plan)
+    if three_d:
+        # A perspective view has no axis-aligned rectangle to measure.  Say so
+        # once; the visual review owns viewpoint/occlusion checks.
+        rects, fr = [], None
+        d.add("WARN", "G2", None,
+              "3D 视图（map.perspective）没有矩形图框，G2 尺寸核对与 D1 密度检查跳过",
+              "用视觉检查核对视角、遮挡、比例与留白", None)
+    else:
+        rects = frame_rects(final, expected=plan_frame)
+        fr = rects[0] if rects else None
     if fr is None:
-        if plan is not None:
+        if plan is not None and not three_d:
             d.add("FAIL", "G2", None, "找不到主图框（四条边不完整）", "一个闭合矩形", None)
-        else:
+        elif not plan:
             print("frame: not found (no plan: frame size not asserted)")
         fw = fh = None
     else:
         fw = (fr[2] - fr[0]) / PT_CM
         fh = (fr[3] - fr[1]) / PT_CM
-        plan_fw, plan_fh = (plan["map"].get("frame_cm", [None, None])
-                            if plan else (None, None))
+        _raw_fc = map_plan.get("frame_cm")
+        _raw_fc = _raw_fc if isinstance(_raw_fc, (list, tuple)) else []
+        _fc = [v if isinstance(v, (int, float)) else None for v in _raw_fc]
+        plan_fw, plan_fh = (_fc + [None, None])[:2]
         if plan_fw and abs(fw - plan_fw) > TOL_CM:
             d.add("FAIL", "G2", None,
                   f"实测图框宽 {fw:.2f}cm 与计划 {plan_fw}cm 不符", f"{plan_fw}cm", f"{fw:.2f}cm")
@@ -659,6 +945,28 @@ def main():
             d.add("FAIL", "G2", None,
                   f"实测图框高 {fh:.2f}cm 与计划 {plan_fh}cm 不符"
                   f"（投影高度估算错误？）", f"{plan_fh}cm", f"{fh:.2f}cm")
+        check_panel_frames(d, rects, plan, plan_frame)
+        # A frame can be exactly the planned size and still be clipped by the
+        # page.  This is the failure mode where a 7 cm-high map sits on an
+        # 8 cm page with 1.5 cm margins; G2 alone never notices.
+        page_rect = final.rect
+        margin_pt = float(fig_plan.get("page_margin_cm", 1.5)) * PT_CM
+        for i, r in enumerate(rects, 1):
+            tag = f"面板 {i} " if len(rects) > 1 else ""
+            if (r[0] < -0.5 or r[1] < -0.5
+                    or r[2] > page_rect.width + 0.5
+                    or r[3] > page_rect.height + 0.5):
+                d.add("FAIL", "G2", None,
+                      f"{tag}图框越出页面（页 {page_rect.width / PT_CM:.2f}x"
+                      f"{page_rect.height / PT_CM:.2f}cm）",
+                      "图框完整落在页面内", None)
+            elif (r[0] < margin_pt - 1 or r[1] < margin_pt - 1
+                  or r[2] > page_rect.width - margin_pt + 1
+                  or r[3] > page_rect.height - margin_pt + 1):
+                d.add("WARN", "G2", None,
+                      f"{tag}图框距页边小于 figure.page_margin_cm="
+                      f"{fig_plan.get('page_margin_cm', 1.5)}cm",
+                      "四周留够页边距", None)
 
     # D1 needs the ink distribution of the data steps only (frame = last data step)
     cells = None
@@ -747,14 +1055,39 @@ def main():
                       f"文本 {worst[1]!r}{more} 有 {worst[0]:.0%} 面积压在高密度数据区",
                       f"<{DENSE_FRACTION:.0%}", f"{worst[0]:.0%}")
 
-        # T1 font sizes.  The plan may declare larger title/panel sizes;
-        # those are expected, not deviations.
+        # T1 font sizes.  A title/panel/annotation may legitimately be larger
+        # than body text; the contract is per step where the plan names one
+        # (element.font_pt / element.font, figure.font_sizes), and global only
+        # for unstructured/raw steps.
         if new_spans:
             allowed = [base_pt]
             if plan:
-                for key in ("title_pt", "panel_label_pt"):
-                    if plan["figure"].get(key):
-                        allowed.append(float(plan["figure"][key]))
+                fig = plan["figure"]
+                if el:
+                    if isinstance(el.get("font_pt"), (int, float)):
+                        allowed.append(float(el["font_pt"]))
+                    m = re.search(r"(\d+(?:\.\d+)?)p", str(el.get("font", "")))
+                    if m:
+                        allowed.append(float(m.group(1)))
+                    if el.get("type") == "title" and fig.get("title_pt"):
+                        allowed.append(float(fig["title_pt"]))
+                    if el.get("type") == "panel_label" and fig.get("panel_label_pt"):
+                        allowed.append(float(fig["panel_label_pt"]))
+                else:
+                    for key in ("title_pt", "panel_label_pt"):
+                        if fig.get(key):
+                            allowed.append(float(fig[key]))
+                for value in fig.get("font_sizes") or []:
+                    if isinstance(value, (int, float)):
+                        allowed.append(float(value))
+                if _plan_3d(plan):
+                    # GMT scales 3D furniture below FONT_ANNOT_PRIMARY:
+                    # oblique axes ~70% (8p -> 5.6pt) and a 3D colorbar's
+                    # annotations ~55% (8p -> 4.4pt).  Accept both rungs.
+                    base_allowed = list(allowed)
+                    allowed += [0.7 * v for v in base_allowed]
+                    allowed += [0.55 * v for v in base_allowed]
+            allowed = sorted({round(v, 3) for v in allowed})
             ref = "/".join(f"{v:g}" for v in allowed)
             counts = {}
             for s in new_spans:
@@ -775,8 +1108,11 @@ def main():
                       f"文本重叠 {area:.0f}pt²：{a['text']!r} × {b['text']!r}",
                       "面积 0", round(area, 1))
 
-    if plan:
+    if plan and fr:
         check_relations(d, plan, step_bboxes, fr)
+    elif plan and _plan_3d(plan):
+        print("relations: skipped (3D view has no rectangular frame; "
+              "use acceptance visual items)")
 
     # Point every defect at the snapshot that introduced it, and at the
     # preview diff when render_figure.py produced one.  Paths are relative to

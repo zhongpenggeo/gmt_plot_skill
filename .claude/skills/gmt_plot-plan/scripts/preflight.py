@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R19, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R20, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
-    python preflight.py plan.json [--json report.json] [--strict]
+    python preflight.py plan.json [--json report.json] [--no-json] [--strict]
+
+The structured report is written to ``preflight.json`` next to the plan by
+default.  ``--json PATH`` writes it elsewhere; ``--no-json`` disables it.
 
 Exit code: 0 = no FAIL (WARN allowed), 1 = at least one FAIL.
 
@@ -13,11 +16,15 @@ plan.json 的最小结构（单位：cm / pt）
     {
       "figure": {"width_cm": 17.5, "media": "auto", "page_margin_cm": 1.5,
                  "dpi": 600, "base_font_pt": 8, "title_pt": 10,
-                 "panel_label_pt": 10.4, "panel_label_bold": true},
+                 "panel_label_pt": 10.4, "panel_label_bold": true,
+                 "font_sizes": [11, 12]},
       "map": {"region": [105,125,3,25], "projection": "M15c",
               "frame_cm": [15.0, 13.6], "span_km": 2200,
               "oblique": false, "color_layers": 1},
-      "layout": {"grid": [4,4], "blank_cells": [[0,3],[1,3]]},
+      # 3D 透视图用 "perspective": [az, el] 代替 frame_cm
+      "layout": {"grid": [4,4], "blank_cells": [[0,3],[1,3]],
+                 "panels": {"rows": 1, "cols": 1, "gap_cm": [0.2, 0.2]}},
+      "render_mode": "structured",   # structured | handwritten | template
       "elements": [
         {"id":"colorbar_main","type":"colorbar","on":true,"cpt":"geo",
          "label":"Elevation (m)","anchor":"MR","offset_cm":[0.8,0],
@@ -65,8 +72,14 @@ Severity policy（这是契约检查器，不是美术指导）
   R17 raw 图层不可几何测量（WARN；渲染器原样输出，稳定后应补结构化分支）
   R18 relations 结构合法；元素存在且 a 排在 b 之后；
       尺寸可算时校验 gap/对齐（图例高度自适应时留到 measure G6）
-  R19 acceptance 只能引用已实现的 check（relation / containment），
-      且引用的 relation/元素必须存在
+  R19 acceptance 只能引用已实现的 check（relation / containment / visual），
+      且引用的 relation/元素必须存在；visual 条目必须有 text/description
+  R20 plan 必须声明 render_mode（structured/handwritten/template）；
+      structured 至少要有 layers 或 elements；handwritten/template 必须有
+      合法 map.frame_cm（3D 可改用 map.perspective），并给出 layers/elements/
+      layout.grid/layout.panels/acceptance 之一，避免“只有一段说明文字”的空
+      计划；layout.panels 的 rows/cols/gap_cm 也在这里校验；
+      未知顶层字段 WARN（--strict 升级）
 """
 import argparse
 import json
@@ -78,6 +91,15 @@ from pathlib import Path
 INSIDE_TYPES = {"legend", "scalebar", "northarrow", "inset"}
 TEXT_KEYS = {"frame", "label", "text", "title", "subtitle", "caption"}
 CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+
+# R20: the plan is a machine-readable contract, not a prose note.  A
+# hand-written or templated figure still has to declare its page/frame and at
+# least one layout contract; only the drawing path changes.
+RENDER_MODES = {"structured", "handwritten", "template"}
+PLAN_KEYS = {
+    "case", "note", "description", "meta", "render_mode",
+    "figure", "map", "layout", "layers", "elements", "relations", "acceptance",
+}
 
 
 def text_values(obj, key=None):
@@ -293,9 +315,15 @@ def validate_acceptance(plan, relations, enabled_ids):
             if missing:
                 r.add("FAIL", "R19", aid, f"containment 引用未启用/不存在的元素 {missing}",
                       "on=true 的 element id", missing)
+        elif ctype == "visual":
+            # Geometric verifiers cannot judge a viewpoint or a texture.  The
+            # item is still a contract: visual_check.md must close it out.
+            if not (item.get("text") or item.get("description")):
+                r.add("FAIL", "R19", aid, "visual acceptance 缺少 text/description",
+                      "一句可判读的验收描述", None)
         else:
             r.add("FAIL", "R19", aid, f"未知 acceptance.check.type={ctype!r}",
-                  "relation / containment", ctype)
+                  "relation / containment / visual", ctype)
     return r
 
 
@@ -335,12 +363,116 @@ def check_relation_geometry(relations, bboxes, enabled, r):
                   f"{lo:.2f}–{hi:.2f}cm", round(gap, 2))
 
 
+def check_plan_contract(plan, fig, m, layout, els):
+    """R20: every route must carry a minimal, executable layout contract.
+
+    The renderer can be bypassed for 3D/composite figures, but a plan that
+    only contains prose is not useful downstream: measure.py, finalize.py and
+    the acceptance checks all need a frame and a layout footprint.  Keep this
+    deliberately permissive about *how* the figure is drawn and strict about
+    *whether* the contract exists.
+    """
+    r = Report()
+    mode = plan.get("render_mode", "structured")
+    if mode not in RENDER_MODES:
+        r.add("FAIL", "R20", None, f"render_mode={mode!r} 不受支持",
+              " / ".join(sorted(RENDER_MODES)), mode)
+        return r
+
+    unknown = sorted(set(plan) - PLAN_KEYS)
+    for key in unknown:
+        r.add("WARN", "R20", None,
+              f"未知顶层字段 {key!r}；渲染器/测量器不会消费它",
+              "只使用已声明字段（见 preflight.py docstring）", key)
+
+    layers = plan.get("layers") or []
+    elements = plan.get("elements") or []
+    if mode == "structured":
+        if not layers and not elements:
+            r.add("FAIL", "R20", None,
+                  "structured plan 同时缺少 layers 和 elements，无法渲染或测量",
+                  "至少 1 个 layer 或 1 个 element", 0)
+        return r
+
+    frame = m.get("frame_cm") or []
+    frame_ok = (isinstance(frame, (list, tuple)) and len(frame) == 2
+                and all(isinstance(v, (int, float)) and v > 0 for v in frame))
+    # A perspective view has no rectangular frame to measure; declaring the
+    # viewpoint is then the contract instead of frame_cm.
+    three_d = bool(m.get("perspective") or m.get("three_d"))
+    if not frame_ok and not three_d:
+        r.add("FAIL", "R20", None,
+              f"render_mode={mode} 需要合法 map.frame_cm",
+              "[w_cm, h_cm]（两个正数；3D 可改用 map.perspective）", frame)
+    elif frame_ok and three_d:
+        r.add("WARN", "R20", None,
+              "3D 计划仍声明了 map.frame_cm；measure.py 会跳过矩形图框核对",
+              "3D 用 map.perspective，2D 用 map.frame_cm", frame)
+
+    if layout and not isinstance(layout, dict):
+        r.add("FAIL", "R20", None, "layout 必须是对象",
+              "{\"panels\": {...}}", type(layout).__name__)
+        layout = {}
+    panels = layout.get("panels")
+    grid = layout.get("grid")
+    if panels is not None:
+        if not isinstance(panels, dict):
+            r.add("FAIL", "R20", None, "layout.panels 必须是对象",
+                  "{\"rows\":1,\"cols\":1}", type(panels).__name__)
+        else:
+            for key in ("rows", "cols"):
+                value = panels.get(key)
+                if not isinstance(value, int) or value < 1:
+                    r.add("FAIL", "R20", None,
+                          f"layout.panels.{key} 必须是正整数", ">= 1", value)
+            gap = panels.get("gap_cm")
+            if gap is not None and not (
+                    isinstance(gap, (int, float))
+                    or (isinstance(gap, (list, tuple)) and len(gap) == 2
+                        and all(isinstance(v, (int, float)) for v in gap))):
+                r.add("FAIL", "R20", None,
+                      "layout.panels.gap_cm 必须是数字或 [dx,dy]",
+                      "0.2 或 [0.2,0.2]", gap)
+
+    if not (layers or elements or grid
+            or panels or plan.get("acceptance")):
+        r.add("FAIL", "R20", None,
+              f"render_mode={mode} 的计划只有说明文字，没有可测量的版面契约",
+              "layers/elements/layout.grid/layout.panels/acceptance 至少一项", None)
+    return r
+
+
 def run(plan):
     r = Report()
-    fig = plan.get("figure", {})
-    m = plan.get("map", {})
-    layout = plan.get("layout", {})
-    els = [e for e in plan.get("elements", []) if e.get("on", True)]
+    # A malformed container should be one clear FAIL, not a traceback: the
+    # rest of the checks then run on the empty value.
+    for key in ("figure", "map", "layout"):
+        value = plan.get(key)
+        if value is not None and not isinstance(value, dict):
+            r.add("FAIL", "R20", None, f"{key} 必须是对象",
+                  "JSON object", type(value).__name__)
+    for key in ("layers", "elements", "relations", "acceptance"):
+        value = plan.get(key)
+        if value is not None and not isinstance(value, list):
+            r.add("FAIL", "R20", None, f"{key} 必须是数组",
+                  "JSON array", type(value).__name__)
+
+    def as_dict(key):
+        value = plan.get(key)
+        return value if isinstance(value, dict) else {}
+
+    def as_list(key):
+        value = plan.get(key)
+        return value if isinstance(value, list) else []
+
+    fig = as_dict("figure")
+    m = as_dict("map")
+    layout = as_dict("layout")
+    els = [e for e in as_list("elements")
+           if isinstance(e, dict) and e.get("on", True)]
+
+    # ---- R20 plan contract ------------------------------------------------
+    r.items.extend(check_plan_contract(plan, fig, m, layout, els).items)
 
     # ---- R15 page policy -------------------------------------------------
     media = fig.get("media", "auto")
@@ -377,8 +509,10 @@ def run(plan):
 
     # ---- R18/R19 relation + acceptance schema ----------------------------
     enabled_ids = [e.get("id") for e in els]
-    order = [e.get("id") for e in plan.get("elements", []) if e.get("on", True)]
-    frame = m.get("frame_cm") or []
+    order = [e.get("id") for e in as_list("elements")
+             if isinstance(e, dict) and e.get("on", True)]
+    frame = m.get("frame_cm")
+    frame = list(frame) if isinstance(frame, (list, tuple)) else []
     rel_report = validate_relations(plan, enabled_ids, order,
                                     tuple(frame) if len(frame) == 2 else None)
     r.items.extend(rel_report.items)
@@ -397,6 +531,16 @@ def run(plan):
     ann_h = float(base or 8.0) * 0.0353          # pt -> cm, 8pt ≈ 0.28 cm
 
     # ---- R10 / R11 typography -------------------------------------------
+    extra_sizes = fig.get("font_sizes")
+    if extra_sizes is not None:
+        if (not isinstance(extra_sizes, list)
+                or not all(isinstance(v, (int, float)) and v > 0
+                           for v in extra_sizes)):
+            r.add("FAIL", "R10", None,
+                  "figure.font_sizes 必须是正数字号列表",
+                  "[8, 10.5, 12]", extra_sizes)
+        else:
+            extra_sizes = [float(v) for v in extra_sizes]
     if base is None:
         r.add("WARN", "R10", None, "未声明 figure.base_font_pt，字号规则被跳过")
     else:
@@ -656,15 +800,29 @@ def print_report(r, plan_path):
 def main():
     ap = argparse.ArgumentParser(description="Pre-render arithmetic checks for plan.json")
     ap.add_argument("plan", help="path to plan.json")
-    ap.add_argument("--json", dest="json_out", help="write structured report here")
+    ap.add_argument("--json", dest="json_out",
+                    help="write structured report here (default: <plan-dir>/preflight.json)")
+    ap.add_argument("--no-json", action="store_true",
+                    help="do not write a structured report")
     ap.add_argument("--strict", action="store_true", help="treat WARN as failure")
     args = ap.parse_args()
+    if args.json_out and args.no_json:
+        ap.error("--json and --no-json are mutually exclusive")
 
-    plan = json.loads(Path(args.plan).read_text())
+    plan_path = Path(args.plan)
+    plan = json.loads(plan_path.read_text())
+    if not isinstance(plan, dict):
+        raise SystemExit(f"{args.plan}: 顶层必须是 JSON 对象")
     r = run(plan)
     code = print_report(r, args.plan)
-    if args.json_out:
-        Path(args.json_out).write_text(json.dumps(
+    json_out = args.json_out
+    if json_out is None and not args.no_json:
+        # The pipeline needs a durable artifact, not just stdout.  Writing it
+        # next to the plan keeps the contract path deterministic and lets a
+        # plain `preflight.py plan.json` satisfy finalize.py.
+        json_out = str(plan_path.with_name("preflight.json"))
+    if json_out:
+        Path(json_out).write_text(json.dumps(
             {"plan": str(args.plan), "fail": len(r.fails()), "warn": len(r.warns()),
              "items": r.items}, ensure_ascii=False, indent=2))
     if args.strict and r.warns():

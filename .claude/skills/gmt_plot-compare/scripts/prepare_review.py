@@ -100,7 +100,8 @@ def element_note(el):
 
 def plan_summary(plan):
     if not plan:
-        return ["**无 plan.json（手写图）**：只能依据用户需求和图面本身审查。", ""]
+        return ["**manifest 未登记 plan（遗留产物）**：只能依据用户需求和图面本身审查；"
+                "新流程要求手写/模板图也登记 plan.json。", ""]
     fig = plan.get("figure") or {}
     mp = plan.get("map") or {}
     lines = [

@@ -16,7 +16,7 @@ python test/run_all.py --only regional_relief --verbose
 | `regional_relief` | grdimage + 光照 + 自定义 CPT 区间，与色标一致 | PASS |
 | `scs_relief` | 带标题的 frame（`+t` 列表写法）、双线图框、真实海岸线数据 | PASS |
 | `profile_section` | 非地图投影 `X12c/6c` 的剖面线 | PASS |
-| `subplot_4panel` | 多面板 | **已知缺口**：渲染器没有 subplot 分支 |
+| `subplot_4panel` | 多面板 | **渲染器无 subplot 分支**；走 `gmt_plot-plot/references/templates/template_panels.py`，面板几何可被 measure 核对 |
 
 `scs_relief` 的 plan 与 `GMT_demo/case01_scs/plan.json` 同源（后者引用本地裁剪网格），
 用来保证演示案例和回归案例不会各自漂移。
@@ -24,7 +24,7 @@ python test/run_all.py --only regional_relief --verbose
 `render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
 （不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
 
-`check_contract.py` 另外守住十二条契约：
+`check_contract.py` 另外守住十六条契约：
 
 1. 生成脚本必须写 `MAP_FRAME_TYPE='plain'`；
 2. `media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；
@@ -34,7 +34,7 @@ python test/run_all.py --only regional_relief --verbose
    manifest 快照一致；
 6. `raw` 图层要原样落进脚本并出 R17 WARN，写文件的 raw 代码要被拒绝；plan 未知键要 WARN、
    `--strict` 下退出 1；
-7. 手写骨架在无 plan 的 manifest 上能被 measure 正常检查；
+7. 手写骨架缺 plan.json 时直接退出；给出最小 plan 后，manifest 登记该 plan，measure 跑完整检查；
 8. preflight 把 10.5cm 图例降为 R4 WARN 并放行；未声明关系的重叠仍 R5 FAIL；
    声明 relation 后放行；
 9. relation 定位的图例生成 `_stack_position(...)`，measure G6 认可实测间隙；
@@ -43,7 +43,15 @@ python test/run_all.py --only regional_relief --verbose
 11. `categorical` 图层能审计 OGR/GMT、输出有色 `> -G` 分段；生成脚本含参数注释；
 12. 可选独立复核包是确定性的（PNG + 需求 + plan 摘要 + 缺陷 + JSON 契约），
     `validate_review.py` 会归一化严重度/维度并**按 findings 重算 verdict**，
-    缺字段的 JSON 被拒绝。
+    缺字段的 JSON 被拒绝；
+13. `preflight.py plan.json` 默认写出 `preflight.json`；R20 拒绝空计划、未知
+    `render_mode`、缺 `frame_cm`/`perspective` 的手写或模板计划、非法 `layout.panels`；
+14. measure 能从四段刻度线拼出面板图框、按 `layout.panels` 核对每个面板与行列间距、
+    检出越出页面的图框、对 3D 跳过 G2/D1、识别轴对齐 `qu`；
+15. 四个高级模板（3D 曲面/柱、面板、图案）各自渲染 fixture 并通过 measure；
+    面板模板每个面板一张快照；
+16. `finalize.py` 对缺 `preflight.json`、空 `visual_check.md`、`manifest.plan=null`
+    的工作区退出 1；`--promote` 把原型复制成 `build/out.pdf` 并更新 manifest。
 
 `run_all.py` 最后会自动调用它。
 

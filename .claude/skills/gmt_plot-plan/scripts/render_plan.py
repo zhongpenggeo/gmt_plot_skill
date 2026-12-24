@@ -59,10 +59,21 @@ def fmt(v, nd=2):
 
 
 def render(plan):
-    fig = plan.get("figure", {})
-    m = plan.get("map", {})
-    layout = plan.get("layout", {})
-    els = plan.get("elements", [])
+    if not isinstance(plan, dict):
+        raise SystemExit("plan.json: 顶层必须是 JSON 对象")
+
+    def as_dict(key):
+        value = plan.get(key)
+        return value if isinstance(value, dict) else {}
+
+    def as_list(key):
+        value = plan.get(key)
+        return value if isinstance(value, list) else []
+
+    fig = as_dict("figure")
+    m = as_dict("map")
+    layout = as_dict("layout")
+    els = [e for e in as_list("elements") if isinstance(e, dict)]
     out = []
 
     out.append(f"# 绘图计划：{plan.get('case', 'untitled')}\n")
@@ -73,6 +84,7 @@ def render(plan):
     out.append("| 项 | 值 |")
     out.append("|---|---|")
     rows = [
+        ("渲染路径", plan.get("render_mode", "structured")),
         ("输出宽度 (cm)", fig.get("width_cm")),
         ("纸张 / 分辨率", f"{fig.get('media', 'auto')} / {fig.get('dpi', '-')} dpi"),
         ("页边距 (cm)", fig.get("page_margin_cm", 1.5)
@@ -80,9 +92,14 @@ def render(plan):
         ("基础字号 (pt)", fig.get("base_font_pt")),
         ("标题字号 (pt)", fig.get("title_pt")),
         ("面板标签 (pt)", fig.get("panel_label_pt")),
+        ("额外允许字号 (pt)", ", ".join(
+            fmt(v, 1) for v in fig.get("font_sizes") or []
+            if isinstance(v, (int, float))) or None),
         ("区域", m.get("region")),
         ("投影", m.get("projection")),
-        ("图框尺寸 (cm)", " × ".join(fmt(v) for v in m.get("frame_cm", [])) or "-"),
+        ("图框尺寸 (cm)", " × ".join(
+            fmt(v) for v in m.get("frame_cm") or []
+            if isinstance(v, (int, float))) or "-"),
         ("图幅跨度 (km)", m.get("span_km")),
         ("斜轴/极射投影", "是" if m.get("oblique") else "否"),
     ]
@@ -91,7 +108,7 @@ def render(plan):
             out.append(f"| {k} | {v} |")
     out.append("")
 
-    layers = plan.get("layers", [])
+    layers = [x for x in as_list("layers") if isinstance(x, dict)]
     out.append("## 2. 数据图层\n")
     if not layers:
         out.append("（无数据图层）\n")
@@ -139,9 +156,19 @@ def render(plan):
                    ("、".join(f"({r},{c})" for r, c in blank) if blank else "未声明"))
         out.append("")
 
+    panels = layout.get("panels")
+    if isinstance(panels, dict):
+        gap = panels.get("gap_cm", "-")
+        gap_s = "/".join(fmt(v) for v in gap) if isinstance(gap, (list, tuple)) else fmt(gap)
+        out.append("## 4.1 面板网格\n")
+        out.append(f"{panels.get('rows', '?')} 行 × {panels.get('cols', '?')} 列，"
+                   f"间隙 {gap_s} cm。measure.py 会按此核对面板数量、尺寸与间距。")
+        out.append("")
+
     out.append("## 校验\n")
-    out.append("```bash\npython3 scripts/preflight.py plan.json\n```")
-    out.append("\n退出码 0 才进入绘图阶段。规则 R1–R16 见 preflight.py docstring。")
+    out.append("```bash\npython3 scripts/preflight.py plan.json"
+               "          # 同时写 plan 同目录的 preflight.json\n```")
+    out.append("\n退出码 0 才进入绘图阶段。规则 R1–R20 见 preflight.py docstring。")
     return "\n".join(out) + "\n"
 
 

@@ -23,5 +23,5 @@
     }
   ],
   "elements": [],
-  "note": "已知缺口：render_figure.py 没有 subplot 分支。这条计划用来钉住当前状态 —— 实现多面板后 expect.json 要跟着改，测试会立刻提醒。"
+  "note": "已知缺口：render_figure.py 没有 subplot 分支；多面板走 references/templates/template_panels.py（layout.panels 声明行列与间距）。这条计划用来钉住当前状态 —— 渲染器补分支后 expect.json 要跟着改成 ok。"
 }

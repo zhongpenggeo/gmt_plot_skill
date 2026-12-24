@@ -21,20 +21,26 @@ description: >
 python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
 ```
 
-前置依赖：`build/` 必须含 `steps/*.pdf` 与 `manifest.json`——由 `render_figure.py` 或
-`references/handwritten_skeleton.py` 生成。manifest 的 `plan` 为 null（手写图）时，
-measure 只跑与 plan 无关的检查：G1 页面、T1 字号、T2 重叠。
+前置依赖：`build/` 必须含 `steps/*.pdf` 与 `manifest.json`——由 `render_figure.py`、
+`references/handwritten_skeleton.py` 或 `references/templates/` 生成。**manifest 必须登记
+`plan.json`**；没有 plan 时 measure 直接退出（退出码 2）。只有检查历史遗留产物才用
+`--allow-no-plan`，那种模式只跑 G1 页面、T1 字号、T2 重叠。
 
 - 元素身份来自**逐步快照差分**：第 k 版 PDF 减第 k-1 版，新增的文本/图像/矢量就属于第 k 个模块，不需要猜
 - 检查项：
   - G1 页面尺寸：固定纸张 vs `PS_MEDIA`；`media="auto"` vs 渲染器写入 `manifest.json` 的 `page_cm`
-  - G2 主图框实测尺寸 vs `map.frame_cm`
+  - G2 主图框实测尺寸 vs `map.frame_cm`。图框匹配同时认 `re`、四段线 `l` 和轴对齐四边形
+    `qu`（GMT 的边框常是 `qu`），避免把图例/插图的白底误当主图框；声明了
+    `layout.panels` 时逐个核对面板数量、尺寸和行列间距。`map.perspective`（3D）没有矩形
+    图框，G2/D1 会明确跳过并留 WARN，改由视觉自检核对视角与遮挡
   - G3 色标 bbox vs anchor/offset/size（四个边的 Δ 以 cm 报告，容差 0.20 cm）
   - G4 图例/比例尺/指北针/插图的**锚点角**是否落在计划位置（容差 0.20 cm）；测的是渲染器唯一能精确控制的那一个点
   - G5 尺寸：图例宽度 FAIL、高度只 WARN（高度由 GMT 自适应，计划值只是估算）；插图/指北针宽高 FAIL；比例尺长度 WARN（依赖 `map.span_km` 的准确性）
   - D1 文本是否压在高密度数据区：把主图框切成 8×8，只统计**数据步**（图层+图框那一版快照）的矢量/文本墨迹，取数量最高的 20% 格子为"密集格"；某个文本有超过一半面积落在密集格上就 WARN。纯栅格底图（没有矢量要素）时格子数值都很低，检查自动闭嘴，不会乱报
-  - G6 plan 的 `relations` / `acceptance`：把两个元素 step 的**矢量 bbox**（不含文本，避免页面标注平移污染）换算到图框 cm，量对齐偏差和堆叠间隙；`gap_cm` 是数字时按 ±`tolerance_cm`（默认 0.15）判定，`[min,max]` 时按区间判定。关联的 acceptance id 会写进缺陷项，便于逐条销号
-  - T1 字号偏差、T2 文本两两重叠
+  - G6 plan 的 `relations` / `acceptance`：把两个元素 step 的**矢量 bbox**（不含文本，避免页面标注平移污染）换算到图框 cm，量对齐偏差和堆叠间隙；`gap_cm` 是数字时按 ±`tolerance_cm`（默认 0.15）判定，`[min,max]` 时按区间判定。关联的 acceptance id 会写进缺陷项，便于逐条销号；`check.type="visual"` 的验收项不在 G6 里判，必须在 `build/visual_check.md` 逐条销号
+  - T1 字号偏差、T2 文本两两重叠。T1 的允许字号逐元素推导：元素自己的 `font_pt` / `font`
+  （如 `"10p"`）、标题/面板标签字号、以及 `figure.font_sizes` 白名单；只有没有元素归属的
+  步骤才用全局基础字号。因此有意的 10–12pt 标题不会再被当成缺陷
   - T3 图例内部布局：只在本步新增的矢量里找图例框，检查子元素是否越界、文字是否压住色块/符号、色块之间是否重叠，以及行距是否小于色块高度。缺陷按"步 + 规则"聚合成一条，不会因为图例有 20 行就刷 20 条；阈值 2pt²，行距问题只 WARN
 - 由 `relations` 放置的元素（`relation.a`）不再做 G4 锚点核对：它的位置是运行时按参考元素算出来的，G6 才是它的位置契约
 - 比例尺的锚点测量会先剔除最外层矩形：GMT 给比例尺画的框比尺身大一圈，不剔除会整体偏 0.4 cm 左右

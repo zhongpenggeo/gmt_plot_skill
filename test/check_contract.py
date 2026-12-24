@@ -15,8 +15,8 @@ analysis, kept as machine checks so they cannot silently regress:
 5. a raw layer is emitted verbatim and snapshotted (preflight R17 WARN), and
    code that writes files is rejected;
 6. a plan with an unknown key warns, and --strict turns that into exit 1;
-7. the hand-written skeleton renders and measure.py accepts its plan-less
-   manifest (partial-plan mode);
+7. the hand-written skeleton requires a minimal plan, registers it in the
+   manifest, and measure.py runs the full G2 checks on it;
 8. preflight keeps style deviations as WARN but still hard-fails an
    undeclared element overlap (a declared relation is the whitelist);
 9. a relation-driven stacked legend renders through ``_stack_position`` and
@@ -26,7 +26,16 @@ analysis, kept as machine checks so they cannot silently regress:
     and the generated script explains its parameters for hand editing;
 12. the optional final-review packet is built deterministically (PNG + request
     + plan + defects + JSON contract), and the review validator normalises the
-    model's JSON and recomputes the verdict.
+    model's JSON and recomputes the verdict;
+13. preflight writes preflight.json by default and R20 rejects empty plans,
+    bad render modes, missing frame/perspective and malformed panels;
+14. measure.py assembles a frame from four split line edges, checks every
+    panel in layout.panels, detects page-clipped frames, skips G2 for 3D, and
+    converts axis-aligned PDF quads;
+15. the four advanced templates render their fixture and pass measure (3D
+    surface, 3D bars, panels, patterns), with panel snapshots per panel;
+16. finalize.py refuses a workspace with a missing preflight/defects/plan or
+    an empty visual_check.md, and promotes a chosen PDF to build/out.pdf.
 
     python test/check_contract.py
 
@@ -49,6 +58,8 @@ SKELETON = SKILLS / "gmt_plot-plot" / "references" / "handwritten_skeleton.py"
 OGR = SKILLS / "gmt_plot-plot" / "scripts" / "ogr_gmt.py"
 PREPARE_REVIEW = SKILLS / "gmt_plot-compare" / "scripts" / "prepare_review.py"
 VALIDATE_REVIEW = SKILLS / "gmt_plot-compare" / "scripts" / "validate_review.py"
+FINALIZE = SKILLS / "gmt_plot-pipeline" / "scripts" / "finalize.py"
+TEMPLATES = SKILLS / "gmt_plot-plot" / "references" / "templates"
 
 
 def run(cmd, cwd):
@@ -167,6 +178,100 @@ def raw_plan():
     }
 
 
+def minimal_plan():
+    """The smallest legal non-structured plan (R20 contract)."""
+    return {
+        "case": "contract_handwritten",
+        "render_mode": "handwritten",
+        "figure": {"page_cm": [13.0, 7.0], "base_font_pt": 8,
+                   "font_sizes": [9]},
+        "map": {"region": [0, 10, 0, 1], "projection": "X10c/4c",
+                "frame_cm": [10.0, 4.0]},
+        "layout": {"panels": {"rows": 1, "cols": 1, "gap_cm": 0}},
+        "acceptance": [{"id": "A1", "text": "single frame",
+                        "check": {"type": "visual"}}],
+    }
+
+
+def check_preflight_contract():
+    """Default JSON artifact + R20 plan contract for every render route."""
+    errs = []
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+
+        # 1. Default report path: `preflight.py plan.json` must leave a
+        #    preflight.json next to the plan, because finalize.py reads it.
+        (p / "plan.json").write_text(json.dumps(raw_plan()))
+        r = run([sys.executable, str(PREFLIGHT), "plan.json"], td)
+        if r.returncode != 0 or not (p / "preflight.json").exists():
+            errs.append(f"default preflight.json missing: exit {r.returncode}")
+        else:
+            report = json.loads((p / "preflight.json").read_text())
+            if report.get("fail"):
+                errs.append(f"default report says {report['fail']} FAIL")
+
+        # 2. A plan with only prose is not a plan.
+        empty = {"figure": {}, "map": {"frame_cm": [10.0, 8.0]},
+                 "layers": [], "elements": []}
+        (p / "empty.json").write_text(json.dumps(empty))
+        r = run([sys.executable, str(PREFLIGHT), "empty.json", "--no-json"], td)
+        if r.returncode != 1 or "R20" not in r.stdout:
+            errs.append(f"empty plan not rejected by R20: exit {r.returncode}")
+
+        # 3. Handwritten plan: legal only with frame_cm (or perspective).
+        plan = minimal_plan()
+        (p / "hand.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), "hand.json", "--no-json"], td)
+        if r.returncode != 0:
+            errs.append(f"minimal handwritten plan rejected: {r.stdout[-300:]}")
+        plan["map"].pop("frame_cm")
+        (p / "hand.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), "hand.json", "--no-json"], td)
+        if r.returncode != 1 or "R20" not in r.stdout:
+            errs.append("handwritten plan without frame/perspective passed")
+
+        # 4. 3D: perspective replaces frame_cm.
+        plan = minimal_plan()
+        plan["render_mode"] = "template"
+        plan["map"] = {"region": [0, 1, 0, 1, 0, 1],
+                       "perspective": [200, 30]}
+        (p / "3d.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), "3d.json", "--no-json"], td)
+        if r.returncode != 0:
+            errs.append(f"3D plan with perspective rejected: {r.stdout[-300:]}")
+
+        # 5. Unknown render mode and malformed panels/font_sizes.
+        plan = minimal_plan()
+        plan["render_mode"] = "magic"
+        (p / "bad.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), "bad.json", "--no-json"], td)
+        if r.returncode != 1 or "R20" not in r.stdout:
+            errs.append("unknown render_mode accepted")
+
+        plan = minimal_plan()
+        plan["layout"]["panels"]["rows"] = 0
+        (p / "bad.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), "bad.json", "--no-json"], td)
+        if r.returncode != 1 or "R20" not in r.stdout:
+            errs.append("layout.panels.rows=0 accepted")
+
+        plan = minimal_plan()
+        plan["figure"]["font_sizes"] = [8, "big"]
+        (p / "bad.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), "bad.json", "--no-json"], td)
+        if r.returncode != 1 or "R10" not in r.stdout:
+            errs.append("non-numeric figure.font_sizes accepted")
+
+        # 6. Unknown top-level keys are a WARN, not a silent no-op.
+        plan = minimal_plan()
+        plan["subplot_magic"] = True
+        (p / "warn.json").write_text(json.dumps(plan))
+        r = run([sys.executable, str(PREFLIGHT), "warn.json", "--no-json"], td)
+        if r.returncode != 0 or "R20" not in r.stdout or "WARN" not in r.stdout:
+            errs.append(f"unknown plan key not warned: exit {r.returncode}")
+    return errs, "plan contract + default JSON"
+
+
 def check_raw_and_lint():
     """Raw layers emit + snapshot; unknown keys warn; --strict fails."""
     errs = []
@@ -212,25 +317,70 @@ def check_raw_and_lint():
 
 
 def check_handwritten():
-    """Skeleton renders; measure accepts a manifest whose plan is null."""
+    """Skeleton needs a plan; that plan is registered and fully measured."""
     errs = []
     with tempfile.TemporaryDirectory() as td:
         build = pathlib.Path(td) / "build"
         build.mkdir()
         shutil.copy2(SKELETON, build / "gmt_plot_hand.py")
+
+        # Without plan.json the skeleton must stop before drawing.
+        r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
+        if r.returncode == 0:
+            errs.append("skeleton rendered without plan.json")
+
+        (pathlib.Path(td) / "plan.json").write_text(json.dumps(minimal_plan()))
         r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
         if r.returncode != 0:
             return [f"skeleton failed: {r.stderr[-300:]}"], "skeleton"
+
+        manifest = json.loads((build / "manifest.json").read_text())
+        if not manifest.get("plan"):
+            errs.append("skeleton manifest.plan is null")
+
         r = run([sys.executable, str(MEASURE),
                  "--manifest", "build/manifest.json",
                  "--out", "build/defects.json"], td)
         if r.returncode != 0:
-            errs.append(f"partial-plan measure failed: {r.stdout[-300:]}")
+            errs.append(f"measure rejected the skeleton: {r.stdout[-300:]}")
         else:
             d = json.loads((build / "defects.json").read_text())
-            if d["fail"] or d["defects"]:
-                errs.append(f"partial-plan measure defects: {d['defects']}")
-    return errs, "skeleton"
+            if d["fail"]:
+                errs.append(f"skeleton has FAIL defects: {d['defects']}")
+    return errs, "skeleton + plan"
+
+
+def check_quad_frame():
+    """Axis-aligned PDF quads count as frames; rotated ones do not."""
+    spec = importlib.util.spec_from_file_location("measure_contract", MEASURE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class Pt:
+        def __init__(self, x, y):
+            self.x, self.y = x, y
+
+    class Quad:
+        def __init__(self, pts):
+            self.ul, self.ur, self.ll, self.lr = (Pt(*v) for v in pts)
+
+    errs = []
+    rect = mod._quad_as_rect(("qu", Quad([(10, 20), (110, 20),
+                                          (10, 80), (110, 80)])))
+    if rect != (10, 20, 110, 80):
+        errs.append(f"axis-aligned quad -> {rect}")
+
+    tilted = mod._quad_as_rect(("qu", Quad([(10, 20), (110, 30),
+                                            (5, 80), (105, 90)])))
+    if tilted is not None:
+        errs.append(f"tilted quad accepted as rect: {tilted}")
+
+    plan = {"map": {"perspective": [200, 30]}}
+    if not mod._plan_3d(plan):
+        errs.append("_plan_3d missed map.perspective")
+    if mod._plan_3d({"map": {"frame_cm": [10, 8]}}):
+        errs.append("_plan_3d fired on a 2D plan")
+    return errs, "qu/3D helpers"
 
 
 def legend_el(eid="legend", anchor="BR", offset=(-0.4, 0.4),
@@ -507,6 +657,223 @@ def check_optional_review():
     return errs, "optional review"
 
 
+def _template_case(td, template, plan, files=None, edit=None):
+    """Materialise one template fixture; return (workspace, render result)."""
+    root = pathlib.Path(td)
+    build = root / "build"
+    build.mkdir()
+    (root / "plan.json").write_text(json.dumps(plan))
+    for name, text in (files or {}).items():
+        (root / name).write_text(text)
+    text = (TEMPLATES / template).read_text()
+    if edit:
+        text = edit(text)
+    (build / "gmt_plot_hand.py").write_text(text)
+    r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
+    return root, r
+
+
+def _measure_case(td):
+    r = run([sys.executable, str(MEASURE),
+             "--manifest", "build/manifest.json",
+             "--out", "build/defects.json"], td)
+    defects = {}
+    out = pathlib.Path(td) / "build" / "defects.json"
+    if out.exists():
+        defects = json.loads(out.read_text())
+    return r, defects
+
+
+def check_templates():
+    """Every advanced template renders its fixture and passes measure."""
+    errs = []
+    for path in sorted(TEMPLATES.glob("*.py")):
+        try:
+            compile(path.read_text(), str(path), "exec")
+        except SyntaxError as exc:
+            errs.append(f"{path.name}: {exc}")
+
+    page3d = [16.0, 10.5]
+    acceptance = [{"id": "A1", "text": "viewpoint readable",
+                   "check": {"type": "visual"}}]
+
+    # --- 3D bars: no grid fixture needed -------------------------------
+    with tempfile.TemporaryDirectory() as td:
+        plan = {
+            "case": "tpl_bars", "render_mode": "template",
+            "figure": {"page_cm": page3d, "base_font_pt": 8},
+            "map": {"perspective": [200, 25], "region": [0, 7, 0, 5, 0, 8]},
+            "layout": {"panels": {"rows": 1, "cols": 1, "gap_cm": 0}},
+            "acceptance": acceptance,
+        }
+        data = "1 1 3 0.5\n2 2 5 0.5\n3 1 4 0.5\n4 3 6 0.5\n5 2 2 0.5\n"
+        root, r = _template_case(td, "template_3d_bars.py", plan,
+                                 {"bars.txt": data})
+        if r.returncode != 0:
+            errs.append(f"3D bars render: {r.stderr[-300:]}")
+        else:
+            r, d = _measure_case(td)
+            if r.returncode != 0 or d.get("fail"):
+                errs.append(f"3D bars measure: {d.get('defects')}")
+            if any(x["rule"] == "T1" for x in d.get("defects", [])):
+                errs.append("3D bars T1 did not accept GMT's 3D font scaling")
+
+    # --- 3D surface with drape -----------------------------------------
+    with tempfile.TemporaryDirectory() as td:
+        for name, expr in (("relief.nc", ["X", "100", "MUL", "Y", "100",
+                                          "MUL", "ADD"]),
+                           ("drape.nc", ["X", "255", "MUL"])):
+            rr = subprocess.run(["gmt", "grdmath", "-R0/1/0/1", "-I0.05",
+                                 *expr, "=", name], cwd=td,
+                                capture_output=True, text=True)
+            if rr.returncode != 0:
+                return errs + [f"grdmath fixture: {rr.stderr[-200:]}"], "templates"
+        plan = {
+            "case": "tpl_surface", "render_mode": "template",
+            "figure": {"page_cm": page3d, "base_font_pt": 8},
+            "map": {"perspective": [200, 30], "region": [0, 1, 0, 1, 0, 250]},
+            "layout": {"panels": {"rows": 1, "cols": 1, "gap_cm": 0}},
+            "acceptance": acceptance,
+        }
+
+        def edit(text):
+            text = text.replace('DRAPE = None', 'DRAPE = "drape.nc"')
+            return text.replace("SHADING = True", "SHADING = False")
+
+        root, r = _template_case(td, "template_3d_surface.py", plan, edit=edit)
+        if r.returncode != 0:
+            errs.append(f"3D surface render: {r.stderr[-300:]}")
+        else:
+            manifest = json.loads((root / "build" / "manifest.json").read_text())
+            if not manifest.get("plan"):
+                errs.append("3D surface manifest.plan is null")
+            r, d = _measure_case(td)
+            if r.returncode != 0 or d.get("fail"):
+                errs.append(f"3D surface measure: {d.get('defects')}")
+
+    # --- panels: exact gaps and one snapshot per panel -----------------
+    with tempfile.TemporaryDirectory() as td:
+        plan = {
+            "case": "tpl_panels", "render_mode": "template",
+            "figure": {"page_cm": [14.0, 8.0], "base_font_pt": 8,
+                       "font_sizes": [9]},
+            "map": {"region": [0, 1, 0, 1], "projection": "X5c/4c",
+                    "frame_cm": [5.0, 4.0]},
+            "layout": {"panels": {"rows": 1, "cols": 2, "gap_cm": 0.6}},
+            "acceptance": acceptance,
+        }
+
+        def edit(text):
+            start = text.index("PANELS = [")
+            end = text.index("\nROWS =", start)
+            block = ('PANELS = [\n'
+                     '    {"region": [0, 1, 0, 1], "title": "(a)"},\n'
+                     '    {"region": [0, 1, 0, 1], "title": "(b)"},\n'
+                     ']')
+            return text[:start] + block + text[end:]
+
+        root, r = _template_case(td, "template_panels.py", plan, edit=edit)
+        if r.returncode != 0:
+            errs.append(f"panels render: {r.stderr[-300:]}")
+        else:
+            manifest = json.loads((root / "build" / "manifest.json").read_text())
+            ids = [s["id"] for s in manifest.get("steps", [])]
+            if ids != ["panel_1", "panel_2"]:
+                errs.append(f"panels snapshots: {ids}")
+            r, d = _measure_case(td)
+            if r.returncode != 0 or d.get("fail"):
+                errs.append(f"panels measure: {d.get('defects')}")
+
+    # --- patterns + legend ---------------------------------------------
+    with tempfile.TemporaryDirectory() as td:
+        plan = {
+            "case": "tpl_patterns", "render_mode": "template",
+            "figure": {"page_cm": [13.0, 10.0], "base_font_pt": 8},
+            "map": {"region": [0, 10, 0, 10], "projection": "X9c/7c",
+                    "frame_cm": [9.0, 7.0]},
+            "layout": {"panels": {"rows": 1, "cols": 1, "gap_cm": 0}},
+            "acceptance": acceptance,
+        }
+        poly = "> \n2 2\n5 2\n5 5\n2 5\n2 2\n"
+        root, r = _template_case(
+            td, "template_patterns.py", plan,
+            {"units_a.txt": poly, "units_b.txt": poly.replace("2", "6"),
+             "units_c.txt": poly.replace("2", "3")})
+        if r.returncode != 0:
+            errs.append(f"patterns render: {r.stderr[-300:]}")
+        else:
+            r, d = _measure_case(td)
+            if r.returncode != 0 or d.get("fail"):
+                errs.append(f"patterns measure: {d.get('defects')}")
+    return errs, "advanced templates"
+
+
+def check_finalize():
+    """finalize.py is a hard delivery gate and can promote a prototype."""
+    errs = []
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td)
+        (p / "plan.json").write_text(json.dumps(raw_plan()))
+
+        r = run([sys.executable, str(RENDER), "plan.json", "--outdir", "build",
+                 "--no-preview"], td)
+        if r.returncode != 0:
+            return [f"finalize fixture render: {r.stderr[-300:]}"], "finalize"
+
+        r = run([sys.executable, str(PREFLIGHT), "plan.json"], td)
+        if r.returncode != 0:
+            errs.append(f"finalize fixture preflight: {r.stdout[-200:]}")
+        r, d = _measure_case(td)
+        if r.returncode != 0:
+            errs.append(f"finalize fixture measure: {d.get('defects')}")
+        (p / "build" / "visual_check.md").write_text(
+            "Checked the rendered PDF: frame is 10x8cm, title legible, "
+            "no element overlaps. PASS.\n")
+
+        r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
+        result = (p / "build" / "finalize.json")
+        if r.returncode != 0 or not result.exists():
+            errs.append(f"finalize rejected a complete workspace: "
+                        f"{r.stdout[-400:]}")
+        else:
+            body = json.loads(result.read_text())
+            if not body.get("ok"):
+                errs.append(f"finalize.json not ok: {body['errors']}")
+
+        # Promote a prototype: build/out.pdf must stay the canonical name.
+        shutil.copy2(p / "build" / "out.pdf", p / "build" / "proto2.pdf")
+        r = run([sys.executable, str(FINALIZE), "--workdir", ".",
+                 "--promote", "build/proto2.pdf"], td)
+        manifest = json.loads((p / "build" / "manifest.json").read_text())
+        if r.returncode != 0 or not manifest.get("promoted_from"):
+            errs.append("finalize --promote did not update the manifest")
+        elif pathlib.Path(manifest["final"]).name != "out.pdf":
+            errs.append(f"promoted final is {manifest['final']}")
+
+        # Missing preflight.json is a blocker.
+        (p / "preflight.json").unlink()
+        r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
+        if r.returncode != 1:
+            errs.append("finalize accepted a missing preflight.json")
+        run([sys.executable, str(PREFLIGHT), "plan.json"], td)
+
+        # Empty visual_check.md is a blocker.
+        (p / "build" / "visual_check.md").write_text(" ")
+        r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
+        if r.returncode != 1:
+            errs.append("finalize accepted an empty visual_check.md")
+        (p / "build" / "visual_check.md").write_text("checked: fine, no overlap\n")
+
+        # A manifest without a plan is a blocker.
+        manifest = json.loads((p / "build" / "manifest.json").read_text())
+        manifest["plan"] = None
+        (p / "build" / "manifest.json").write_text(json.dumps(manifest))
+        r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
+        if r.returncode != 1:
+            errs.append("finalize accepted manifest.plan=null")
+    return errs, "finalize gate"
+
+
 def main():
     renderer = load_renderer()
     tests = [("plain frame", check_plain_frame()),
@@ -516,6 +883,10 @@ def main():
              ("previews", check_previews()),
              ("raw/lint", check_raw_and_lint()),
              ("skeleton", check_handwritten()),
+             ("preflight contract", check_preflight_contract()),
+             ("qu/3D helpers", check_quad_frame()),
+             ("advanced templates", check_templates()),
+             ("finalize gate", check_finalize()),
              ("preflight policy", check_preflight_policy()),
              ("relation layout", check_relation_layout()),
              ("legend internals", check_legend_internal()),

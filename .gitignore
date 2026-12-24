@@ -3,5 +3,8 @@ __pycache__/
 .env
 cases/*/build/
 test/*/build/
+# preflight now writes <plan-dir>/preflight.json; in the fixture dirs it is a
+# run artifact, not a source file.
+test/*/preflight.json
 GMT_demo/*/build/
 GMT_demo/*/defects.json

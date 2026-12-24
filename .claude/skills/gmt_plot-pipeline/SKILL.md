@@ -25,10 +25,16 @@ description: >
                                           ↓ 0 FAIL
                                     [4.1 视觉自检（必做）]
                                           ↓
-                                       [5.修饰 polish] ── 反馈 ────┘
+                                    [4.2 finalize 交付门] → READY → 交付
+                                          ↓ 缺件 / FAIL / 视觉问题
+                                    [5.修饰 polish] ── 改 plan、重跑 3–4 ──┘
 
 可选旁路：[独立复核（fresh context，仅用户要求）] → 反馈给 polish
 ```
+
+`finalize.py` 只认 `plan.json`、`preflight.json`、`build/manifest.json`、
+`defects.json`、`build/visual_check.md`、`build/out.pdf` 这套规范产物；
+只要有一个缺失或 FAIL 非零，就不算交付完成。
 
 `4.1 视觉自检` 由执行 Agent 自己看图，不额外调用模型；`4.5 独立复核` 默认关闭，
 只在用户明确要求独立审计时执行。两者都不改变“measure 0 FAIL 才交付”的几何门禁。
@@ -57,13 +63,16 @@ python3 -c "import pygmt, fitz; print('pygmt', pygmt.__version__, '| pymupdf', f
 1. 分析需求；需求含糊处主动问用户（区域、投影、色标、要突出的信息）
 2. 参考 `../gmt_plot-download/references/datasets.md`（数据源）与 `references/gmt-resources.md`（模块/CPT）
 3. 产出 `plan.json`（机器可读：region、projection、frame_cm、layers、elements 的 anchor/offset_cm/size_cm、字号；
-   紧贴/堆叠的元素写 `relations`，用户要求写 `acceptance`）并渲染 `plan.md`（人读版）
+   紧贴/堆叠的元素写 `relations`，用户要求写 `acceptance`）并渲染 `plan.md`（人读版）。
+   **没有 plan 的图不存在**：手写脚本、3D、组合图也要写最小 plan（`render_mode` +
+   `map.frame_cm` 或 `map.perspective` + 版面/验收项），R20 会拒绝只有说明文字的 plan
 4. **跑 preflight 硬门**：
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
    ```
-   退出码必须为 0。FAIL 只表示“画不出来/用不了/违反已声明契约”；图例 3–5cm、色标厚度、
-   字号比例等版式风格只是 WARN，用户明确要求大图例时照写，不要为消 WARN 改需求或交 `plan: null`。
+   退出码必须为 0。默认会在 plan 同目录写 `preflight.json`（finalize 要检查它）；
+   不想写时显式加 `--no-json`。FAIL 只表示“画不出来/用不了/违反已声明契约”；图例 3–5cm、色标厚度、
+   字号比例等版式风格只是 WARN，用户明确要求大图例时照写，不要为消 WARN 改需求或把 plan 留空。
    有 FAIL 就改 json 重跑（最多 3 轮），仍冲突交用户裁决
 5. 让用户确认 plan.md。**这一步定错，后面全是白画**——位置/字号在 json 里改是几秒钟的事，
    在图上改要重画重测
@@ -98,9 +107,13 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
   `A4`/`letter` 并居中。不要再用 A4 当默认，否则 15cm 的图会缩在 A4 左下角
 - 生成的 config 里强制 `MAP_FRAME_TYPE="plain"`：GMT 6.7 默认 `fancy`，矩形投影会出棋盘格边框
 - 单个图层/参数不支持：先用 `render_figure.py --list-support` 查支持表、`--check` 空跑；
-  一次性需求写 plan 里的 `raw` 图层（原样输出、照常快照，但不参与几何测量，preflight R17 WARN）；
-  整张图 plan 表达不了时，复制 `gmt_plot-plot/references/handwritten_skeleton.py` 手写，
-  仍要产出 `manifest.json` / `steps/` / `out.pdf`
+  一次性需求写 plan 里的 `raw` 图层（原样输出、照常快照，但不参与几何测量，preflight R17 WARN）
+- 渲染器不覆盖的版式（3D 曲面/柱、drape、多面板 subplot、pattern 纹理）走模板：
+  复制 `gmt_plot-plot/references/templates/` 下对应脚本到 `build/gmt_plot_hand.py`，改顶部
+  CONFIG；模板同样强制最小 plan（`render_mode` + `map.perspective` 或 `layout.panels`），
+  并照常产出 `manifest.json` / `steps/` / `out.pdf`。不要因为换写法就跳过 measure
+- 整张图 plan 表达不了时，复制 `gmt_plot-plot/references/handwritten_skeleton.py` 手写；
+  骨架会直接检查 `plan.json`，缺 plan 就退出
 - **不要把 workspace 里的 `render_figure.py` 当业务代码改**：改动不会回流主仓库，也没有测试；
   确需扩展时回主仓库补分支 + measure 检查。bash 版本只在用户明确索要时作为副本产出
 - 产物：`build/gmt_plot.py`（**生成脚本，交付**）、`build/out.pdf`、`build/manifest.json`、
@@ -122,6 +135,8 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 ```
 
 `manifest.json` 由渲染器写出，记录最终 PDF 路径和每个快照的图层 id；measure 靠它把缺陷归因到具体图层。
+manifest 没有 plan 时 measure 直接退出（旧产物才用 `--allow-no-plan`）：手写/模板路线也必须登记
+`plan.json`。多面板图在 `plan.layout.panels` 声明行列与间距，measure 会核对每个面板，而不是只看第一行。
 
 它把 PDF 当数据来读（PyMuPDF）：文字有 bbox 和字号，矢量图元有路径，位图有位置。
 逐项对照 plan：
@@ -166,6 +181,26 @@ measure 只判几何，不判内容。0 FAIL 之后仍必须自己看一眼最�
    发现问题 → **即使 measure 是 0 FAIL 也进入阶段五**。
 5. 这一步不是额外模型调用：执行 Agent 本身就有多模态能力。不要为了“自检”再启动
    一个独立 review Agent；只有用户要求独立复核时才走阶段四点五。
+
+## 阶段四点二：finalize 交付门（必做）
+
+视觉自检写完后跑一次 finalize。它不判美丑，只确认“可复核、可复现”的产物齐全且互相一致：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir .
+# 若最终图是探索阶段的原型，例如 build/proto3.pdf：
+python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --promote build/proto3.pdf
+```
+
+它检查：`plan.json` 存在且被 manifest 登记；`preflight.json` 0 FAIL；`defects.json` 0 FAIL；
+manifest 有 final 和全部 `steps/`；`build/gmt_plot.py`（或 `gmt_plot_hand.py`）存在、语法正确、
+含 `savefig`；`build/visual_check.md` 非空；最终 PDF 能打开。结果写到 `build/finalize.json`，
+退出码 0 才是 READY。
+
+- `--promote PDF` 把选定的原型复制成 `build/out.pdf` 并更新 manifest。**交付文件永远是
+  `build/out.pdf`**，不要把 `test.pdf`、`f4_3.pdf` 一类实验名当交付物
+- `--rerun` 额外独立执行一次生成脚本，确认它不依赖当前会话状态
+- 缺 `preflight.json`、`plan.json` 或 `visual_check.md` 时不要绕过：补做对应阶段
 
 ## 阶段四点五（可选）：独立复核
 
@@ -223,9 +258,11 @@ measure 的 FAIL 说成通过。
 ## 重要原则
 
 1. **阶段之间让用户确认**：计划确认后才下载，数据核对后才渲染，校验报告给用户看
-2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`build/preview/`、`defects.json`、
-   `build/visual_check.md`；跑了独立复核时还有 `build/review/`（`final.png`、`review_packet.md`、
-   `review_model.json`、`review_findings.json`）。不保留 PS——审查读 PDF/PNG
+2. **保存中间产物**：`plan.json`、`plan.md`、`preflight.json`、`build/out.pdf`（唯一交付 PDF）、
+   `build/manifest.json`、`build/steps/`、`build/preview/`、`defects.json`、`build/visual_check.md`、
+   `build/finalize.json`；手写/模板路线还有 `build/gmt_plot_hand.py`。跑了独立复核时还有
+   `build/review/`（`final.png`、`review_packet.md`、`review_model.json`、`review_findings.json`）。
+   不保留 PS——审查读 PDF/PNG
 3. **安全性优先**：互联网下载和本地搜索必须获用户同意
 4. **文档查询**：不确定模块参数时查文档，而不是猜
 5. **错误处理**：PyGMT 异常里有底层 GMT 的 ERROR 行，读它；最多重试 2 次再升级给用户
