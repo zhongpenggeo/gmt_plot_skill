@@ -74,7 +74,13 @@ UTM（`U`）只在 84°N–80°S 内有定义；圆锥投影（`B/L/D`）的两�
   偏差超过 2% 时渲染器会打印 WARN 并可能拉伸图面；
 - 斜轴/极射还必须声明 `northarrow.on = true`（R7 FAIL），且 plan 至少要有
   一个 `grdimage`/`grdview` 图层（R25 会抓“只有色标的空图”）；
-- 代码配方与限制见 `../gmt_plot-plot/references/oblique-mercator.md`。
+- `map.region` 始终写经纬度框，**不要加 `+r`**：`+r` 是斜坐标平面矩形的
+  左下/右上角，写错会报 `South is outside -90 to +90 degree range`；
+- 南半球/跨赤道优先用大写 `OA`（小写 `Oa` 强制北半球极点）；
+- 代码配方、`-R`/`+r` 语义与最小验证命令见
+  `../gmt_plot-plot/references/oblique-mercator.md` §1.1；
+  参数查不到时按 `../../gmt_plot-pipeline/references/help-lookup.md` 查
+  `gmt psbasemap -?` 的 `-J` 与 `-R` 两节。
 
 ## 4. preflight R21 能提醒什么
 

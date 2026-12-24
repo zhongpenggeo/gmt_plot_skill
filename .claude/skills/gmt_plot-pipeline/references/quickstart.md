@@ -104,3 +104,4 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
 | 色标文字明显偏小 | 是否用了 `H=True`（原理见 `pygmt-gotchas.md` §3.1） |
 | 多面板色标被量到页外/另一个面板 | plan 元素写 `panel: N`；跨面板写 `shared: true` |
 | 手写脚本 clean-copy 重跑失败 | 脚本是否读了 `plan.json`；把页面/图框/字号抄进 CONFIG |
+| GMT 参数不确定/报错 | 按 `help-lookup.md`：`gmt <module> -?` 落盘后读整节，再查 PyGMT `__doc__`；不要跑参数矩阵 |

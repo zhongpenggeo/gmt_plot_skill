@@ -43,7 +43,7 @@ description: >
 | 三维视角/遮挡、掩膜裁剪、纹理、XY 多面板 | `../gmt_plot-plot/references/templates/README.md`（读整份） | `render_mode: template` + 最小 plan，照模板 CONFIG 抄 |
 | measure 报 G2/T1/T3/D1 等 | `../gmt_plot-verify/SKILL.md` 对应检查项 | 按缺陷的 `diff` 定位图层，改 plan 数值 |
 | finalize 缺件、找不到最终 PDF | 本文件阶段四点二 + `scripts/checkpoint.py` | 补产物；只有 `build/proto/*.pdf` 时先出 `build/out.pdf`，不要把调试框 promote 成交付物 |
-| GMT/PyGMT 参数报错 | Context7 或官方文档；仍不确定时查 `../gmt_plot-plot/references/pygmt-gotchas.md` | 查清楚再改，同一参数不要凭感觉连试 |
+| GMT/PyGMT 参数不确定或报错 | 先按 `references/help-lookup.md` 的离线阶梯：`gmt <module> -?` 落盘后按节读 → PyGMT `__doc__`；再查 `../gmt_plot-plot/references/pygmt-gotchas.md` | 一次查文档 + 一次最小验证；禁止参数矩阵；两次不成立就换路线或升级 |
 
 进入阶段三前至少 Read `../gmt_plot-plot/SKILL.md` 的分诊块：它是渲染器能力、
 斜轴/多面板路由的第一入口。路由后的第一动作是**回到渲染器或 plan**，不是继续手调探针。
@@ -58,14 +58,17 @@ description: >
    预算过半或 50 turns 仍未完整 → 冻结功能，只修 FAIL、内容错误和不可读文字。
 2. **两击规则**：同一个 GMT 选项/模块连续失败 2 次，停止手调；按 §0.1 查文档，
    或换结构化渲染器/模板/手写骨架。路由后最多再做 1 次定向重试。
-3. **审美三试**：同一个审美参数（色标位置、标题偏移、掩膜半径）连试 3 次仍不满意，
+3. **参数问题先查文档**：按 `references/help-lookup.md` 的阶梯（`gmt <module> -?`
+   落盘后读整节 → PyGMT `__doc__` → 技能参考）。一个问题最多 1 次查文档 +
+   1 次最小验证；**禁止用 3 组以上参数组合做矩阵式试探**，那视为违反两击规则。
+4. **审美三试**：同一个审美参数（色标位置、标题偏移、掩膜半径）连试 3 次仍不满意，
    保留当前版本，把残留写进 `visual_check.md`，继续交付。
-4. **调试产物纪律**：探针先转 PNG 看；`build/proto/*.pdf` 看完即删；
+5. **调试产物纪律**：探针先转 PNG 看；`build/proto/*.pdf` 看完即删；
    `build/out.pdf` 是唯一交付 PDF。`checkpoint.py --stage render` 会把
    “只有 proto PDF、没有 out.pdf”判 NOT READY。
-5. **不空图交付**：`color_layers > 0` 或声明了色标却没有 `grdimage`/`grdview` 时，
+6. **不空图交付**：`color_layers > 0` 或声明了色标却没有 `grdimage`/`grdview` 时，
    preflight R25 会 WARN；先把数据层画出来，再谈版式。
-6. **升级条件**：需求冲突、数据缺失/凭证、两击并路由后仍失败 → 停手问用户，
+7. **升级条件**：需求冲突、数据缺失/凭证、两击并路由后仍失败 → 停手问用户，
    带上“已试什么 / 查到什么 / 卡在哪”一起问。
 
 ## 全流程概览

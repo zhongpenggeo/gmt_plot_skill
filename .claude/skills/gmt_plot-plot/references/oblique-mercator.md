@@ -42,6 +42,33 @@ GMT 的 Hotine 斜 Mercator：
 - 中心经度用 0–360 还是 -180–180 必须和输入数据一致；案例 11 用
   `190E`，区域写成 `[160, 220, 20, 30]`，不要混用 `-170`。
 
+### 1.1 帮助里最容易漏掉的三句话
+
+`gmt psbasemap -?` 的 `-J` 段和 `-R` 段必须一起读（见
+`../../gmt_plot-pipeline/references/help-lookup.md`）：
+
+- **地理区域不要加 `+r`。** `-R160/220/20/30` 是经纬度框，GMT 会把它投影成
+  旋转四边形。`+r` 表示 `-R` 给的是**斜坐标平面上矩形的左下/右上角**，不是
+  经纬度；实测 `-R160/220/20/30+r` 报
+  `South is outside -90 to +90 degree range`。只有已经拿到投影平面坐标时才用
+  `+r`（例如渲染器的 `-R<x0>/<x1>/<y0>/<y1>`）。
+- **小写 `Oa` 强制北半球极点，大写 `OA` 不强制。** 帮助原文：
+  “Uppercase A|B|C removes enforcement of a northern hemisphere pole.”
+  南半球或跨赤道的斜投影优先试大写。
+- **`+v` 把斜赤道放到 y 轴**（默认 x 轴），只改朝向，不改变区域含义。
+
+最小验证（只回答“这个投影/区域能否成立”，不生成交付图）：
+
+```bash
+gmt psbasemap -R160/220/20/30 -JOa190/25.5/292/16c -Baf -P -Vd \
+    >/dev/null 2>build/proto/oa_check.log
+grep -E 'Map scale|WxH|ERROR' build/proto/oa_check.log
+# 实测：Map scale is 2084.91 km per cm，无 ERROR；输出是旋转图框。
+```
+
+要矩形图框时不要靠 `+r` 猜经纬度；按 §0 的做法用 `mapproject` 求投影包围盒，
+再用 `-R<x0>/<x1>/<y0>/<y1>` + `-JX` 绘制。
+
 ## 2. 两种落版方式
 
 ### A. 直接在地理坐标上画（省事，但图框是斜的）
