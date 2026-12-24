@@ -41,7 +41,7 @@ python test/run_all.py --only regional_relief --verbose
    故意把 `gap_cm` 改成 3.0 时 G6 FAIL 且缺陷带 acceptance id；
 10. 图例 `text_gap_cm` 过小时 T3 能报“文字压色块”；
 11. `categorical` 图层能审计 OGR/GMT、输出有色 `> -G` 分段；生成脚本含参数注释；
-12. 可选终审包是确定性的（PNG + 需求 + plan 摘要 + 缺陷 + JSON 契约），
+12. 可选独立复核包是确定性的（PNG + 需求 + plan 摘要 + 缺陷 + JSON 契约），
     `validate_review.py` 会归一化严重度/维度并**按 findings 重算 verdict**，
     缺字段的 JSON 被拒绝。
 
@@ -110,4 +110,5 @@ python3 test/check_examples.py --write
 14. 旧 preflight 把“图例 3–5cm”当硬 FAIL，用户要求 10.5cm 时 agent 只能交 `plan: null`；现在风格规则降为 WARN，只有“画不出来/违反契约”才 FAIL。
 15. OGR/GMT 的 `# @D` 属于前一个 `>` 环；按“下一个环的待定属性”解析会整体错位，把巨大的水体外环涂成上一个类别（案例 00 的日本海红块）。`ogr_gmt.py` + 契约测试把归属规则钉死。
 16. GMT 图例高度自适应，靠 `offset_cm` 堆叠两个图例永远对不准；`relations` + 运行时 `_stack_position` 改为量完下方 bbox 再放上方，measure G6 复核间隙。
-17. 终审如果只让模型自由发挥，输出无法进入下一轮；现在 `prepare_review.py` 固定上下文和 JSON schema，`validate_review.py` 归一化严重度/维度并按 findings 重算 verdict，反馈才能被 polish 消费。
+17. 独立复核如果只让模型自由发挥，输出无法进入下一轮；现在 `prepare_review.py` 固定上下文和 JSON schema，`validate_review.py` 归一化严重度/维度并按 findings 重算 verdict，反馈才能被 polish 消费。
+18. 案例 00 第三轮显示执行 Agent 本身就会反复读 `out.png`、裁局部放大并据此改图；再启动同模型、同上下文的复核 Agent 属于重复劳动。现在主流程要求必做 `visual_check.md`（Agent 自己看图），独立复核降为可选的 fresh context 旁路。

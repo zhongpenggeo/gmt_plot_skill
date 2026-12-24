@@ -169,7 +169,7 @@ def defects_summary(defects, path):
 
 def packet_text(request_text, plan, defects, defects_path, meta):
     lines = [
-        "# GMT 图件终审包（可选）",
+        "# GMT 图件独立复核包（可选）",
         "",
         f"生成时间：{meta['generated_at']}",
         "",

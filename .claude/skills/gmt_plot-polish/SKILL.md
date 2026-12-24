@@ -28,7 +28,9 @@ description: >
 1. **`defects.json`**：`gmt_plot:verify` 产出的几何缺陷，带 check id（G2/G3/G4…）与模块归属
 2. **用户直接建议**：对话中提出的修改意见
 3. **用户建议文件**：如 `review_user.md`，逐条处理
-4. **可选终审**：`build/review/review_findings.json`（`gmt_plot:compare` 归一化后的模型意见）
+4. **视觉自检**：`build/visual_check.md`（pipeline 阶段四点一，执行 Agent 自己看图后的
+   通过项/问题/证据/建议）。这是主流程的常规反馈来源，不需要额外模型调用。
+5. **可选独立复核**：`build/review/review_findings.json`（`gmt_plot:compare` 归一化后的模型意见）
    及其可读版 `review_model.md`。先按 `severity` 排队：fail > warn > info；
    `plan_path` 有值就落到该字段，没有就按 `dimension` 找位置。
    **模型意见是建议**：与用户需求冲突时以用户为准；改完仍要 preflight → render → measure。
@@ -57,11 +59,11 @@ description: >
 | 换数据/分辨率 | `layers[].data` |
 | 加/删元素 | `elements` 数组增删（anchor/offset_cm/size_cm 必填） |
 | 加海岸线/国界 | `layers` 里 `coast` 分支的参数 |
-| 终审 content/data：范围/数据/分类错误 | 先核对数据与 `categorical` 审计；再改 `layers[].data/cpt` |
-| 终审 annotation：标注缺失/含义不清 | 补 `elements[].text`、图例项、色标 `label` |
-| 终审 layout：可读性/拥挤/抢戏 | `anchor/offset_cm/size_cm`，或加 `relations` 声明相对位置 |
-| 终审 requirement：缺用户要求的元素 | 在 `elements/layers` 补元素，必要时加 `acceptance` |
-| 终审 technical：模糊/分辨率/裁切 | `figure.dpi`、`media`、`frame_cm`，或改输出格式 |
+| 独立复核 content/data：范围/数据/分类错误 | 先核对数据与 `categorical` 审计；再改 `layers[].data/cpt` |
+| 独立复核 annotation：标注缺失/含义不清 | 补 `elements[].text`、图例项、色标 `label` |
+| 独立复核 layout：可读性/拥挤/抢戏 | `anchor/offset_cm/size_cm`，或加 `relations` 声明相对位置 |
+| 独立复核 requirement：缺用户要求的元素 | 在 `elements/layers` 补元素，必要时加 `acceptance` |
+| 独立复核 technical：模糊/分辨率/裁切 | `figure.dpi`、`media`、`frame_cm`，或改输出格式 |
 
 **优先改 json，不改渲染器。** 单个图层/参数表达不了的需求，先用 plan 的 `raw` 图层
 （原样输出、不参与几何测量）；整张图表达不了时用
@@ -141,10 +143,11 @@ cp defects.json defects_v$v.json 2>/dev/null || true
 
 - 读 `defects.json`：FAIL 必改，WARN 视用户取舍
 - 记录用户建议；读用户指定的建议文件
-- 有终审时读 `build/review/review_findings.json`：fail 优先，warn 视性价比，
+- 读 `build/visual_check.md`（如果有）：视觉自检发现的问题即使 measure 0 FAIL 也要处理
+- 有独立复核时读 `build/review/review_findings.json`：fail 优先，warn 视性价比，
   info 只记录；先核对它是否与用户要求冲突
 - 先用 defects 的 `step`/`id` 定位到 plan 的具体字段（measure 已做归因）；
-  终审项按 `plan_path` / `dimension` 定位
+  独立复核项按 `plan_path` / `dimension` 定位
 
 ### 3. 制定修改清单
 
@@ -181,7 +184,8 @@ preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字�
 
 ### 反馈来源
 - defects.json: [FAIL N / WARN M]（上一轮）
-- 终审 review_findings.json: [fail N / warn M / info K]（如执行了终审）
+- visual_check.md: [通过项 / 问题摘要]（如执行了视觉自检）
+- 独立复核 review_findings.json: [fail N / warn M / info K]（如执行了独立复核）
 - 用户建议: [有/无 - 摘要]
 
 ### 修改内容

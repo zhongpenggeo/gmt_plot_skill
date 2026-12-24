@@ -22,13 +22,17 @@ relations, legend internals, font sizes, text overlap, text-over-data density). 
 ```
 User Input → [1. plan + preflight] → [2. download] → [3. plot (PyGMT)]
                                   → [4. verify (measure PDF)]
-                                  → [4.5 optional final review] → [5. polish]
+                                  → [4.1 visual self-check (required)]
+                                  → [5. polish]
                                              │ FAIL ↑              │
                                              └──── re-render ─────┘
+
+Optional side path: [independent review, fresh context] → feedback to polish
 ```
 
-`4.5` is off by default and only runs when the user asks for a final model review.
-It is advisory; the geometric gate is still 0 FAIL from `measure.py`.
+`4.1` uses the executing agent's own multimodal reading of `build/out.png`; it adds no
+model call. The optional independent review is off by default and only runs when the user
+asks for a separate audit. The geometric gate is still 0 FAIL from `measure.py`.
 
 | Skill | Purpose |
 |-------|---------|
@@ -38,7 +42,7 @@ It is advisory; the geometric gate is still 0 FAIL from `measure.py`.
 | `gmt_plot:plot` | PyGMT rendering via `render_figure.py`, per-module PDF snapshots |
 | `gmt_plot:verify` | PDF geometry measurement via `measure.py` → `defects.json` |
 | `gmt_plot:polish` | Feedback → edit `plan.json` → re-render → re-measure |
-| `gmt_plot:compare` | *Optional.* Multimodal final review (agent path; API fallback), off by default |
+| `gmt_plot:compare` | *Optional.* Independent review in a fresh context; not required by the main flow |
 
 ### Quick Start
 
@@ -114,6 +118,8 @@ are developer artifacts and are not required by any skill.
 | `build/preview/diff_NN_*.png` | plot | Only what module NN added (red) over the faded previous step |
 | `build/manifest.json` | plot | Step → layer/element mapping consumed by measure |
 | `defects.json` | verify | FAIL/WARN findings with check id and owner |
+| `build/visual_check.md` | verify | Executing agent's own visual check of `out.png` (content/readability/layout) |
+| `build/review/*` | optional | Independent-review packet, model JSON and normalised findings |
 
 ### How verification works (summary)
 
@@ -146,25 +152,31 @@ The PDF is treated as a structured document, not a picture:
 
 Full algorithm, tolerances and known limits: see the 中文 section **实现原理**.
 
-### Optional final review (off by default)
+### Visual self-check and optional independent review
 
-After `measure.py` reports 0 FAIL, a project may ask a multimodal model to look at the figure.
-This catches what geometry cannot: content semantics, requirement consistency, annotations and
-overall readability. It is advisory and never overrides a measured FAIL.
+The main flow does **not** delegate review to a separate model call. The executing agent is
+already multimodal: after `measure.py`, stage 4.1 requires it to open `build/out.png`, check the
+figure against `request.md`/`plan.json` (content, completeness, readability, layout, output),
+and write `build/visual_check.md`. A visual problem sends the figure to polish even when measure
+reports 0 FAIL. Case 00 round 3 is the evidence: all legend/pattern/water refinements came from
+the agent reading the PNG and zoomed crops, not from a separate reviewer.
 
-1. `prepare_review.py` renders the final PDF to `build/review/final.png` and writes
-   `review_packet.md` (user request + compact plan summary + measured defects + the exact
-   JSON contract). No network call.
-2. A multimodal agent reads `gmt_plot-compare/agents/final-review.md`, views `final.png`,
-   and writes `review_model.json` with `verdict`, six scores and a `findings` list
-   (`severity` fail/warn/info, `dimension`, `evidence`, `suggestion`, `plan_path`).
+`gmt_plot:compare` is therefore an **optional independent review**, not a required stage. Use it
+only when a fresh context is valuable (user asks for an independent audit, hand-off/sign-off, or
+the executing agent has no vision):
+
+1. `prepare_review.py` renders `build/review/final.png` and writes `review_packet.md`
+   (request + plan summary + measured defects + JSON contract). No network call.
+2. A separate multimodal agent reads `agents/final-review.md`, views `final.png`, and writes
+   `review_model.json` (`verdict`, six scores, `findings[]` with severity/dimension/evidence/
+   suggestion/plan_path).
 3. `validate_review.py` normalises the vocabulary, recomputes the verdict from the findings,
-   and writes `review_findings.json` for `gmt_plot:polish`.
+   and writes `review_findings.json` for polish.
 
 `fail` means "handle it or explicitly accept it", not "automatic delivery block". Turn findings
-into `plan.json` edits, then re-run preflight → render → measure. If no multimodal agent is
-available, the legacy API path (`compare_imag.py`, requires `requests`/`anthropic`/`dotenv` and
-`VISION_*` env vars) can review the same packet and returns a Markdown report.
+into `plan.json` edits, then re-run preflight → render → measure. If no agent is available, the
+legacy API path (`compare_imag.py`, requires `requests`/`anthropic`/`dotenv` and `VISION_*` env
+vars) can review the same packet and returns a Markdown report.
 
 ### Editing the generated script
 
@@ -222,13 +234,15 @@ dropped. For gaps:
 
 ```
 用户输入 → [1.计划 plan.json + preflight] → [2.下载数据] → [3.渲染 PyGMT]
-         → [4.校验 measure PDF] → [4.5 可选终审（多模态模型）] → [5.修饰 polish]
+         → [4.校验 measure PDF] → [4.1 视觉自检（必做）] → [5.修饰 polish]
                     │ FAIL ↑            │
                     └──── 重渲染 ←──────┘
+
+可选旁路：[独立复核（fresh context，仅用户要求）] → 反馈给 polish
 ```
 
-`4.5 终审` 默认关闭，只在用户明确要求时执行；它是建议性的，几何门禁仍是
-`measure.py` 的 0 FAIL。
+`4.1 视觉自检` 由执行 Agent 自己看 `build/out.png`，不额外调用模型；`4.5 独立复核`
+默认关闭，只在需要独立审计时执行。几何门禁仍是 `measure.py` 的 0 FAIL。
 
 | 技能 | 功能 |
 |------|------|
@@ -238,7 +252,7 @@ dropped. For gaps:
 | `gmt_plot:plot` | `render_figure.py` PyGMT 渲染 + 逐模块 PDF 快照 |
 | `gmt_plot:verify` | `measure.py` PDF 几何测量 → `defects.json` |
 | `gmt_plot:polish` | 反馈 → 改 `plan.json` → 重渲染 → 重测量 |
-| `gmt_plot:compare` | *可选终审*。多模态 Agent 审阅（API 路径为备选），默认关闭 |
+| `gmt_plot:compare` | *可选独立复核*。fresh context 审阅，不是主流程必需 |
 
 ### 快速开始
 
@@ -284,7 +298,7 @@ gmt_plot_skill/
 │   │   └── references/categorical-ogr-gmt.md
 │   ├── gmt_plot-verify/scripts/measure.py       # PDF → defects.json
 │   ├── gmt_plot-polish/agents/gmt-diagnose.md
-│   └── gmt_plot-compare/{scripts,agents}/  # 可选终审
+│   └── gmt_plot-compare/{scripts,agents}/  # 可选独立复核
 │       # prepare_review.py / validate_review.py / final-review.md
 ├── cases/                           # 仅开发期：必须能失败的回归用例
 ├── test/                            # 仅开发期：端到端场景 + 范例同步检查
@@ -314,6 +328,8 @@ gmt_plot_skill/
 | `build/preview/diff_NN_*.png` | plot | 上一步淡灰、本步新增墨迹标红，单层定位 |
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
+| `build/visual_check.md` | verify | 执行 Agent 自己看 `out.png` 后的视觉自检（内容/可读性/版式） |
+| `build/review/*` | 可选 | 独立复核的审查包、模型 JSON 与归一化反馈 |
 
 ### 手改生成的脚本
 
@@ -348,23 +364,29 @@ python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --check 
 - **不要改 workspace 里的 `render_figure.py`**：改动不回流主仓库、没有测试。只有 raw 用法
   反复出现时，才回主仓库给渲染器补正式分支和 measure 检查。
 
-### 可选终审（默认关闭）
+### 视觉自检与可选独立复核
 
-measure 报 0 FAIL 后，如果用户要求“让模型看一眼/终审”，可以补一层多模态审查，
-覆盖几何脚本看不到的内容：语义正确性、需求一致性、标注含义、整体可读性。
-终审是**建议性**的，不替代 measure，也不能把 FAIL 说成通过。
+主流程**不**把审查外包给一次额外的模型调用。执行 Agent 本身就有多模态能力：
+measure 之后，阶段 4.1 要求它打开 `build/out.png`，对照 `request.md` / `plan.json`
+检查内容、完整性、可读性、版式与输出，并把结论写到 `build/visual_check.md`。
+即使 measure 是 0 FAIL，视觉问题也要进入 polish。案例 00 第三轮就是证据：
+图例紧贴、花纹可辨、海域留白这些修正，都是 Agent 自己读 PNG 和局部放大图发现的，
+并没有另一个 reviewer 参与。
+
+因此 `gmt_plot:compare` 是**可选的独立复核**，不是主流程必需。只有这些情况才值得跑：
+用户要求独立审计/交付背书、多人协作需要留痕，或执行 Agent 没有视觉能力。
 
 1. `prepare_review.py` 把最终 PDF 渲染成 `build/review/final.png`，并生成
    `review_packet.md`（用户需求 + plan 摘要 + measure 缺陷 + JSON 输出契约）。
    这一步是确定性的，不联网、不调模型。
-2. 多模态 Agent 按 `gmt_plot-compare/agents/final-review.md` 看图，写
+2. 独立的上下文按 `gmt_plot-compare/agents/final-review.md` 看图，写
    `review_model.json`：`verdict`、六维评分、`findings[]`
    （`severity` fail/warn/info、`dimension`、`evidence`、`suggestion`、`plan_path`）。
 3. `validate_review.py` 校验结构、归一化严重度/维度、按 findings 重算 verdict，
    输出 `review_findings.json` 交给 `gmt_plot:polish`。
 
 `fail` 的含义是“处理它，或由用户明确接受”，不是自动阻断交付。处理方式仍是：
-把反馈转成 `plan.json` 修改 → preflight → render → measure。没有多模态 Agent 时，
+把反馈转成 `plan.json` 修改 → preflight → render → measure。没有 Agent 时，
 可用 `compare_imag.py` 的外部 API 路径审同一份 packet（需要额外依赖和 `VISION_*` 环境变量），
 它输出 Markdown，结论同样只是建议。
 
@@ -547,5 +569,6 @@ measure 用两个元素各自 step 的**矢量 bbox**（不含文本，避免页
   逐模块快照做缺陷归因；新增 `cases/` 与 `test/` 回归套件。文档同步改为 PyGMT 口径，
   `compare` 停用，`GMT_demo/` 仅作历史参考
 - v3：preflight 风格规则降为 WARN、新增 relations/acceptance 与 G6/T3；分类 OGR/GMT 图层；
-  重新引入**可选终审**（默认关闭）：`prepare_review.py` 生成审查包 → 多模态 Agent 看图 →
+  主流程增加**必做视觉自检**（执行 Agent 自己读 `build/out.png`）；
+  独立复核做成默认关闭的旁路：`prepare_review.py` 生成审查包 → 多模态 Agent 看图 →
   `validate_review.py` 归一化反馈 → polish，结论仅作建议

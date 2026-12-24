@@ -22,14 +22,16 @@ description: >
 ```
 用户需求 → [1.计划 plan.json + preflight] → [2.下载数据]
          → [3.渲染 render_figure.py] → [4.校验 measure.py]
-                                          │ 0 FAIL
-                                          ├─→ [4.5 终审（可选，多模态模型）]
-                                          ↓                        ↑
+                                          ↓ 0 FAIL
+                                    [4.1 视觉自检（必做）]
+                                          ↓
                                        [5.修饰 polish] ── 反馈 ────┘
+
+可选旁路：[独立复核（fresh context，仅用户要求）] → 反馈给 polish
 ```
 
-`4.5 终审` 默认关闭，只有用户明确要求时执行；它输出建议性反馈，不改变
-“0 FAIL 才交付”的几何门禁。
+`4.1 视觉自检` 由执行 Agent 自己看图，不额外调用模型；`4.5 独立复核` 默认关闭，
+只在用户明确要求独立审计时执行。两者都不改变“measure 0 FAIL 才交付”的几何门禁。
 
 > 第一次用这套流程，先读 `references/walkthrough-scs.md`：南海地形图的完整走查，
 > 每一步的命令、期望输出、常见 FAIL 与对应改法。
@@ -143,10 +145,35 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 
 **不要靠对 N 张累计 PDF 做心算定位**，也不要把生成脚本当第一修改现场（脚本用于核对参数或用户明确要手改时）。
 
-## 阶段四点五（可选）：模型终审
+## 阶段四点一：视觉自检（必做，执行 Agent 自己看图）
 
-**默认不跑。** 只有在用户明确说“让模型看一眼”“终审”“检查内容/审美”，
-或项目显式开启终审时执行。跑之前阶段四必须是 0 FAIL；终审不替代 measure。
+measure 只判几何，不判内容。0 FAIL 之后仍必须自己看一眼最终图；案例 00 第三轮
+的花纹可辨性、图例紧贴、海域留白等问题，都是在这一步看出来的，measure 并没有报 FAIL。
+
+1. 转 PNG（阶段三已转过可跳过）：
+   ```bash
+   pdftoppm -png -r 150 -singlefile build/out.pdf build/out
+   ```
+2. 用 Read 打开 `build/out.png`；需要定位“哪一层画坏了”时，再看
+   `build/preview/contact.png` 和对应的 `diff_NN_<id>.png`；看不清就裁局部放大。
+3. 对照 `request.md` / `plan.json` 逐项检查：
+   - **内容**：范围、数据、分类和色标范围是否符合需求；
+   - **完整性**：标题、图例、色标、比例尺、指北针、插图、多面板是否齐全；
+   - **可读性**：图例文字是否压色块、标注是否被遮挡、纹理是否可辨；
+   - **版式**：图例是否压住关键数据、留白是否失衡、边框/刻度是否正确；
+   - **输出**：页面是否裁边、分辨率是否够、PDF 是否可打开。
+4. 把结论写到 `build/visual_check.md`：通过项、问题、证据（图面位置）、建议。
+   发现问题 → **即使 measure 是 0 FAIL 也进入阶段五**。
+5. 这一步不是额外模型调用：执行 Agent 本身就有多模态能力。不要为了“自检”再启动
+   一个独立 review Agent；只有用户要求独立复核时才走阶段四点五。
+
+## 阶段四点五（可选）：独立复核
+
+**正常流程不需要。** 主流程已有 4.1 视觉自检；这里只在以下情况使用：
+
+- 用户明确要求“换个模型/独立审一遍/独立复核（终审）”；
+- 交付背书、多人协作，需要一份独立于执行上下文的报告；
+- 执行 Agent 没有多模态能力（例如纯文本 harness）。
 
 调用 `gmt_plot:compare`：
 
@@ -160,7 +187,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 2. 让多模态 Agent 按 `${CLAUDE_SKILL_DIR}/../gmt_plot-compare/agents/final-review.md`
    看图并写 `build/review/review_model.json`：
    ```
-   Agent(description: "GMT 终审", subagent_type: "general-purpose",
+   Agent(description: "GMT 独立复核", subagent_type: "general-purpose",
          prompt: "读取 <compare>/agents/final-review.md 并按其流程执行。
          packet=build/review/review_packet.md, image=build/review/final.png,
          review_json=build/review/review_model.json")
@@ -171,16 +198,16 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
        build/review/review_model.json --out build/review/review_findings.json
    ```
 
-终审反馈怎么处理：
+复核反馈怎么处理：
 
 - `fail`：优先改，或由用户明确接受；`warn`：视性价比处理；`info`：只记录。
 - 有要改的项 → 交给阶段五 polish，按 `dimension` / `plan_path` 转成 plan 修改，
   然后**重跑阶段三、四**；改完仍须 0 FAIL。
 - 模型意见与用户需求冲突时，以用户为准，把冲突摆给用户裁决。
-- 没有可用的多模态 Agent 时，可跳过并在交付说明写“终审未执行”；
+- 没有多模态 Agent 时，可跳过并在交付说明写“独立复核未执行”；
   配置了视觉 API 的项目可用 `gmt_plot:compare` 的备选路径，但结论同样只是建议。
 
-**终审是建议性门，不是硬门**：它不改变 plan.json 的几何契约，也不能把
+**独立复核是建议性旁路，不是硬门**：它不改变 plan.json 的几何契约，也不能把
 measure 的 FAIL 说成通过。
 
 ## 阶段五：修饰
@@ -189,16 +216,16 @@ measure 的 FAIL 说成通过。
 重跑阶段三、四，直到 0 FAIL 或用户接受剩余 WARN。每轮先看 `defects.json` 指向的
 `preview/diff_NN_<id>.png`，确认改动只影响目标图层。
 
-这是半自动流程：几何与密度由 measure 自动判定；内容是否正确、风格是否合适，
-默认由用户看图决定。可选的终审（阶段四点五）会补一层模型审查，但结论是建议，
+这是半自动流程：几何与密度由 measure 自动判定；内容与整体观感由阶段四点一的
+视觉自检（执行 Agent 自己看图）把关；独立的阶段四点五只是可选的第二意见，
 最终取舍仍在用户。
 
 ## 重要原则
 
 1. **阶段之间让用户确认**：计划确认后才下载，数据核对后才渲染，校验报告给用户看
-2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`build/preview/`、`defects.json`；
-   跑了终审时还有 `build/review/`（`final.png`、`review_packet.md`、`review_model.json`、
-   `review_findings.json`）。不保留 PS——审查读 PDF/PNG
+2. **保存中间产物**：`plan.json`、`plan.md`、`build/out.pdf`、`build/manifest.json`、`build/steps/`、`build/preview/`、`defects.json`、
+   `build/visual_check.md`；跑了独立复核时还有 `build/review/`（`final.png`、`review_packet.md`、
+   `review_model.json`、`review_findings.json`）。不保留 PS——审查读 PDF/PNG
 3. **安全性优先**：互联网下载和本地搜索必须获用户同意
 4. **文档查询**：不确定模块参数时查文档，而不是猜
 5. **错误处理**：PyGMT 异常里有底层 GMT 的 ERROR 行，读它；最多重试 2 次再升级给用户

@@ -41,8 +41,9 @@ measure 只跑与 plan 无关的检查：G1 页面、T1 字号、T2 重叠。
 - 输出 `defects.json`：每条带 `element_id / rule / expected / observed`，模块级缺陷还带
   `step`（`steps/NN_<id>.pdf`）和 `diff`（`preview/diff_NN_<id>.png`），路径相对 `build/`
 - 只读 `crop=False` 的 PDF。**不要读 PNG/JPG 做测量**，也不要把 PS 文本喂给模型
-- 边界：measure 只判几何/字号/重叠/密度，**不判内容语义与审美**。需要模型看整体时，
-  走可选的 `gmt_plot:compare` 终审（默认关闭）；它的结论是建议，不改写 measure 的 FAIL
+- 边界：measure 只判几何/字号/重叠/密度，**不判内容语义与审美**。这由 pipeline
+  阶段四点一的视觉自检覆盖（执行 Agent 自己读 `build/out.png`）；
+  `gmt_plot:compare` 的独立复核是可选旁路（默认关闭），结论是建议，不改写 measure 的 FAIL
 
 `defects.json` 非空时不要凭感觉改代码——先打开 `element` 对应的 `diff` 图，红色就是该模块
 这一步新画的内容；整体演进看 `build/preview/contact.png`。
@@ -59,7 +60,7 @@ measure 只跑与 plan 无关的检查：G1 页面、T1 字号、T2 重叠。
 **测量而不是识别**。PNG 上的"找色标"永远有误检；PDF 里元素本来就是结构化的——
 文字有 bbox 和字号，矢量有路径，位图有位置。配上渲染器的逐步快照，还能知道每样东西是哪一层画的。
 因此本技能只把 PDF 当数据源，不再走图像识别路线。模型看图不再作为校验主路径：
-只在用户要求时走可选的 `gmt_plot:compare` 终审，且结论只作建议。
+只在用户要求时走可选的 `gmt_plot:compare` 独立复核（终审），且结论只作建议。
 
 ## 前提条件
 
