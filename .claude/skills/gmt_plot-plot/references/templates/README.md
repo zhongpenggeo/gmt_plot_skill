@@ -116,3 +116,21 @@ python3 .../gmt_plot-pipeline/scripts/finalize.py --workdir . --rerun
 
 版面/色标/文字的实测坑位见 `../pygmt-gotchas.md`；斜 Mercator 见
 `../oblique-mercator.md`；描边地名见 `../outlined-labels.md`。
+
+## 投影示例
+
+投影选择规则（范围/纬度 → 投影族，含已实测的 `projection` 字符串）见
+`../../../gmt_plot-plan/references/projection-guide.md`。需要官方可运行示例时，
+按投影族查 PyGMT 的 32 个投影页 <https://www.pygmt.org/latest/projections/>：
+
+| 投影族 | PyGMT 示例 | 本项目写法（plan 的 `map.projection`） |
+|---|---|---|
+| 全球折中 | Robinson / Winkel Tripel / Mollweide | `N12c` / `R180/12c` / `W12c` |
+| 等面积圆锥 | Albers | `B105/25/25/47/12c` |
+| 等角圆锥 | Lambert Conformal | `L105/25/20/50/12c` |
+| 方位 | Orthographic / Stereographic | `G105/25/12c` / `S0/90/12c` |
+| 横轴 / UTM | Transverse Mercator / UTM | `T137/12c` / `U54/12c` |
+| 斜轴 | Oblique Mercator | `Oa65/15/45/12c` |
+
+这些字符串都在 GMT 6.7.0 + PyGMT 0.19 上渲染过；复制到模板时同时改
+`REGION` 与 `FRAME_W/H`，measure 会按图框尺寸核对。

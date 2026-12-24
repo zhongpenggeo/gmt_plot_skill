@@ -147,7 +147,16 @@ def main():
     print(f"plan examples: {'PASS' if code == 0 else 'FAIL'}  ({line})")
     if code != 0 and args.verbose:
         print(out)
-    return 0 if (not bad and code == 0 and code2 == 0) else 1
+
+    # Design priors (R21-R23): projection / CPT / log-axis decision tables.
+    code3, out3 = run([sys.executable, str(HERE / "check_prior.py")], HERE)
+    last3 = out3.strip().splitlines()[-1] if out3.strip() else "FAIL check failed"
+    if last3.startswith("priors: "):
+        last3 = last3[len("priors: "):]
+    print(f"priors:        {last3}")
+    if code3 != 0 and args.verbose:
+        print(out3)
+    return 0 if (not bad and code == 0 and code2 == 0 and code3 == 0) else 1
 
 
 if __name__ == "__main__":

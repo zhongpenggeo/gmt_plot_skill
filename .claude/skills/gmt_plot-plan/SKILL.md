@@ -74,8 +74,13 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/extract_style.py <style_image> --output STYL
    先读 `references/plan-examples/README.md` 的索引，挑同类图件抄结构。
 2. **字段定义**：`references/plan.example.json`（完整的字段清单），
    `references/layout-guide.md`（区域/投影/空白区速查与组件位置公式）
-3. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
-4. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
+3. **先验决策表**（选投影/色标/坐标轴时必看，都是实测过的表）：
+   - `references/projection-guide.md`：范围/纬度 → 投影族与具体 `projection` 字符串，
+     含常见区域（全球、东亚、中国、南海、青藏、极区、斜向海岭）的已渲染示例
+   - `references/cpt-guide.md`：场景 → CPT 名，发散/循环/分类三类色标规则
+   - `references/xy-axes-guide.md`：频谱/时间序列的对数轴判断、保方差画法、`-JX..l` 语法
+4. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
+5. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
 
 > 注意：网上能搜到的 GMT 脚本绝大多数是 **Bash** 写法，而本流水线落笔是 PyGMT + plan.json。
 > 参考脚本只作**技法参考**（模块组合、参数取值、色标用法），不要直接沿用其 bash 写法或位置字符串；
@@ -199,13 +204,15 @@ EOF
 
 选择合适的 CPT 色标：
 
-1. **优先使用风格参考**：如果执行了第零步且 `STYLE.md` 中有 CPT 建议，优先匹配/使用推荐的色标
-2. **参考网络博客**：参考第二步中博客使用的色标方案
-3. 参考 `../gmt_plot-pipeline/references/gmt-resources.md` 中的常用 CPT 列表
-4. 地形图: `geo`, `topo`, `globe`, `relief`
-5. 重力/磁异常: 双极色标如 `polar`, `haxby`
-6. 地震: `seis`
-7. 自定义色标可使用 `gmt makecpt` 生成（如有风格参考中的关键颜色值，据此生成）
+1. **先查 `references/cpt-guide.md`**：场景 → CPT 表 + 三类色标规则（发散对称于 0、
+   循环只用于相位、分类不插值），并给出 plan 里 `cmap`/`cpt` 的写法
+2. **优先使用风格参考**：如果执行了第零步且 `STYLE.md` 中有 CPT 建议，优先匹配/使用推荐的色标
+3. **参考网络博客**：参考第二步中博客使用的色标方案
+4. 地形图: `geo`, `topo`, `globe`, `relief`；海底: `gebco`, `ibcso`, `bathy`
+5. 重力/磁异常等双极量: `seis`, `polar`（必须 `range=[-a, a, step]` 对称于 0）
+6. 地震/速度: `seis`
+7. 自定义色标可使用 `pygmt.makecpt` 生成（plan 里写 `{"base": ..., "range": [...]}` 即可，
+   渲染器会落成 CPT 文件；如有风格参考中的关键颜色值，据此生成）
 
 ### 第六步：图件内容分析与组件需求判断
 
@@ -305,7 +312,10 @@ EOF
     不要把 `"A4"` 当默认值；只有用户明确要求固定纸张时才写 `"A4"`/`"letter"`，渲染器会把内容居中
   - 图上文字用中文时，必须同时写 `"cjk_ready": true` 和 `"cjk_font": "<字体族>"`；
     否则 preflight R16 直接 FAIL（GMT 6.7 需要额外的字体/编码配置，见 plot 技能）
-- `map`：`region`、`projection`、**`frame_cm`（主图框宽高，二维图必须显式声明）**、`span_km`、`oblique`、`color_layers`
+- `map`：`region`、`projection`、**`frame_cm`（主图框宽高，二维图必须显式声明）**、`span_km`、`oblique`、`color_layers`、`projection_note`
+  - 选投影先查 `references/projection-guide.md`（范围/纬度 → 投影族）；`oblique: true` 必须配 `-JO`
+  - `projection_note`（可选字符串）用于声明**有意偏离**决策表的理由（期刊惯例、区域官方投影）；
+    写了它，preflight R21 的投影提醒不再报（`projection` 解析失败仍 FAIL）
   - 3D 透视视图用 `perspective: [方位角, 仰角]` 代替 `frame_cm`（坐标轴不是矩形，measure 会跳过
     矩形核对）；不要同时把 2D 图框尺寸硬塞给 3D
 - `layout`：`grid`（如 4×4）、`blank_cells`（声明为空白的格子）、
@@ -508,7 +518,10 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json
   layers 或 elements；handwritten/template 要有合法 `map.frame_cm`（3D 用 `map.perspective`），
   且 layers/elements/`layout.grid`/`layout.panels`/acceptance 至少一项。空计划、只有说明文字的
   计划、未知顶层字段都会在这里暴露；`layout.panels` 的 rows/cols/gap_cm 也在这里校验。
-- 规则 R1–R20 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检、raw 图层提示、relations/acceptance 契约、计划契约。
+- 规则 R1–R23 的定义见脚本 docstring，阈值来自 `references/layout-guide.md`：色标长度/厚度/净距、图例尺寸、四角互斥、比例尺长度与取整、指北针尺寸、插图面积、贴框裕度、字号与画幅比、字号层级、符号尺寸与覆盖率、空白格占用、CPT 语义、页面策略、中文预检、raw 图层提示、relations/acceptance 契约、计划契约。
+  R21–R23 是先验提醒而不是契约：投影与 range 的搭配（`projection-guide.md`）、发散色标对称
+  （`cpt-guide.md`）、对数轴下界（`xy-axes-guide.md`）；**有意偏离就在 plan 里写理由**
+  （`map.projection_note` 或 CPT spec 的 `note`），不要为了消 WARN 改掉用户要的版式。
 - 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标压框""元素重叠""字号与画幅不协调""relation 写反"。
 
 ## 重要提示

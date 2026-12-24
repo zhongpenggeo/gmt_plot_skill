@@ -56,6 +56,9 @@ GMT 内置很多 CPT：
 - `haxby`: Haxby 海洋色标
 - `no_green`: 无绿色彩
 
+> 场景 → CPT 的推荐表和发散/循环/分类三类规则见 plan 技能的
+> `../gmt_plot-plan/references/cpt-guide.md`；`rainbow`/`jet` 不建议作为定量场的默认色标。
+
 查看所有内置 CPT：`gmt makecpt -C` 后 Tab 补全，或 `gmt --show-datadir`/`ls $(gmt --show-sharedir)/cpt`。
 
 **在 plan.json 里写 CPT**：

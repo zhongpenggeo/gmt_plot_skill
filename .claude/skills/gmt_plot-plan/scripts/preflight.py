@@ -80,6 +80,13 @@ Severity policy（这是契约检查器，不是美术指导）
       计划；layout.panels 的 rows/cols/gap_cm 也在这里校验；
       未知元素类型、非法 element.panel/shared、空 legend items、合并地名摘要、
       panel_label 缺 text/offset_cm 或锚点非法 WARN；未知顶层字段 WARN（--strict 升级）
+  R21 投影与范围的先验规则（全球/半球/极区/高纬/斜向）；全部 WARN，
+      只有 projection 解析不出投影代码才 FAIL；map.projection_note 可豁免
+      （规则与来源见 references/projection-guide.md）
+  R22 发散色标（seis/polar）的 range 应跨 0 且近似对称       [WARN]
+      spec 里写 note 可豁免（规则见 references/cpt-guide.md）
+  R23 对数轴（-JX..l）要求对应 region 下界 > 0              [WARN]
+      （判断条件见 references/xy-axes-guide.md）
 """
 import argparse
 import json
@@ -537,6 +544,222 @@ def check_plan_contract(plan, fig, m, layout, els):
     return r
 
 
+# ---- R21-R23: design priors ----------------------------------------------
+# These encode "which projection/CPT/axis suits this range", not a physical
+# contract: every message is a WARN and can be waived by explaining the
+# choice in plan.map.projection_note.  The tables behind them live in
+# references/projection-guide.md, cpt-guide.md and xy-axes-guide.md, and each
+# recommended projection there was rendered with GMT 6.7 before being listed.
+PROJ_LABEL = {
+    "A": "Lambert 方位等面积", "B": "Albers 等面积圆锥", "C": "Cassini",
+    "D": "等距圆锥", "E": "方位等距", "F": "球心", "G": "正交/一般透视",
+    "H": "Hammer", "I": "正弦", "J": "Miller", "K": "Eckert",
+    "L": "Lambert 等角圆锥", "M": "Mercator", "N": "Robinson",
+    "O": "斜轴 Mercator", "P": "极坐标(theta-r)", "Q": "等距圆柱",
+    "R": "Winkel Tripel", "S": "立体", "T": "横轴 Mercator", "U": "UTM",
+    "V": "van der Grinten", "W": "Mollweide", "X": "笛卡尔",
+    "Y": "圆柱等面积", "Poly": "多圆锥", "Cylstere": "圆柱立体",
+}
+# Families whose distortion is unacceptable at continental/global scale.
+CYL_BAD = {"M", "C", "Q", "Y", "T", "U"}
+AZIMUTHAL = {"A", "E", "G", "S", "P"}
+HIGH_LAT_BAD = {"M", "Q", "Y"}
+DIVERGING_CPTS = {"seis", "polar", "vik", "roma", "broc", "cork", "bam"}
+
+
+def projection_code(projection):
+    """Leading GMT -J code, normalised to one token ('N', 'K', 'Poly', ...).
+
+    Accepts the plan form without '-J' ('N12c', 'Oa105/25/45/12c') and the
+    command form ('-JM12c').  Returns '' when no alphabetic code is present.
+    """
+    s = str(projection or "").strip()
+    if s.startswith("-J"):
+        s = s[2:]
+    match = re.match(r"[A-Za-z_]+", s)
+    if not match:
+        return ""
+    token = match.group(0)
+    if token.lower().startswith("poly"):
+        return "Poly"
+    if token.lower().startswith("cyl"):
+        return "Cylstere"
+    return token[0].upper()
+
+
+def region_bounds(m):
+    """(lon0, lon1, lat0, lat1) from map.region, or None when not numeric."""
+    reg = m.get("region")
+    if isinstance(reg, str):
+        reg = re.split(r"[/,]", reg)
+    if not isinstance(reg, (list, tuple)) or len(reg) < 4:
+        return None
+    try:
+        vals = [float(v) for v in reg[:4]]
+    except (TypeError, ValueError):
+        return None
+    return tuple(vals)
+
+
+def lon_span_deg(lon0, lon1):
+    span = lon1 - lon0
+    if span < 0:                     # crosses the dateline, e.g. 170/-170
+        span += 360.0
+    return span
+
+
+def check_projection_prior(m, r):
+    """R21: projection family vs region size/latitude.  WARN-only."""
+    if m.get("perspective") or m.get("three_d"):
+        return
+    projection = m.get("projection")
+    if projection is None:
+        return
+    code = projection_code(projection)
+    if not code:
+        r.add("FAIL", "R21", None,
+              f"map.projection={projection!r} 解析不出 GMT 投影代码",
+              "如 'N12c'（Robinson）、'L105/25/20/50/12c'（Lambert）", projection)
+        return
+    if code in ("X", "P"):           # cartesian / theta-radius: no geography
+        return
+    if m.get("projection_note"):
+        return
+    bounds = region_bounds(m)
+    if bounds is None:
+        return
+    lon0, lon1, lat0, lat1 = bounds
+    span = lon_span_deg(lon0, lon1)
+    is_global = span >= 330.0
+    is_hemi = 170.0 <= span < 330.0
+    is_polar = (lat0 >= 60.0 or lat1 <= -60.0) and span >= 300.0
+    high_lat = max(abs(lat0), abs(lat1)) > 70.0
+    name = PROJ_LABEL.get(code, code)
+
+    if is_polar and code not in AZIMUTHAL:
+        r.add("WARN", "R21", None,
+              f"极区范围用 {name}(-J{code})，不适合绕极覆盖",
+              "极区首选 -JS（极射赤平）/ -JG（正交）/ -JE（方位等距）",
+              f"lat {lat0:g}..{lat1:g}")
+    elif is_global and code in CYL_BAD:
+        r.add("WARN", "R21", None,
+              f"全球范围用 {name}(-J{code})，高纬面积/形状变形急剧",
+              "全球专题首选 -JN/-JW/-JR（Robinson/Mollweide/Winkel Tripel）",
+              f"经度跨度 {span:.0f}°")
+    elif is_hemi and code in CYL_BAD:
+        r.add("WARN", "R21", None,
+              f"半球范围用 {name}(-J{code})，边缘变形大",
+              "半球优先方位投影 -JE/-JS/-JG，或 -JN/-JW",
+              f"经度跨度 {span:.0f}°")
+    elif high_lat and code in HIGH_LAT_BAD:
+        r.add("WARN", "R21", None,
+              f"|lat|>70° 用 {name}(-J{code})，纵向拉伸急剧",
+              "改用 -JQ/-JY，或高纬用 -JS/-JE",
+              f"lat {lat0:g}..{lat1:g}")
+
+    if m.get("oblique") and code != "O":
+        r.add("WARN", "R21", None,
+              "map.oblique 已声明，但 projection 不是斜轴 Mercator",
+              "斜向构造带用 -JO（如 'Oa105/25/45/12c'）", projection)
+
+
+def _cpt_spec(spec):
+    """(base name, range, note) for a CPT spec written as str or dict.
+
+    ``note`` is the author's waiver: a one-sided range on a diverging CPT can
+    be deliberate (e.g. seis for 0-700 km depth), and saying why in the spec
+    keeps the R22 advice from firing.
+    """
+    if isinstance(spec, dict):
+        base, rng, note = spec.get("base"), spec.get("range"), spec.get("note")
+    else:
+        base, rng, note = spec, None, None
+    if not isinstance(base, str):
+        return None, None, note
+    return base.split("/")[-1].lower(), rng, note
+
+
+def check_cpt_prior(plan, els, r):
+    """R22: a diverging CPT must be centred on 0.  WARN-only."""
+    specs = []
+    for layer in plan.get("layers") or []:
+        if not isinstance(layer, dict):
+            continue
+        for key in ("cmap", "cpt"):
+            if layer.get(key) is not None:
+                specs.append((layer.get("id"), layer.get(key)))
+    for el in els:
+        if el.get("type") == "colorbar" and el.get("cpt") is not None:
+            specs.append((el.get("id"), el.get("cpt")))
+    seen = set()
+    for eid, spec in specs:
+        base, rng, note = _cpt_spec(spec)
+        if base not in DIVERGING_CPTS or note:
+            continue
+        if not isinstance(rng, (list, tuple)) or len(rng) < 2:
+            continue
+        try:
+            lo, hi = float(rng[0]), float(rng[1])
+        except (TypeError, ValueError):
+            continue
+        key = (base, lo, hi)
+        if key in seen:
+            continue
+        seen.add(key)
+        span = hi - lo
+        if span <= 0:
+            r.add("WARN", "R22", eid,
+                  f"{base} 的 range=[{lo:g}, {hi:g}] 不是递增区间",
+                  "range=[min, max, step]，min < max", list(rng))
+        elif lo >= 0 or hi <= 0:
+            lim = max(abs(lo), abs(hi))
+            r.add("WARN", "R22", eid,
+                  f"{base} 是发散色标，但 range=[{lo:g}, {hi:g}] 不跨 0",
+                  f"以 0 为中心，如 [{-lim:g}, {lim:g}]", list(rng))
+        elif abs(abs(lo) - abs(hi)) > 0.25 * span:
+            r.add("WARN", "R22", eid,
+                  f"{base} 是发散色标，但 range 中心偏离 0 "
+                  f"（|{lo:g}| vs |{hi:g}|）",
+                  "两端绝对值近似相等，中心才是 0", list(rng))
+
+
+def xy_log_axes(projection):
+    """(log_x, log_y) from an -JX spec such as 'X10cl/6c' or 'X5c/3.6cl'."""
+    parts = str(projection or "").split("/")
+    if not parts or not parts[0].upper().startswith("X"):
+        return False, False
+
+    def is_log(part):
+        # 'X10cl' / '6cl': the unit letter is followed by the axis modifier.
+        return "l" in re.findall(r"[a-z]", part)
+
+    return is_log(parts[0]), len(parts) > 1 and is_log(parts[1])
+
+
+def check_axes_prior(m, r):
+    """R23: a log axis cannot start at 0 or below.  WARN-only."""
+    if m.get("perspective") or m.get("three_d"):
+        return
+    projection = m.get("projection")
+    if not projection:
+        return
+    log_x, log_y = xy_log_axes(projection)
+    if not (log_x or log_y):
+        return
+    bounds = region_bounds(m)
+    if bounds is None:
+        return
+    x0, _x1, y0, _y1 = bounds
+    if log_x and x0 <= 0:
+        r.add("WARN", "R23", None,
+              f"X 轴为对数（{projection}），但 region 下界 {x0:g} <= 0",
+              "对数轴下界必须 > 0（含 0 的数据先平移并注明）", x0)
+    if log_y and y0 <= 0:
+        r.add("WARN", "R23", None,
+              f"Y 轴为对数（{projection}），但 region 下界 {y0:g} <= 0",
+              "对数轴下界必须 > 0（含 0 的数据先平移并注明）", y0)
+
+
 def run(plan):
     r = Report()
     # A malformed container should be one clear FAIL, not a traceback: the
@@ -848,6 +1071,11 @@ def run(plan):
     # ---- R7 oblique projection ------------------------------------------
     if m.get("oblique") and not any(e.get("type") == "northarrow" for e in els):
         r.add("FAIL", "R7", None, "斜轴/极射投影必须有指北针", "northarrow.on = true", None)
+
+    # ---- R21 projection / R22 CPT / R23 log axes -------------------------
+    check_projection_prior(m, r)
+    check_cpt_prior(plan, els, r)
+    check_axes_prior(m, r)
 
     # ---- R13 occupancy ---------------------------------------------------
     grid = layout.get("grid") or []

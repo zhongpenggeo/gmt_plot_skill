@@ -311,6 +311,9 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 - `references/oblique-mercator.md`
 - `references/outlined-labels.md`
 
+**选什么**（投影/CPT/坐标轴）不是本技能的职责，先看 plan 技能的实测决策表：
+`../gmt_plot-plan/references/projection-guide.md`、`cpt-guide.md`、`xy-axes-guide.md`。
+
 用法：复制到 `build/gmt_plot_hand.py`，改顶部 CONFIG。流程仍要求
 `plan.json`（`render_mode: "template"`），但模板运行时**不读**它：CONFIG 里的页面、
 图框、视角、面板行列/间距必须与 plan 对齐；产出相同的 `steps/`、`manifest.json`、

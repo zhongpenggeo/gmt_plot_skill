@@ -59,7 +59,15 @@ python test/run_all.py --only regional_relief --verbose
     “仅手写/模板支持”，脚本生成 `fig.text(position=..., offset=...)`，
     measure G4 用文字角点核对 anchor+offset，偏移改错即 FAIL。
 
-`run_all.py` 最后会自动调用它。
+`check_prior.py` 守住设计先验（preflight R21–R23，全部可豁免/WARN）：
+
+- 违规与正常用例：全球/半球/极区/高纬用错投影、声明 `oblique` 却没用 `-JO`、
+  `projection_note` 豁免生效、投影字符串解析失败（唯一的 FAIL）、发散色标 `range`
+  不跨 0 或中心偏离（spec 的 `note` 可豁免）、对数轴 region 下界 ≤ 0；
+- `references/projection-guide.md` 的 13 个“常见区域”推荐投影必须各自通过规则——
+  改指南或改规则导致两者不一致时测试失败，保证先验表和 preflight 同步。
+
+`run_all.py` 最后会自动调用它们。
 
 ## 目录约定
 

@@ -52,7 +52,8 @@
           0,
           700,
           100
-        ]
+        ],
+        "note": "depth uses the blue-white-red scale by convention; 0 km is an end colour"
       },
       "label": "Depth (km)",
       "frame": "af+lDepth (km)",
