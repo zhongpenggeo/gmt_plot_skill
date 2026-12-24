@@ -317,27 +317,26 @@ def check_raw_and_lint():
 
 
 def check_handwritten():
-    """Skeleton needs a plan; that plan is registered and fully measured."""
+    """Skeleton is a standalone deliverable; the plan is design provenance."""
     errs = []
     with tempfile.TemporaryDirectory() as td:
         build = pathlib.Path(td) / "build"
         build.mkdir()
         shutil.copy2(SKELETON, build / "gmt_plot_hand.py")
 
-        # Without plan.json the skeleton must stop before drawing.
-        r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
-        if r.returncode == 0:
-            errs.append("skeleton rendered without plan.json")
-
-        (pathlib.Path(td) / "plan.json").write_text(json.dumps(minimal_plan()))
+        # Deliverable rule: the script must render with plan.json absent.
         r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
         if r.returncode != 0:
-            return [f"skeleton failed: {r.stderr[-300:]}"], "skeleton"
+            return [f"skeleton is not standalone: {r.stderr[-300:]}"], "skeleton"
+        if not (build / "out.pdf").exists():
+            errs.append("skeleton did not write out.pdf without a plan")
 
         manifest = json.loads((build / "manifest.json").read_text())
         if not manifest.get("plan"):
-            errs.append("skeleton manifest.plan is null")
+            errs.append("skeleton manifest.plan is null (provenance lost)")
 
+        # The plan is still the measurement contract; write it after rendering.
+        (pathlib.Path(td) / "plan.json").write_text(json.dumps(minimal_plan()))
         r = run([sys.executable, str(MEASURE),
                  "--manifest", "build/manifest.json",
                  "--out", "build/defects.json"], td)
@@ -347,7 +346,7 @@ def check_handwritten():
             d = json.loads((build / "defects.json").read_text())
             if d["fail"]:
                 errs.append(f"skeleton has FAIL defects: {d['defects']}")
-    return errs, "skeleton + plan"
+    return errs, "standalone skeleton + plan"
 
 
 def check_quad_frame():
@@ -688,10 +687,25 @@ def check_templates():
     """Every advanced template renders its fixture and passes measure."""
     errs = []
     for path in sorted(TEMPLATES.glob("*.py")):
+        text = path.read_text()
         try:
-            compile(path.read_text(), str(path), "exec")
+            compile(text, str(path), "exec")
         except SyntaxError as exc:
             errs.append(f"{path.name}: {exc}")
+        if "PLAN.read_text" in text or "json.loads(PLAN" in text:
+            errs.append(f"{path.name}: template reads plan.json at runtime")
+
+    # Deliverable smoke test: one template must render with no plan.json.
+    with tempfile.TemporaryDirectory() as td:
+        build = pathlib.Path(td) / "build"
+        build.mkdir()
+        (pathlib.Path(td) / "bars.txt").write_text(
+            "1 1 3 0.5\n2 2 5 0.5\n3 1 4 0.5\n")
+        shutil.copy2(TEMPLATES / "template_3d_bars.py",
+                     build / "gmt_plot_hand.py")
+        r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
+        if r.returncode != 0 or not (build / "out.pdf").exists():
+            errs.append(f"template is not standalone: {r.stderr[-300:]}")
 
     page3d = [16.0, 10.5]
     acceptance = [{"id": "A1", "text": "viewpoint readable",
@@ -737,6 +751,7 @@ def check_templates():
         }
 
         def edit(text):
+            text = text.replace("REGION = None", "REGION = [0, 1, 0, 1, 0, 250]")
             text = text.replace('DRAPE = None', 'DRAPE = "drape.nc"')
             return text.replace("SHADING = True", "SHADING = False")
 
@@ -770,7 +785,11 @@ def check_templates():
                      '    {"region": [0, 1, 0, 1], "title": "(a)"},\n'
                      '    {"region": [0, 1, 0, 1], "title": "(b)"},\n'
                      ']')
-            return text[:start] + block + text[end:]
+            text = text[:start] + block + text[end:]
+            # CONFIG must mirror plan: gap 0.6cm and page 14x8cm.
+            text = text.replace("GAP_CM = 0.3", "GAP_CM = 0.6")
+            return text.replace("PAGE_W, PAGE_H = 15.0, 11.0",
+                                "PAGE_W, PAGE_H = 14.0, 8.0")
 
         root, r = _template_case(td, "template_panels.py", plan, edit=edit)
         if r.returncode != 0:
@@ -839,6 +858,25 @@ def check_finalize():
             body = json.loads(result.read_text())
             if not body.get("ok"):
                 errs.append(f"finalize.json not ok: {body['errors']}")
+
+        # --rerun must use a clean copy: the structured script has no plan read.
+        r = run([sys.executable, str(FINALIZE), "--workdir", ".", "--rerun"], td)
+        if r.returncode != 0:
+            errs.append(f"finalize --rerun rejected standalone gmt_plot.py: "
+                        f"{r.stdout[-400:]}")
+
+        # ... while a script that reads plan.json must fail the same check.
+        (p / "build" / "plan_dep.py").write_text(
+            "import json, pathlib, shutil\n"
+            "OUT = pathlib.Path(__file__).resolve().parent\n"
+            "plan = json.loads((OUT.parent / 'plan.json').read_text())\n"
+            "shutil.copy2(OUT / 'out.pdf', OUT / 'rerun.pdf')\n"
+            "# savefig crop=False: this fixture only tests plan independence\n")
+        r = run([sys.executable, str(FINALIZE), "--workdir", ".",
+                 "--script", "build/plan_dep.py", "--rerun",
+                 "--json", "build/finalize_dep.json"], td)
+        if r.returncode != 1 or "script.rerun" not in r.stdout:
+            errs.append("finalize --rerun accepted a plan-dependent script")
 
         # Promote a prototype: build/out.pdf must stay the canonical name.
         shutil.copy2(p / "build" / "out.pdf", p / "build" / "proto2.pdf")

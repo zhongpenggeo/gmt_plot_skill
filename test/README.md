@@ -34,7 +34,8 @@ python test/run_all.py --only regional_relief --verbose
    manifest 快照一致；
 6. `raw` 图层要原样落进脚本并出 R17 WARN，写文件的 raw 代码要被拒绝；plan 未知键要 WARN、
    `--strict` 下退出 1；
-7. 手写骨架缺 plan.json 时直接退出；给出最小 plan 后，manifest 登记该 plan，measure 跑完整检查；
+7. 手写骨架是独立交付物：没有 plan.json 也能出图；manifest 只登记 plan 路径字符串，
+   补上最小 plan 后 measure 跑完整检查；
 8. preflight 把 10.5cm 图例降为 R4 WARN 并放行；未声明关系的重叠仍 R5 FAIL；
    声明 relation 后放行；
 9. relation 定位的图例生成 `_stack_position(...)`，measure G6 认可实测间隙；
@@ -51,7 +52,8 @@ python test/run_all.py --only regional_relief --verbose
 15. 四个高级模板（3D 曲面/柱、面板、图案）各自渲染 fixture 并通过 measure；
     面板模板每个面板一张快照；
 16. `finalize.py` 对缺 `preflight.json`、空 `visual_check.md`、`manifest.plan=null`
-    的工作区退出 1；`--promote` 把原型复制成 `build/out.pdf` 并更新 manifest。
+    的工作区退出 1；`--promote` 把原型复制成 `build/out.pdf` 并更新 manifest；
+    `--rerun` 在删掉 plan 链的干净副本里重跑，独立脚本通过、读 plan 的脚本失败。
 
 `run_all.py` 最后会自动调用它。
 
@@ -114,7 +116,7 @@ python3 test/check_examples.py --write
 10. GMT 不会因为 `FONT_*` 指到中文字体就正确输出中文；内置范例改用英文，中文 plan 由 preflight R16 强制声明 CJK 环境。
 11. 渲染器原先只挑认识的键，plan 里多写的字段被静默丢弃；现在 `--check` 打印 `unknown key`，`--strict` 退出 1。
 12. 遇到不支持的图层，eval 里的 agent 会直接改 workspace 的技能副本；现在先走 `raw` 图层（原样输出、不测量），反复出现才回主仓库补分支。
-13. plan 表达不了的整张图会完全脱离链路（没有 manifest/steps）；`references/handwritten_skeleton.py` + measure 的部分计划模式把交付契约保住。
+13. plan 表达不了的整张图会完全脱离链路（没有 manifest/steps）；`references/handwritten_skeleton.py` + measure 的部分计划模式把交付契约保住。骨架/模板只把 plan 当设计记录，运行时不得读取；`finalize.py --rerun` 用删掉 plan 链的临时副本验证脚本可独立交付。
 14. 旧 preflight 把“图例 3–5cm”当硬 FAIL，用户要求 10.5cm 时 agent 只能交 `plan: null`；现在风格规则降为 WARN，只有“画不出来/违反契约”才 FAIL。
 15. OGR/GMT 的 `# @D` 属于前一个 `>` 环；按“下一个环的待定属性”解析会整体错位，把巨大的水体外环涂成上一个类别（案例 00 的日本海红块）。`ogr_gmt.py` + 契约测试把归属规则钉死。
 16. GMT 图例高度自适应，靠 `offset_cm` 堆叠两个图例永远对不准；`relations` + 运行时 `_stack_position` 改为量完下方 bbox 再放上方，measure G6 复核间隙。

@@ -65,7 +65,8 @@ python3 -c "import pygmt, fitz; print('pygmt', pygmt.__version__, '| pymupdf', f
 3. 产出 `plan.json`（机器可读：region、projection、frame_cm、layers、elements 的 anchor/offset_cm/size_cm、字号；
    紧贴/堆叠的元素写 `relations`，用户要求写 `acceptance`）并渲染 `plan.md`（人读版）。
    **没有 plan 的图不存在**：手写脚本、3D、组合图也要写最小 plan（`render_mode` +
-   `map.frame_cm` 或 `map.perspective` + 版面/验收项），R20 会拒绝只有说明文字的 plan
+   `map.frame_cm` 或 `map.perspective` + 版面/验收项），R20 会拒绝只有说明文字的 plan。
+   plan 是设计与测量契约；**交付脚本运行时不得读取 plan.json**（见阶段三）
 4. **跑 preflight 硬门**：
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
@@ -110,10 +111,12 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
   一次性需求写 plan 里的 `raw` 图层（原样输出、照常快照，但不参与几何测量，preflight R17 WARN）
 - 渲染器不覆盖的版式（3D 曲面/柱、drape、多面板 subplot、pattern 纹理）走模板：
   复制 `gmt_plot-plot/references/templates/` 下对应脚本到 `build/gmt_plot_hand.py`，改顶部
-  CONFIG；模板同样强制最小 plan（`render_mode` + `map.perspective` 或 `layout.panels`），
-  并照常产出 `manifest.json` / `steps/` / `out.pdf`。不要因为换写法就跳过 measure
+  CONFIG；流程同样强制最小 plan（`render_mode` + `map.perspective` 或 `layout.panels`），
+  但**模板运行时不再读 plan.json**：CONFIG 里的页面/图框/视角/面板参数必须与 plan 对齐，
+  模板照常产出 `manifest.json` / `steps/` / `out.pdf`。不要因为换写法就跳过 measure
 - 整张图 plan 表达不了时，复制 `gmt_plot-plot/references/handwritten_skeleton.py` 手写；
-  骨架会直接检查 `plan.json`，缺 plan 就退出
+  骨架不读 plan.json（它必须能脱离 plan 独立重跑）。把 plan 的 `page_cm`/`frame_cm`/字号
+  抄进顶部 CONFIG，manifest 仍登记 plan 路径，measure 照常按 plan 核对
 - **不要把 workspace 里的 `render_figure.py` 当业务代码改**：改动不会回流主仓库，也没有测试；
   确需扩展时回主仓库补分支 + measure 检查。bash 版本只在用户明确索要时作为副本产出
 - 产物：`build/gmt_plot.py`（**生成脚本，交付**）、`build/out.pdf`、`build/manifest.json`、
@@ -136,7 +139,8 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 
 `manifest.json` 由渲染器写出，记录最终 PDF 路径和每个快照的图层 id；measure 靠它把缺陷归因到具体图层。
 manifest 没有 plan 时 measure 直接退出（旧产物才用 `--allow-no-plan`）：手写/模板路线也必须登记
-`plan.json`。多面板图在 `plan.layout.panels` 声明行列与间距，measure 会核对每个面板，而不是只看第一行。
+`plan.json`（登记的是路径字符串，脚本运行时仍不得读取它）。多面板图在 `plan.layout.panels`
+声明行列与间距，measure 会核对每个面板，而不是只看第一行。
 
 它把 PDF 当数据来读（PyMuPDF）：文字有 bbox 和字号，矢量图元有路径，位图有位置。
 逐项对照 plan：
@@ -187,9 +191,9 @@ measure 只判几何，不判内容。0 FAIL 之后仍必须自己看一眼最�
 视觉自检写完后跑一次 finalize。它不判美丑，只确认“可复核、可复现”的产物齐全且互相一致：
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir .
+python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
 # 若最终图是探索阶段的原型，例如 build/proto3.pdf：
-python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --promote build/proto3.pdf
+python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun --promote build/proto3.pdf
 ```
 
 它检查：`plan.json` 存在且被 manifest 登记；`preflight.json` 0 FAIL；`defects.json` 0 FAIL；
@@ -199,7 +203,10 @@ manifest 有 final 和全部 `steps/`；`build/gmt_plot.py`（或 `gmt_plot_hand
 
 - `--promote PDF` 把选定的原型复制成 `build/out.pdf` 并更新 manifest。**交付文件永远是
   `build/out.pdf`**，不要把 `test.pdf`、`f4_3.pdf` 一类实验名当交付物
-- `--rerun` 额外独立执行一次生成脚本，确认它不依赖当前会话状态
+- `--rerun` 在临时副本里删掉 plan 链（`plan.json`/`plan.md`/`preflight.json`/
+  `defects.json`/`manifest.json`/输出 PDF/`steps/*.pdf`）后重跑生成脚本，要求重新出一份
+  非空 PDF。手写/模板脚本若在运行时读 plan.json，会在这里被拦下；这与测评器的
+  “standalone editable script” 判据一致
 - 缺 `preflight.json`、`plan.json` 或 `visual_check.md` 时不要绕过：补做对应阶段
 
 ## 阶段四点五（可选）：独立复核

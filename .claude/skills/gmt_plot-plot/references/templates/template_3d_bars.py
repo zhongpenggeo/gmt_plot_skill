@@ -11,6 +11,7 @@
     水平坐标
 
 使用与契约同 template_3d_surface.py：复制、改 CONFIG、保留 plan/steps/manifest。
+本脚本不读 plan.json；CONFIG 必须与 plan 对齐（finalize --rerun 会删 plan 后重跑）。
 """
 import json
 import pathlib
@@ -22,23 +23,17 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"
-
-if not PLAN.exists():
-    sys.exit(f"{PLAN} 不存在：先写最小 plan.json（render_mode='template'）")
-plan = json.loads(PLAN.read_text())
-if plan.get("render_mode") not in (None, "template", "handwritten"):
-    sys.exit(f"{PLAN}: render_mode={plan.get('render_mode')!r}，模板路线应为 'template'")
-
-m = plan.get("map") if isinstance(plan.get("map"), dict) else {}
-fig_plan = plan.get("figure") if isinstance(plan.get("figure"), dict) else {}
+PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
+# 这些值与 plan.json 必须一致：脚本本身不读 plan。
 DATA = "bars.txt"           # 4 列：x y z width（见 docstring）
 REGION = [0, 10, 0, 10, 0, 10]   # [xmin,xmax,ymin,ymax,zmin,zmax]；zmin 通常是 0
 PROJECTION = "X8c/6c"       # 平面脚印（cm）；透视 + 色标后整体约 11cm 宽
 ZSIZE = "3.5c"              # 垂直轴长度（cm）
-PERSPECTIVE = m.get("perspective", [200, 25])   # [方位角, 仰角]
+PERSPECTIVE = [200, 25]     # [方位角, 仰角]（度）= plan.map.perspective
+PAGE_W, PAGE_H = 16.0, 10.5 # 页面尺寸（cm）= plan.figure.page_cm
+MARGIN = 1.5                # 页边距（cm）= plan.figure.page_margin_cm
 STYLE = "b0.5c"             # b=竖柱；0.5c 是默认直径，数据第 4 列可覆盖
 FILL = "+z"                 # +z = 用 z 值从 CPT 取色；固定色可写 "red"
 CMAP = "turbo"              # FILL="+z" 时必填：内置色标名或 .cpt 路径
@@ -52,11 +47,6 @@ CB_WIDTH = 0.25             # 色标宽度（cm）
 TITLE = ""
 TITLE_PT = 10
 # ========================================================================
-
-PAGE_W, PAGE_H = 16.0, 10.5         # 3D 视图 + 色标比二维图框大，页面留足余量
-if fig_plan.get("page_cm"):
-    PAGE_W, PAGE_H = (float(v) for v in fig_plan["page_cm"])
-MARGIN = float(fig_plan.get("page_margin_cm", 1.5))
 
 PT_CM = 72 / 2.54
 manifest = []

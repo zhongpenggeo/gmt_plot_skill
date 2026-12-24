@@ -12,11 +12,11 @@ GMT 填充串：
 若在同一个文件里，按文件顺序拆成多个 LAYERS 项分别给图案。
 
 使用：复制到 build/gmt_plot_hand.py，改 CONFIG，运行，再跑 measure。
+本脚本不读 plan.json；CONFIG 必须与 plan 对齐（finalize --rerun 会删 plan 后重跑）。
 """
 import io
 import json
 import pathlib
-import sys
 
 import pygmt
 
@@ -24,20 +24,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"
-
-if not PLAN.exists():
-    sys.exit(f"{PLAN} 不存在：先写最小 plan.json（render_mode='template'）")
-plan = json.loads(PLAN.read_text())
-if plan.get("render_mode") not in (None, "template", "handwritten"):
-    sys.exit(f"{PLAN}: render_mode={plan.get('render_mode')!r}，模板路线应为 'template'")
-
-m = plan.get("map") if isinstance(plan.get("map"), dict) else {}
-fig_plan = plan.get("figure") if isinstance(plan.get("figure"), dict) else {}
+PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
-REGION = m.get("region", [0, 10, 0, 10])   # 地图范围
-PROJECTION = m.get("projection", "X9c/7c")  # 地图投影（cm）
+# 这些值与 plan.json 必须一致：脚本本身不读 plan。
+REGION = [0, 10, 0, 10]     # 地图范围 = plan.map.region
+PROJECTION = "X9c/7c"       # 地图投影（cm）= plan.map.projection
+PAGE_W, PAGE_H = 13.0, 10.0 # 页面尺寸（cm）= plan.figure.page_cm
+MARGIN = 1.5                # 页边距（cm）= plan.figure.page_margin_cm
 FRAME = ["af", "WSne"]
 MAP_FILL = "white"          # 底图填充；None = 不填
 COAST = None                # 可选海岸线参数，如 {"shorelines": "0.4p,gray30"}
@@ -59,11 +53,6 @@ LAYERS = [
      "label": "Unit C (solid)"},
 ]
 # ========================================================================
-
-PAGE_W, PAGE_H = 13.0, 10.0         # 9x7cm 图框 + 两侧 1.5cm 页边距
-if fig_plan.get("page_cm"):
-    PAGE_W, PAGE_H = (float(v) for v in fig_plan["page_cm"])
-MARGIN = float(fig_plan.get("page_margin_cm", 1.5))
 
 pygmt.config(
     PS_MEDIA=f"{PAGE_W:g}cx{PAGE_H:g}c",

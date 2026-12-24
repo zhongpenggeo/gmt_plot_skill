@@ -18,6 +18,13 @@ Checks
   8. build/out.pdf is the canonical deliverable (WARN if final uses another
      name; use --promote to make an existing PDF canonical).
 
+`--rerun` verifies the deliverable property, not just "it ran once": the
+workspace is copied to a scratch directory, the plan chain (plan.json,
+plan.md, preflight.json, defects.json, manifest.json, out.pdf, steps/*.pdf)
+is deleted, and the editable script must still produce a fresh PDF.  A script
+that reads plan.json at runtime therefore fails delivery, matching the
+evaluator's "standalone editable script" rule.
+
 `--promote PDF` copies a chosen intermediate (for example the best prototype)
 to build/out.pdf and updates manifest.json.  This is the generic escape hatch
 for the case where exploration produced a good figure under a test name but
@@ -31,10 +38,88 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 def load_json(path):
     return json.loads(path.read_text())
+
+
+# Same exclusions as the evaluator's clean copy: no skill code, no run history.
+COPY_IGNORE = shutil.ignore_patterns(
+    ".git", ".claude", "runs", "__pycache__", "*.pyc",
+    "cases", "test", "GMT_demo")
+
+
+def _pdf_pages(path):
+    """Return page count, or None when the file is not a readable PDF."""
+    try:
+        import pymupdf  # type: ignore
+        return len(pymupdf.open(str(path)))
+    except Exception:  # noqa: BLE001 - fall back to a size check
+        return None
+
+
+def clean_copy_rerun(wd, script, timeout=300):
+    """Rerun ``script`` with the plan chain removed; return (ok, detail).
+
+    This is deliberately the same shape as the evaluator's S8: copy the
+    workspace, delete plan.json / plan.md / preflight.json / defects.json /
+    build/manifest.json / output PDFs / step PDFs, then run the script from
+    the copy root and from its own directory.  Success requires exit 0 and a
+    new, non-empty PDF.  The plan is a design record; the deliverable script
+    must not need it at runtime.
+    """
+    try:
+        rel = script.relative_to(wd)
+    except ValueError:
+        return False, f"{script} 不在工作目录 {wd} 内，无法做干净副本重跑"
+
+    with tempfile.TemporaryDirectory(prefix="gmt_finalize_") as td:
+        copy = pathlib.Path(td) / "workspace"
+        shutil.copytree(wd, copy, ignore=COPY_IGNORE)
+        target = copy / rel
+        if not target.exists():
+            return False, f"干净副本里找不到 {rel}"
+
+        for name in ("plan.json", "plan.md", "preflight.json", "defects.json",
+                     "build/manifest.json", "build/defects.json",
+                     "build/preflight.json", "build/out.pdf", "out.pdf"):
+            f = copy / name
+            if f.exists():
+                f.unlink()
+        for f in (copy / "build" / "steps").glob("*.pdf"):
+            f.unlink()
+
+        before = {p for p in copy.rglob("*.pdf")}
+        attempts = []
+        for cwd in (copy, target.parent):
+            try:
+                r = subprocess.run([sys.executable, str(target)], cwd=str(cwd),
+                                   capture_output=True, text=True,
+                                   timeout=timeout)
+            except subprocess.TimeoutExpired:
+                attempts.append(f"cwd={cwd.name}: timeout {timeout}s")
+                continue
+
+            fresh = sorted(p for p in copy.rglob("*.pdf")
+                           if p not in before and p.stat().st_size > 0)
+            if r.returncode == 0 and fresh:
+                canonical = copy / "build" / "out.pdf"
+                pdf = canonical if canonical in fresh else fresh[0]
+                pages = _pdf_pages(pdf)
+                if pages == 0:
+                    attempts.append(f"cwd={cwd.name}: 输出 PDF 没有页面")
+                    continue
+                where = pdf.relative_to(copy)
+                note = f"{where} ({pages} page(s))" if pages else str(where)
+                return True, f"干净副本重跑成功：{note}"
+            tail = (r.stderr or r.stdout).strip().splitlines()
+            attempts.append(
+                f"cwd={cwd.name}: exit {r.returncode}"
+                + (f", {tail[-1][:200]}" if tail else "")
+                + ("" if fresh else ", 未生成新 PDF"))
+        return False, "；".join(attempts) or "干净副本重跑失败"
 
 
 def main():
@@ -146,7 +231,7 @@ def main():
     if manifest is not None:
         manifest_plan = manifest.get("plan")
         if not manifest_plan:
-            bad("manifest.plan", "manifest.plan 为空；手写/模板图也必须登记 plan.json")
+            bad("manifest.plan", "manifest.plan 为空；手写/模板图也必须登记 plan 路径")
         else:
             mp = pathlib.Path(manifest_plan)
             if not mp.is_absolute():
@@ -229,14 +314,12 @@ def main():
             warn("script", "脚本未见 crop=False；页面坐标可能漂移")
 
         if args.rerun:
-            print(f"  [run] {script}")
-            r = subprocess.run([sys.executable, str(script)], cwd=wd,
-                               capture_output=True, text=True)
-            if r.returncode != 0:
-                bad("script.rerun", f"退出码 {r.returncode}: "
-                    f"{(r.stderr or r.stdout).strip()[-300:]}")
+            print(f"  [run] {script} (clean copy: plan chain removed)")
+            rerun_ok, detail = clean_copy_rerun(wd, script)
+            if rerun_ok:
+                ok("script.rerun", detail)
             else:
-                ok("script.rerun", "独立重跑成功")
+                bad("script.rerun", detail)
 
     # ---- visual check ----------------------------------------------------
     visual = p(args.visual_check)

@@ -11,10 +11,13 @@ grdview，所以这类图走“模板路线”：复制本文件、改 CONFIG、
     python .../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json
 
 契约（与结构化路线一致）：
-    plan.json          必需；render_mode="template"，用 map.perspective 代替
+    plan.json          流程必需；render_mode="template"，用 map.perspective 代替
                        map.frame_cm（3D 坐标轴不是矩形，measure 会跳过 G2/D1）。
                        视角/遮挡这类要求写 acceptance check.type="visual"，
-                       在 build/visual_check.md 里销号
+                       在 build/visual_check.md 里销号。
+                       注意：本脚本是交付物，运行时**不读** plan.json；下面的
+                       CONFIG 必须与 plan 对齐，finalize --rerun 会删掉 plan 后
+                       重跑本脚本
     build/steps/*.pdf  每个逻辑层一张累积快照
     build/manifest.json / build/out.pdf（crop=False，页面坐标绝对）
 """
@@ -28,29 +31,22 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE                                  # 本文件放在 build/ 下
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"
-
-if not PLAN.exists():
-    sys.exit(f"{PLAN} 不存在：先写最小 plan.json（见 docstring），再运行本模板")
-plan = json.loads(PLAN.read_text())
-if plan.get("render_mode") not in (None, "template", "handwritten"):
-    sys.exit(f"{PLAN}: render_mode={plan.get('render_mode')!r}，"
-             "模板路线应为 'template'")
-
-m = plan.get("map") if isinstance(plan.get("map"), dict) else {}
-fig_plan = plan.get("figure") if isinstance(plan.get("figure"), dict) else {}
+PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
 # 每个参数都可直接改；改完重跑脚本即可，不需要动下面的渲染代码。
+# 这些值与 plan.json 必须一致：脚本本身不读 plan。
 GRID = "relief.nc"          # 地形/曲面网格（NetCDF 或 GMT 可读栅格）
 DRAPE = None                # 贴图网格（drape）；None = 只按高程着色。
                             # 给路径时，曲面颜色来自该网格（如坡度、重力、影像）
 CPT = "geo"                 # 高程色标：内置名（geo/turbo/...）或 .cpt 路径
-REGION = m.get("region")    # [xmin,xmax,ymin,ymax,zmin,zmax]；None = 用网格范围
+REGION = None               # [xmin,xmax,ymin,ymax,zmin,zmax]；None = 用网格范围
                             # z 范围要覆盖真实高程，否则曲面会被裁掉
 PROJECTION = "X9c/6c"       # 平面脚印宽/高（cm）；透视后整体约 12–13cm 宽
 ZSIZE = "3.5c"              # 垂直轴长度（cm）；与 PROJECTION 一起决定夸张度
-PERSPECTIVE = m.get("perspective", [200, 30])   # [方位角, 仰角]（度）
+PERSPECTIVE = [200, 30]     # [方位角, 仰角]（度）= plan.map.perspective
+PAGE_W, PAGE_H = 16.0, 10.5 # 页面尺寸（cm）= plan.figure.page_cm
+MARGIN = 1.5                # 页边距（cm）= plan.figure.page_margin_cm
 SURFTYPE = "s"              # s=面, m=网格线, i=影像；"sm" 可叠加
 SHADING = True              # 光照晕渲；False 时曲面更平但颜色更纯
 MESH_PEN = None             # 网格线画笔，如 "0.2p,gray50"；None = 不画
@@ -62,11 +58,6 @@ CB_WIDTH = 0.25             # 色标宽度（cm）
 TITLE = ""                  # 图标题；空字符串 = 不画
 TITLE_PT = 10               # 标题字号（pt）；同时写进 figure.font_sizes 可免 T1 警告
 # ========================================================================
-
-PAGE_W, PAGE_H = 16.0, 10.5         # 3D 视图 + 色标比二维图框大，页面留足余量
-if fig_plan.get("page_cm"):
-    PAGE_W, PAGE_H = (float(v) for v in fig_plan["page_cm"])
-MARGIN = float(fig_plan.get("page_margin_cm", 1.5))
 
 PT_CM = 72 / 2.54
 manifest = []

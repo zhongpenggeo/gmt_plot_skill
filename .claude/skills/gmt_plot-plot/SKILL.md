@@ -157,10 +157,12 @@ cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/gmt_plot_hand.py
 ```
 
 骨架已经写好 `OUT/STEPS`、`snap()`、`manifest.json`、`page_cm`、`crop=False` 和
-`shift_origin`，你只替换中间绘图段。**plan.json 仍然必需**：骨架会读取
-`render_mode="handwritten"`、`map.frame_cm`（3D 用 `map.perspective`）和版面/验收项，
-缺 plan 直接退出；manifest 会登记它，measure 跑完整的 G2–G6，而不是降级检查。
-3D/多面板/drape/图案优先用 `references/templates/` 的现成模板。
+`shift_origin`，你只替换中间绘图段。**流程仍然要求 plan.json**（preflight 校验、
+measure 用它做 G2–G6、finalize 检查 manifest 登记），但**骨架运行时不再读取它**：
+把 plan 的 `page_cm`、`map.frame_cm`（3D 用 `map.perspective`）、`base_font_pt` 抄进顶部
+CONFIG；manifest 只把 plan 路径当来源字符串写入。这样脚本删掉 plan 也能独立重跑，
+`finalize.py --rerun` 会用干净副本验证这一点。3D/多面板/drape/图案优先用
+`references/templates/` 的现成模板。
 
 ### PyGMT 骨架
 
@@ -296,11 +298,13 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 | 多面板 subplot | `references/templates/template_panels.py` |
 | 图案/纹理填充 | `references/templates/template_patterns.py` |
 
-用法：复制到 `build/gmt_plot_hand.py`，改顶部 CONFIG。模板会读取必需的
-`plan.json`（`render_mode: "template"`），产出相同的 `steps/`、`manifest.json`、
+用法：复制到 `build/gmt_plot_hand.py`，改顶部 CONFIG。流程仍要求
+`plan.json`（`render_mode: "template"`），但模板运行时**不读**它：CONFIG 里的页面、
+图框、视角、面板行列/间距必须与 plan 对齐；产出相同的 `steps/`、`manifest.json`、
 `out.pdf`，因此 measure/finalize 照常工作。多面板必须在 plan 里写
 `layout.panels` 和单面板 `map.frame_cm`；3D 用 `map.perspective`。
 
 - 只有单项参数缺失时，优先用 plan 的 `raw` 图层补那一块，仍保留快照。
 - `element.type == "symbol"` 尚未实现；需要时手写 `fig.plot(style="c...")` 并保留对应快照。
-- 不要停在“无法渲染”：要么走模板，要么用手写骨架，两条路都要求最小 plan。
+- 不要停在“无法渲染”：要么走模板，要么用手写骨架；两条路都要求最小 plan，
+  但交付脚本本身都不读 plan.json。

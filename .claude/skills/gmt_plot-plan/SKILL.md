@@ -292,7 +292,9 @@ EOF
 - `render_mode`：`structured`（默认，走渲染器）、`handwritten`（手写 PyGMT 脚本）、
   `template`（复制 `gmt_plot-plot/references/templates/`）。后两条**仍然必须有 plan**：
   R20 要求合法 `map.frame_cm`（3D 用 `map.perspective`），以及 layers/elements/
-  `layout.grid`/`layout.panels`/`acceptance` 至少一项；只有渲染器被绕过，契约不绕过
+  `layout.grid`/`layout.panels`/`acceptance` 至少一项；只有渲染器被绕过，契约不绕过。
+  **plan 是设计与测量记录，不是脚本的运行时配置**：手写/模板脚本必须把页面、图框、
+  视角/面板参数抄进自己的 CONFIG，删除 plan.json 后仍能独立重跑
 - `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`font_sizes`、`media`、`page_margin_cm`、`dpi`
   - `font_sizes` 是逐个元素的例外字号白名单（如 `[10, 12]`）。元素自己的 `font_pt`/`font`
     已自动允许；整图统一字号之外的“有意为之”都写进这里，避免 T1 误报
@@ -502,7 +504,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json
 
 ## 重要提示
 
-- 输出计划后，保存 `plan.json` 与由它渲染的 `plan.md` 到当前工作目录，供后续技能（download、plot、verify 等）读取；**下游一律读 `plan.json`，不解析 markdown**
+- 输出计划后，保存 `plan.json` 与由它渲染的 `plan.md` 到当前工作目录，供后续技能（download、plot、verify 等）读取；**下游技能一律读 `plan.json`，不解析 markdown**。但最终交付的绘图脚本是独立产物，运行时不得读 `plan.json`（几何值写进脚本 CONFIG）
 - 计划交付前必须跑过 `preflight.py` 且 0 FAIL
 - **组件排版分析（核心新增）**：必须执行第六步（内容密度分析）和第七步（组件位置分配），在计划中给出每个组件（色标、图例、比例尺、指北针、插图）的具体位置、GMT 参数和偏移距离，而不是笼统描述"放在合适位置"。后续 `gmt_plot:verify` 会逐项校验这些布局参数
 - 如果用户提供的信息不足以制定完整计划，应主动提问澄清

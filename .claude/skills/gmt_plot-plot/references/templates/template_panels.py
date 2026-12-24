@@ -8,6 +8,8 @@
     "map":    {"frame_cm": [5.0, 4.0]}        # 单个面板的图框尺寸
 
 measure.py 会按 layout.panels 核对面板数量、每个面板尺寸和行列间距。
+本脚本不读 plan.json；CONFIG 里的 ROWS/COLS/GAP_CM/SUB_W/SUB_H 必须与 plan
+对齐，否则 measure 会如实报差异。finalize --rerun 会删掉 plan 后重跑本脚本。
 
 这里不用 fig.subplot：GMT 的 subplot 会在 margins 之外自动加刻度/注记空间，
 实际面板间距不可控，会和 plan 的 gap_cm 对不上。改为按
@@ -26,19 +28,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"
-
-if not PLAN.exists():
-    sys.exit(f"{PLAN} 不存在：先写最小 plan.json（render_mode='template'）")
-plan = json.loads(PLAN.read_text())
-if plan.get("render_mode") not in (None, "template", "handwritten"):
-    sys.exit(f"{PLAN}: render_mode={plan.get('render_mode')!r}，模板路线应为 'template'")
-
-fig_plan = plan.get("figure") if isinstance(plan.get("figure"), dict) else {}
-layout = plan.get("layout") if isinstance(plan.get("layout"), dict) else {}
-plan_panels = layout.get("panels") if isinstance(layout.get("panels"), dict) else {}
+PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
+# 这些值与 plan.json 必须一致：脚本本身不读 plan。
 # 面板按行优先排列：PANELS[0] 在左上，PANELS[1] 在右上，依此类推。
 # 数量必须等于 rows*cols；每个 dict 的键都可省略。
 PANELS = [
@@ -49,20 +42,17 @@ PANELS = [
      "coast": {"shorelines": "0.4p,gray30"},
      "title": "(b) Anomaly"},
 ]
-ROWS = plan_panels.get("rows", 1)     # 行数，与 plan.layout.panels.rows 一致
-COLS = plan_panels.get("cols", len(PANELS))   # 列数
-GAP_CM = plan_panels.get("gap_cm", 0.3)       # 图框之间的净间距（cm），数字或 [dx,dy]
-SUB_W, SUB_H = 5.0, 4.0               # 单个面板图框（cm），= plan.map.frame_cm
+ROWS = 1                              # 行数 = plan.layout.panels.rows
+COLS = len(PANELS)                    # 列数 = plan.layout.panels.cols
+GAP_CM = 0.3                          # 面板净间距（cm），数字或 [dx,dy]
+SUB_W, SUB_H = 5.0, 4.0               # 单个面板图框（cm）= plan.map.frame_cm
+PAGE_W, PAGE_H = 15.0, 11.0           # 页面尺寸（cm）= plan.figure.page_cm
+MARGIN = 1.5                          # 页边距（cm）= plan.figure.page_margin_cm
 MAP_FILL = None                       # 如 "white"；None = 不填底
 TITLE_PT = 9                          # 面板标题字号（pt）
 MAIN_TITLE = ""                       # 整图标题；空 = 不画
 MAIN_TITLE_PT = 10
 # ========================================================================
-
-PAGE_W, PAGE_H = 15.0, 11.0         # 2x2@5x3.5cm + 0.6cm 间距 + 页边距也够
-if fig_plan.get("page_cm"):
-    PAGE_W, PAGE_H = (float(v) for v in fig_plan["page_cm"])
-MARGIN = float(fig_plan.get("page_margin_cm", 1.5))
 
 if len(PANELS) != ROWS * COLS:
     sys.exit(f"PANELS 有 {len(PANELS)} 个，但 {ROWS}x{COLS}={ROWS * COLS}；"

@@ -6,8 +6,8 @@ Copy it next to the build directory and edit the drawing block:
     cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/gmt_plot_hand.py
     python build/gmt_plot_hand.py
 
-A plan.json is still required, even on this route.  It is the minimal,
-hand-authored plan with render_mode="handwritten" (or "template"):
+A plan.json is still required by the workflow, even on this route.  It is the
+minimal, hand-authored plan with render_mode="handwritten" (or "template"):
 
     {
       "render_mode": "handwritten",
@@ -19,8 +19,14 @@ hand-authored plan with render_mode="handwritten" (or "template"):
     }
 
 preflight.py checks that plan, measure.py uses its frame_cm for G2-G5, and
-finalize.py refuses to deliver without it.  If plan.json is missing this
-script stops immediately instead of producing an unsupervised PDF.
+finalize.py refuses to deliver without it.
+
+This script is the deliverable, though: it must still run when plan.json is
+gone.  Copy the plan's page_cm / frame_cm / font size into the CONFIG block
+below by hand; never read plan.json at runtime.  `finalize.py --rerun` copies
+the workspace to a scratch directory, deletes the plan chain and reruns this
+script, so a runtime read would fail delivery.  manifest.json still records
+the plan path as provenance (a string, not a read).
 
 It keeps the contract that makes the rest of the pipeline work:
 
@@ -33,46 +39,29 @@ the final savefig below is what measure.py expects.
 """
 import json
 import pathlib
-import sys
 
 import pygmt
 
 OUT = pathlib.Path(__file__).resolve().parent
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"
+PLAN = OUT.parent / "plan.json"          # recorded in manifest; never read
 
-if not PLAN.exists():
-    sys.exit(
-        f"{PLAN} is required: write the minimal handwritten plan described "
-        "in this file's docstring, run preflight.py, then rerun this script."
-    )
-plan = json.loads(PLAN.read_text())
-if plan.get("render_mode") not in (None, "handwritten", "template"):
-    sys.exit(
-        f"{PLAN}: render_mode is {plan.get('render_mode')!r}; a hand-written "
-        "script needs 'handwritten' or 'template' (or omit the key)."
-    )
-
-MARGIN = 1.5
-PAGE_W, PAGE_H = 13.0, 7.0               # content + 2*margin, cm
-FRAME_W, FRAME_H = 10.0, 4.0             # plan.map.frame_cm
-
-# Take geometry from the plan when it declares it, so the script and the
-# measurement cannot drift apart.  Defaults above are only for the first run.
-_page = (plan.get("figure") or {}).get("page_cm")
-if _page:
-    PAGE_W, PAGE_H = (float(v) for v in _page)
-_frame = (plan.get("map") or {}).get("frame_cm")
-if _frame:
-    FRAME_W, FRAME_H = (float(v) for v in _frame)
+# ============================== CONFIG ==================================
+# Keep these in sync with plan.json by hand.  The script does not read the
+# plan at runtime: it must survive a clean-copy rerun with plan.json removed.
+MARGIN = 1.5                             # page margin on every side (cm)
+PAGE_W, PAGE_H = 13.0, 7.0               # = plan.figure.page_cm
+FRAME_W, FRAME_H = 10.0, 4.0             # = plan.map.frame_cm
+BASE_FONT_PT = 8.0                       # = plan.figure.base_font_pt
+# ========================================================================
 
 fig = pygmt.Figure()
 pygmt.config(
     PS_MEDIA=f"{PAGE_W:g}cx{PAGE_H:g}c",
     MAP_FRAME_TYPE="plain",              # GMT 6.7 defaults to fancy
-    FONT_ANNOT_PRIMARY="8p,Helvetica,black",
-    FONT_LABEL="8p,Helvetica,black",
+    FONT_ANNOT_PRIMARY=f"{BASE_FONT_PT:g}p,Helvetica,black",
+    FONT_LABEL=f"{BASE_FONT_PT:g}p,Helvetica,black",
 )
 # Zero GMT's default one-inch page margin; the frame then sits at MARGIN from
 # a known absolute page corner.

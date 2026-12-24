@@ -4,6 +4,10 @@
 以下能力不在渲染器里，但也不能因此绕过契约：复制模板到 `build/`，改顶部
 CONFIG，照常要求 plan、preflight、steps、manifest、measure、finalize。
 
+模板脚本是**独立交付物**：运行时**不读** `plan.json`。CONFIG 里的页面、图框、
+视角、面板行列/间距必须与 plan 对齐；plan 只供 preflight/measure/finalize 使用。
+`finalize.py --rerun` 会在删掉 plan 链的临时副本里重跑模板来验证这一点。
+
 | 需求 | 模板 | 关键 plan 字段 |
 |---|---|---|
 | 三维地形/曲面/贴图 | `template_3d_surface.py` | `render_mode: "template"`, `map.perspective` |
@@ -49,9 +53,11 @@ CONFIG，照常要求 plan、preflight、steps、manifest、measure、finalize�
 
 ## 三条硬约束
 
-1. `plan.json` 必需。模板会直接退出，而不是产出无人监督的 PDF。
+1. 流程要求 `plan.json`，但模板**不读**它；CONFIG 必须与 plan 一致，删掉 plan 后
+   脚本仍要能独立重跑（`finalize.py --rerun` 会验证）。
 2. 每个逻辑层后调用 `snap()`；`build/steps/` 是 measure 做逐层归因的依据。
-3. 最终 `savefig(..., crop=False)` 并把 `manifest.json` 写到 `build/`。
+3. 最终 `savefig(..., crop=False)` 并把 `manifest.json` 写到 `build/`（`plan` 字段
+   只写路径字符串，不读取）。
 
 ## 模板改完后的标准收尾
 
@@ -60,5 +66,5 @@ python3 .../gmt_plot-plan/scripts/preflight.py plan.json
 python build/gmt_plot_hand.py
 python3 .../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json
 # 视觉检查写入 build/visual_check.md
-python3 .../gmt_plot-pipeline/scripts/finalize.py --workdir .
+python3 .../gmt_plot-pipeline/scripts/finalize.py --workdir . --rerun
 ```

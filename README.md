@@ -32,8 +32,11 @@ Optional side path: [independent review, fresh context] → feedback to polish
 
 `finalize.py` checks the canonical artifacts (`plan.json`, `preflight.json`,
 `build/manifest.json` with a non-null plan, `defects.json`, `steps/`, the editable
-script, `build/visual_check.md`, `build/out.pdf`). It also promotes a chosen prototype to
-`build/out.pdf` with `--promote`; experimental names such as `test.pdf` are never deliverables.
+script, `build/visual_check.md`, `build/out.pdf`). With `--rerun` it copies the workspace,
+deletes the plan chain and reruns the script, so the deliverable must produce a fresh PDF
+without `plan.json`; this is the same standalone rule the evaluator uses. It also promotes
+a chosen prototype to `build/out.pdf` with `--promote`; experimental names such as
+`test.pdf` are never deliverables.
 
 `4.1` uses the executing agent's own multimodal reading of `build/out.png`; it adds no
 model call. The optional independent review is off by default and only runs when the user
@@ -217,10 +220,13 @@ dropped. For gaps:
   `gmt_plot-plot/references/templates/` to `build/gmt_plot_hand.py` and edit its CONFIG block:
   `template_3d_surface.py`, `template_3d_bars.py`, `template_panels.py`, `template_patterns.py`.
   They write the same `steps/` + `manifest.json` + `out.pdf`, so measure/finalize keep working.
+  Templates do **not** read `plan.json` at runtime: keep their CONFIG block in sync with the
+  plan (`page_cm`, `frame_cm`, perspective, panel grid).
 - **Whole composite figure** — copy `gmt_plot-plot/references/handwritten_skeleton.py` to
   `build/gmt_plot_hand.py`. A minimal `plan.json` is still required
   (`render_mode:"handwritten"`, `map.frame_cm` or `map.perspective`, one layout/acceptance item);
-  the skeleton exits without it, and `measure.py` measures against it.
+  the skeleton does **not** read it at runtime, so copy `page_cm`/`frame_cm`/font into CONFIG.
+  `measure.py` measures against the plan, and `manifest.json` records its path.
 - **Do not patch `render_figure.py` inside a workspace copy** — the change never returns to the
   repository and has no tests. Extend the real renderer only when a raw usage keeps recurring.
 
@@ -374,9 +380,11 @@ python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --check 
   `build/gmt_plot_hand.py`，改顶部 CONFIG：`template_3d_surface.py`、`template_3d_bars.py`、
   `template_panels.py`、`template_patterns.py`。它们产出同样的 `steps/` + `manifest.json` +
   `out.pdf`，measure/finalize 照常工作；3D 用 `map.perspective`，面板用 `layout.panels`。
+  模板运行时**不读** plan.json：CONFIG 里的页面、图框、视角、面板参数必须与 plan 对齐。
 - **整张复合图**：复制 `gmt_plot-plot/references/handwritten_skeleton.py` 为
   `build/gmt_plot_hand.py`。仍然必须写最小 `plan.json`（`render_mode` + `map.frame_cm`
-  或 `map.perspective` + 版面/验收项）；骨架缺 plan 会直接退出，measure 按 plan 检查。
+  或 `map.perspective` + 版面/验收项），但骨架运行时**不读**它：把 `page_cm`/`frame_cm`/
+  字号抄进顶部 CONFIG；measure 按 plan 检查，manifest 只登记 plan 路径。
 - **不要改 workspace 里的 `render_figure.py`**：改动不回流主仓库、没有测试。只有 raw 用法
   反复出现时，才回主仓库给渲染器补正式分支和 measure 检查。
 
@@ -424,7 +432,8 @@ measure.py            PyMuPDF 读 PDF 结构，按 manifest 逐步差分
    │                  → defects.json（FAIL/WARN + rule + element + step/diff）
    ▼
 finalize.py           交付门：plan/preflight/defects/manifest/steps/脚本/visual_check/out.pdf
-   │                  → build/finalize.json；--promote 可把原型收口为 build/out.pdf
+   │                  → build/finalize.json；--rerun 在删掉 plan 链的副本里重跑脚本；
+   │                    --promote 可把原型收口为 build/out.pdf
    ▼
 polish               改 plan 字段 → 重跑上面三步
 ```
@@ -532,6 +541,8 @@ measure 用两个元素各自 step 的**矢量 bbox**（不含文本，避免页
 未声明重叠、relation 非法、色标缺 label、中文未声明字体）；图例 3–5cm、色标厚度、字号比例、
 四角惯例、贴框裕度、比例尺占比等**版式风格一律 WARN**。用户要求 10.5cm 图例时照写，
 不要为了消 WARN 改小；手写/模板路线也必须有 plan，不存在 `plan: null` 的交付。
+但 plan 是设计与测量记录，交付脚本运行时不得读取 `plan.json`；`finalize.py --rerun`
+会在删掉 plan 链的临时副本里重跑脚本，验证它确实是独立可交付的。
 
 #### 6. D1：文字压数据
 
@@ -597,3 +608,7 @@ measure 用两个元素各自 step 的**矢量 bbox**（不含文本，避免页
 - v4：交付契约收紧。`plan.json` 对手写/模板路线也必需（R20）；preflight 默认写
   `preflight.json`；measure 支持四段线/`qu` 图框、多面板数量与间距、页面越界、3D 跳过
   G2/D1、逐元素字号；新增 3D/面板/图案模板与 `finalize.py` 交付门（含 `--promote`）
+- v5：交付脚本与 plan 解耦。手写骨架和四个模板不再读取 `plan.json`：页面/图框/视角/
+  面板参数写进 CONFIG，plan 只作为 preflight/measure/finalize 的设计记录，manifest 只登记
+  路径字符串；`finalize.py --rerun` 改为在删掉 plan 链的临时副本里重跑，与测评器的
+  standalone 判据一致

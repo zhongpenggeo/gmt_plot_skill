@@ -67,8 +67,10 @@ description: >
 
 **优先改 json，不改渲染器。** 单个图层/参数表达不了的需求，先用 plan 的 `raw` 图层
 （原样输出、不参与几何测量）；整张图表达不了时用
-`../gmt_plot-plot/references/handwritten_skeleton.py` 手写。只有**反复出现**的需求才回主仓库
-扩展 `render_figure.py` 并同步 `measure.py` 的检查——workspace 里的技能副本改了不会回流。
+`../gmt_plot-plot/references/handwritten_skeleton.py` 手写。手写脚本把几何值写进自己的
+CONFIG，运行时不要读 plan.json（plan 仍是测量契约，`finalize.py --rerun` 会删掉它重跑）。
+只有**反复出现**的需求才回主仓库扩展 `render_figure.py` 并同步 `measure.py` 的检查——
+workspace 里的技能副本改了不会回流。
 
 ## 常见修改示例
 

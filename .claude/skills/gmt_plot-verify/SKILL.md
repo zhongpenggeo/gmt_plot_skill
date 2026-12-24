@@ -23,8 +23,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
 
 前置依赖：`build/` 必须含 `steps/*.pdf` 与 `manifest.json`——由 `render_figure.py`、
 `references/handwritten_skeleton.py` 或 `references/templates/` 生成。**manifest 必须登记
-`plan.json`**；没有 plan 时 measure 直接退出（退出码 2）。只有检查历史遗留产物才用
-`--allow-no-plan`，那种模式只跑 G1 页面、T1 字号、T2 重叠。
+`plan.json`**（路径字符串即可；脚本运行时不应读取 plan）；没有 plan 时 measure 直接退出
+（退出码 2）。只有检查历史遗留产物才用 `--allow-no-plan`，那种模式只跑 G1 页面、T1 字号、
+T2 重叠。
 
 - 元素身份来自**逐步快照差分**：第 k 版 PDF 减第 k-1 版，新增的文本/图像/矢量就属于第 k 个模块，不需要猜
 - 检查项：
