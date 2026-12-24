@@ -168,7 +168,7 @@ def render(plan):
     out.append("## 校验\n")
     out.append("```bash\npython3 scripts/preflight.py plan.json"
                "          # 同时写 plan 同目录的 preflight.json\n```")
-    out.append("\n退出码 0 才进入绘图阶段。规则 R1–R20 见 preflight.py docstring。")
+    out.append("\n退出码 0 才进入绘图阶段。规则 R1–R23 见 preflight.py docstring。")
     return "\n".join(out) + "\n"
 
 

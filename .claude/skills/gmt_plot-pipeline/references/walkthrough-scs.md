@@ -19,7 +19,7 @@ pygmt grdinfo relief_scs_05m.grd   # 或用 gmt grdinfo，确认范围与单位
 
 ## 2. 写 plan.json
 
-照 `../gmt_plot-plan/references/plan-examples/scs_relief.json` 抄，把 `grid` 换成
+照 `../../gmt_plot-plan/references/plan-examples/scs_relief.json` 抄，把 `grid` 换成
 `relief_scs_05m.grd`。关键字段：
 
 ```jsonc
@@ -111,7 +111,7 @@ pdftoppm -png -r 150 -singlefile build/out.pdf build/out
 
 ## 7. 迭代
 
-用户提意见（"色标再短一点"、"比例尺挪到右下"）时走 `gmt_plot:polish`：
+用户提意见（"色标再短一点"、"比例尺挪到右下"）时走 `gmt_plot-polish`：
 改 plan 字段 → 重跑 3–5 步 → 对比 `defects.json` 的 FAIL 数。
 不要直接改 PDF，也不要回到 bash 脚本里挪位置；确实要手改，就改 `build/gmt_plot.py`
 （或它的副本），并记录哪些改动没回填到 plan.json。

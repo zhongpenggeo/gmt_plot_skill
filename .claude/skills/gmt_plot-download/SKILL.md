@@ -1,5 +1,5 @@
 ---
-name: gmt_plot:download
+name: gmt-plot-download
 description: >
   GMT 绘图数据下载技能。根据绘图计划中的需求，下载所需的地学数据。支持 GMT 远程数据、
   中国地学数据集、互联网搜索下载、本地目录搜索等多种来源。当绘图计划制定好后，
@@ -23,14 +23,14 @@ description: >
 
 ## 前提条件
 
-1. 读取当前工作目录下的 `plan.md`，获取绘图计划中列出的数据需求
-2. 如果 `plan.md` 不存在，先告知用户需要运行 `gmt_plot:plan` 技能制定计划
+1. 读取当前工作目录下的 `plan.json`（`map`/`layers` 的数据需求；`plan.md` 只是人读视图）
+2. 如果 `plan.json` 不存在，先告知用户需要运行 `gmt_plot-plan` 技能制定计划
 
 ## 数据获取流程
 
 ### 第一步：查阅参考文件
 
-**首先读取 `references/datasets.md`**，对照 plan.md 中的数据需求，逐一确认数据来源：
+**首先读取 `references/datasets.md`**，对照 plan.json 中的数据需求，逐一确认数据来源：
 
 - 数据在 **第一章（GMT 远程数据）** → 记录 `@` 引用名和分辨率要求
 - 数据在 **第二章（中文社区数据集）** → 记录具体下载 URL 和命令

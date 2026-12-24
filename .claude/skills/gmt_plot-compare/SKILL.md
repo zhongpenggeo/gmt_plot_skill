@@ -1,5 +1,5 @@
 ---
-name: gmt_plot:compare
+name: gmt-plot-compare
 description: >
   可选的图件独立复核技能。把最终 PDF 渲染成 PNG，连同用户需求、plan 摘要和
   measure 缺陷一起交给**独立上下文**的多模态 Agent 审查，输出结构化的
@@ -13,7 +13,7 @@ description: >
 > **路径约定**：`${CLAUDE_SKILL_DIR}` 由 Claude Code 在加载时替换为本技能目录的绝对路径
 > （即 `.claude/skills/gmt_plot-compare/`）。`scripts/...`、`agents/...` 相对它。
 
-独立复核是**建议性**的，不是硬门。几何契约仍由 `gmt_plot:verify` 的 `measure.py` 判定；
+独立复核是**建议性**的，不是硬门。几何契约仍由 `gmt_plot-verify` 的 `measure.py` 判定；
 它只补 measure 看不到的部分：内容语义、地理/数据表达、需求一致性、整体可读性。
 模型给出的 `fail` 也要先转成 plan 修改，再走 preflight → render → measure 复核。
 
@@ -122,7 +122,7 @@ VISION_API_BASE=...                   # 可选：代理/网关
 
 ## 反馈如何进入下一轮
 
-`review_findings.json` 是 `gmt_plot:polish` 的反馈来源之一：
+`review_findings.json` 是 `gmt_plot-polish` 的反馈来源之一：
 
 - `severity=fail`：优先处理，或由用户明确接受；
 - `severity=warn`：视性价比处理；

@@ -16,7 +16,7 @@ head -5 data/<第一个数据文件>
 
 1. 写 `plan.json` 初版。字段可以粗，但必须包含：
    - `render_mode`: `structured` / `handwritten` / `template`
-   - `figure.page_cm`、`figure.base_font_pt`
+   - `figure.width_cm`（structured）/ `figure.page_cm`（手写、模板）、`figure.base_font_pt`
    - `map.region`、`map.projection`、`map.frame_cm`（3D 用 `map.perspective`）
    - `layout.panels`（多面板）
    - `elements`（色标/图例/比例尺/面板标签；多面板元素写 `panel`，跨面板色标写 `shared`）
@@ -37,17 +37,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage plan
 
 ## 1. 第一版图（6–15 次工具调用）
 
-按图型复制模板，不要先手算版式：
-
-| 图型 | 起点 |
-|---|---|
-| 二维地图/剖面/色标/图例 | `render_figure.py plan.json` |
-| 多面板/2×2 对比/共享色标/面板标签 | `references/templates/template_panels.py` |
-| 2 栏 XY / 对数轴 / 误差棒 / 功率谱 | `references/templates/template_xy_panels.py` |
-| 海岸线裁剪图像/掩膜叠加 | `references/templates/template_clipped_image.py` |
-| 3D 曲面/柱 | `template_3d_surface.py` / `template_3d_bars.py` |
-| 纹理/图案填充 | `template_patterns.py` |
-| 以上都不覆盖 | `references/handwritten_skeleton.py` |
+按图型选起点，不要先手算版式。**图型 → 模板的对应表只在
+`../../gmt_plot-plot/references/templates/README.md` 维护**；二维地图/剖面/色标/图例直接用
+`render_figure.py plan.json`，模板都不覆盖时用 `references/handwritten_skeleton.py`。
 
 要求：
 
@@ -55,8 +47,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage plan
 - 任何在 `/tmp` 里的原型，下一次工具调用必须复制进 `build/` 或丢弃。只存在于 `/tmp`
   的成果等于没做。
 - 每个逻辑层后调用 `snap()`；manifest 的 `steps` 是后面 measure 归因的依据。
-- 色标用 `H=True`（或按 `sqrt(width/15)` 补偿字号）；页面坐标文字先回到页面原点，
-  再用 `region=[0,W,0,H]` + `projection=f"X{W}c/{H}c"`。
+- 色标用 `H=True` 关掉 GMT 的字号缩放；页面坐标文字先回到页面原点，再用
+  `region=[0,W,0,H]` + `projection=f"X{W}c/{H}c"`（两条坑位见
+  `../../gmt_plot-plot/references/pygmt-gotchas.md` §1、§3.1）。
 
 ```bash
 python build/gmt_plot_hand.py     # 或 render_figure.py
@@ -98,6 +91,6 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
 | 症状 | 先查 |
 |---|---|
 | flow 说没有 plan/preflight | 是不是最后一条大命令才写？改成开工 5 次内写 plan |
-| 色标文字明显偏小 | 是否用了 `H=True`；没有就按 `sqrt(width/15)` 补偿 |
+| 色标文字明显偏小 | 是否用了 `H=True`（原理见 `pygmt-gotchas.md` §3.1） |
 | 多面板色标被量到页外/另一个面板 | plan 元素写 `panel: N`；跨面板写 `shared: true` |
 | 手写脚本 clean-copy 重跑失败 | 脚本是否读了 `plan.json`；把页面/图框/字号抄进 CONFIG |

@@ -1,0 +1,127 @@
+# 实现原理：一份坐标约定，三处各实现一遍
+
+整套流程只有一条硬约束：**布局在 plan.json 里是数字，画出来也必须是可测的数字**。
+脚本链围绕这一条分工——preflight 算、render 画、measure 量、finalize 收口、polish 改回去。
+
+```
+plan.json
+   │  preflight.py     纯算术，不碰 GMT：R1–R20 几何/字号/占用格/页面/中文预检/raw 提示/
+   │                   relations/计划契约；R21–R23 投影/CPT/对数轴先验（WARN）
+   ▼
+render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
+   │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
+   │                  → preview.py 栅格化：contact.png + diff_NN_<id>.png
+   ▼
+measure.py            PyMuPDF 读 PDF 结构，按 manifest 逐步差分
+   │                  → defects.json（FAIL/WARN + rule + element + step/diff）
+   ▼
+finalize.py           交付门：plan/preflight/defects/manifest/steps/脚本/visual_check/out.pdf
+   │                  → build/finalize.json；--rerun 在删掉 plan 链的副本里重跑脚本；
+   │                    --promote 可把原型收口为 build/out.pdf
+   ▼
+polish               改 plan 字段 → 重跑上面三步
+```
+
+## 1. 坐标约定
+
+`plan.json` 里的元素位置统一写成：
+
+```jsonc
+{"id":"cbar", "type":"colorbar", "anchor":"BR",
+ "offset_cm":[0.9,0.4], "size_cm":[0.3,11.0]}
+```
+
+语义：**元素的 `anchor` 角**落在「图框同名角 + offset_cm」处，y 轴向上，单位 cm。
+`preflight.element_bbox`、`render_figure.element_bbox`、`measure.expected_bbox` 是同一套算术的
+三份实现（刻意不共享模块：任何一份漂移，测试会立刻在 G3/G4 上炸出来）。
+放图框外时 offset 要减元素自身尺寸——这是最容易错的一步（`test/global_seismicity` 的图例是 `-1.8` 而不是 `-0.8`）。
+
+## 2. 渲染：为什么逐模块快照
+
+`render_figure.py` 的主循环：
+
+```python
+for layer in plan["layers"]:
+    draw_layer(fig, layer); snapshot(idx, layer["id"], layer["type"])
+draw frame; snapshot(...)
+for el in plan["elements"]:
+    draw_element(fig, el, ...); snapshot(idx, el["id"], el["type"])
+```
+
+- PyGMT 的 `savefig` 是**累积**的：每一版都包含前面所有模块，所以第 k 版减第 k-1 版 =
+  第 k 个模块新增的文本/矢量/位图。这是元素归因的全部机制，不需要标签、不需要局部重绘。
+- 每次 `savefig(..., crop=False)`，并 `pygmt.config(PS_MEDIA=...)`。`crop=True` 会把页面裁到
+  内容边界，页面原点变化，绝对 cm 坐标全部失效。
+- 页面策略：`figure.media="auto"` 时按图框/元素包围盒 + `page_margin_cm` 算自定义 `PS_MEDIA`；
+  固定纸张则居中。开头显式 `fig.shift_origin(...)` 抵消 GMT 默认的一英寸页边距。
+- `pygmt.config(MAP_FRAME_TYPE="plain")`：GMT 6.7 默认 `fancy`，矩形投影 + `af` 会画出棋盘格
+  边框；这是 eval 案例 04 的直接缺陷。
+- 中文预检：GMT 6.7 不会自动支持中文（只换字体仍乱码）。plan 的图上文字含中文时，必须声明
+  `figure.cjk_ready=true` + `figure.cjk_font`，否则 preflight R16 FAIL；内置范例改用英文标签。
+- **受控子集**：渲染器只实现 `--list-support` 列出的键，plan 里多写的键会 WARN（`--strict`
+  失败）。单个缺口写 `raw` 图层（原样输出、不测量）；整图缺口用
+  `references/handwritten_skeleton.py` 或模板，两者都保留 `manifest.json` + `steps/` + `out.pdf`。
+- `manifest.json` 记录 `{plan, final, page_cm, steps:[{index,id,kind,file}]}`，measure 只认这个清单。
+- **快照的消费端**：渲染完自动调用 `preview.py`，把每一版栅格化，并以上一版为底生成差分图
+  （新增墨迹红色、消失蓝色）。所有快照共用同一个 `PS_MEDIA`，差分不需要配准。
+  `build/preview/index.json` 是 steps → PNG 的映射，measure 用它给缺陷附 `diff` 路径。
+
+## 3. 测量：把 PDF 当数据库
+
+`measure.py` 对每一版快照做三件事：
+
+| 提取器 | 得到什么 | 怎么比较 |
+|---|---|---|
+| `text_items` | 文本 span：`{text, bbox, size}` | 集合差 → 本步新增文字；判字号、重叠、压数据 |
+| `drawing_items` | 矢量：`{bbox, items, type}`，"l" 线段分类成水平/垂直 | 集合差 → 本步新增矢量；判锚点角与尺寸 |
+| `image_items` | 位图 bbox | 集合差 → 本步新增位图；色标条就是一张渐变位图 |
+
+坐标统一用 `to_frame_cm()` 从 PDF 的「左上原点、y 向下」换到「图框左下原点、y 向上、cm」，
+之后所有断言都在同一坐标系里做加减。
+
+`defects.json` 里模块级条目还带 `step` 和 `diff`（相对 `build/`），因此“哪条缺陷 → 哪一层 →
+看哪张图”是一条直接链接，不需要对多张累计 PDF 做心算。
+
+## 4. 图框定位（G2 的前置）
+
+图框不是靠找最大的黑框，而是**重建四条边**：
+
+1. 收集所有水平/垂直线段（长度 > 页面宽/高的 8%），按坐标聚类；
+2. 所有 x 簇 × y 簇两两组合，检查四条边是否被线段**并集覆盖**（`covered()`）；
+3. 曲线投影（Robinson 等）没有直边 → 回退到全页最大绘制对象的包围盒；
+4. 多个候选时取面积最大的一档（≥95%），再取其中**最小**的——`af`+`WSne` 会把框描两遍，
+   两圈线相距约 0.1cm，外圈是笔宽撑出来的。
+
+踩过的坑：GMT 会把每条边按刻度拆成多段，不能要求"一条线贯穿全边"；双线框会让"相邻簇配对"
+永远配不到左右两边。这两条都写在 `test/README.md` 的问题清单里。
+
+## 5. 测量契约
+
+G1–G6、T1–T3、D1 的断言、期望值来源、容差与 FAIL/WARN 级别，以及 `defects.json`
+的字段和退出码，只在 `../../gmt_plot-verify/SKILL.md` 维护；本节不复制一份，避免两处漂移。
+
+测量实现上的两个非显然设计留在这里：
+
+- **为什么用分位数判 D1**：海岸线的墨迹高度偏斜，mean+σ 在正常地图上选不出任何格子，
+  所以取 8×8 格计数的 80 分位（下限 5）。
+- **为什么 G4 只比一个轴**：`CTRL_SIZE` 声明每个元素哪些边是渲染器显式设定的；
+  图例高度、比例尺长度由 GMT 自适应，只能 WARN，否则每次测量都在和 GMT 的排版算法吵架。
+
+## 6. 测试怎么保证"校验真的会失败"
+
+- `cases/*/check.py --self-test` 会把 plan 的某个字段改掉 0.5cm 再测，**要求必须报出 G4/G3**；
+  `coast_colorbar` 还会把标语移到 113°E,22°N 的密集格上，要求 D1 必须触发。
+- `test/run_all.py` 用真实需求跑全链路，`expect.json` 精确声明 `preflight` / `render` /
+  FAIL 数 / WARN 规则集合（多一条 WARN 也算不通过）。已知缺口写 `render:"unsupported"`，
+  补上实现后该用例会立刻 FAIL，提醒更新预期。
+- `test/check_docs.py` 从 preflight 的实际行为反推色标长边/厚度边界，与
+  `../../gmt_plot-plan/references/layout-guide.md` 里写的区间对比，防止文档与校验器再次漂移。
+
+## 7. 已知局限
+
+- 曲线投影的图框只能取包围盒，G2 是近似值；
+- 渲染器不发射 subplot/3D/drape/pattern：这些走 `../../gmt_plot-plot/references/templates/`，
+  仍要求 plan + preflight + measure + finalize；多面板的面板几何可测，但快照仍按整图归因；
+- D1 只看矢量/文字墨迹，纯栅格底图的"数据密度"无法判断；
+- 图例高度、比例尺长度由 GMT 自适应，plan 只能估，因此最多 WARN；
+- 内容是否正确（数据、地质含义）不在测量范围内，仍需人看图。

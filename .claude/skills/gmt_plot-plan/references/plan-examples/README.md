@@ -38,4 +38,4 @@
 - `global_seismicity` / `horizontal_colorbar` / `left_colorbar` / `profile_section`：
   各用例目录下的小样本
 - `scs_relief`：`@earth_relief_05m` 按 region 裁剪（`gmt grdcut`），
-  完整走查见 `../../gmt_plot-pipeline/references/walkthrough-scs.md`
+  完整走查见 `../../../gmt_plot-pipeline/references/walkthrough-scs.md`

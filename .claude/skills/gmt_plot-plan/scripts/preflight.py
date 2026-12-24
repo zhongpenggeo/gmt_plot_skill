@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R20, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R23, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
     python preflight.py plan.json [--json report.json] [--no-json] [--strict]
@@ -50,7 +50,8 @@ Severity policy（这是契约检查器，不是美术指导）
   FAIL  输出会错/不可用，或 plan 明确声明的契约被违反。
   WARN  期刊/版式惯例；--strict 时才升为失败。
 
-规则（阈值来自 references/layout-guide.md 与期刊制图惯例）
+规则（阈值以本脚本为唯一真源；references/layout-guide.md 的同一组区间由
+test/check_docs.py 对照本脚本的实际行为核对）
   R1  色标长边 = 图框/总版面宽高 × 0.60~0.80             [WARN]
   R2  色标短边（厚度）0.25~0.45 cm                       [WARN]
   R3  色标与图框净距推荐 >= 0.5cm；压框仍由 R9 判 FAIL

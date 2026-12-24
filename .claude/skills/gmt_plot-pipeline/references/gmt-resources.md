@@ -1,6 +1,6 @@
 # GMT / PyGMT 资源索引
 
-> **数据下载参考**: 具体可用的数据集名称、分辨率和下载方式请查阅下载技能的 `../gmt_plot-download/references/datasets.md`。本文档聚焦模块、CPT 和文档资源。
+> **数据下载参考**: 具体可用的数据集名称、分辨率和下载方式请查阅下载技能的 `../../gmt_plot-download/references/datasets.md`。本文档聚焦模块、CPT 和文档资源。
 > **本流水线用 PyGMT 0.19 + GMT 6.7**：下表列出 PyGMT 调用；Python 参数名与 GMT 短选项一一对应，frame 字符串语法完全相同。
 
 ## 官方资源
@@ -57,7 +57,7 @@ GMT 内置很多 CPT：
 - `no_green`: 无绿色彩
 
 > 场景 → CPT 的推荐表和发散/循环/分类三类规则见 plan 技能的
-> `../gmt_plot-plan/references/cpt-guide.md`；`rainbow`/`jet` 不建议作为定量场的默认色标。
+> `../../gmt_plot-plan/references/cpt-guide.md`；`rainbow`/`jet` 不建议作为定量场的默认色标。
 
 查看所有内置 CPT：`gmt makecpt -C` 后 Tab 补全，或 `gmt --show-datadir`/`ls $(gmt --show-sharedir)/cpt`。
 

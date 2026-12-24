@@ -1,6 +1,10 @@
 # GMT 图件组件排版参考指南
 
-本文档包含组件位置分配所需的详细参考表格、计算公式和 GMT 参数模板。由 `gmt_plot:plan` 技能的第六步和第七步引用。
+本文档包含组件位置分配所需的详细参考表格、计算公式和 plan 写法。由 `gmt-plot-plan`
+技能的第六步和第七步引用。
+
+**单一真源**：组件位置、尺寸和阈值只在本文档维护。数值与 `preflight.py` 的 R1–R12
+一致，以脚本为准；`test/check_docs.py` 会核对本文列出的区间。
 
 ---
 
@@ -84,16 +88,22 @@
 
 ### 3.2 尺寸计算
 
-```
-色标长度 = 主图框对应维度 × 0.65 ~ 0.85
-  - 右侧色标：长度 = 主图框高度 × 0.70（推荐）
-  - 底部色标：长度 = 主图框宽度 × 0.70（推荐）
-  - 下限：不低于对应维度的 50%
+以下区间与 `preflight.py` R1/R2 一致（检查器是唯一真源）：
 
-色标宽度 = 0.2 ~ 0.4 cm
-  - 标准：0.3 cm
-  - 大图（> A3）：0.4 cm
 ```
+色标长度 = 图框对应维度 × 0.60 ~ 0.80
+  - 右侧色标：长度 = 图框高度 × 0.70（推荐）
+  - 底部色标：长度 = 图框宽度 × 0.70（推荐）
+
+色标厚度 = 0.25 ~ 0.45 cm
+  - 标准：0.30 cm
+  - 宽图/大图：0.40 cm
+```
+
+**多面板图的“对应维度”**：默认是**单个面板**的高/宽。色标横跨整排
+（plan 里写 `"shared": true`，或长度超过单面板对应维度 5% 以上）时，
+分母换成 `layout.panels` 的**总版面**高/宽，否则会出现“12 cm 色标 = 两排
+7 cm 面板的 171%”这种假警告。
 
 ### 3.3 偏移计算
 
@@ -102,28 +112,26 @@
 推荐范围：0.5 ~ 1.0 cm，出版级取上限
 ```
 
-### 3.4 GMT 参数模板
+### 3.4 plan 写法
 
-```bash
-# 右侧色标（最常用）
-gmt colorbar -DjMR+o<水平偏移>c/0c+w<色标长度>c/<色标宽度>c+h
+位置用 `anchor + offset_cm`，尺寸用 `size_cm`（宽, 高）：
 
-# 底部色标
-gmt colorbar -DjBC+o0c/<-垂直偏移>c+w<色标长度>c/<色标宽度>c+h
-
-# 左侧色标
-gmt colorbar -DjML+o-<水平偏移>c/0c+w<色标长度>c/<色标宽度>c+h
-
-# 典型值：
-#   右侧色标水平偏移：0.5 ~ 1.0 cm
-#   底部色标垂直偏移：0.5 ~ 1.0 cm
+```json
+{"id": "cbar_elev", "type": "colorbar", "cpt": "geo",
+ "label": "Elevation (m)", "anchor": "MR",
+ "offset_cm": [0.8, 0.0], "size_cm": [0.3, 10.5]}
 ```
 
-**注意**：`+o` 是“色标边缘离图框”的 GMT 语义；plan 的 `anchor + offset_cm`
-是“锚点在图框角 + 偏移，色标按 `size_cm` 从锚点展开”的 bbox 语义。手写脚本
-若要用 plan bbox 精确复现，改用 `x<左>c/<下>c+jBL+w<长>c/<宽>c`，而不是
-`JMR+o`；两者通常差一个色标厚度。GMT ≥6.5 还会按
-`sqrt(width/15)` 缩放色标字号，交付脚本用 `H=True`（`-H` 现代色标）避免。
+- 右侧竖色标：`anchor="MR"`，`offset_cm=[偏移, 0]`，`size_cm=[厚, 长]`
+- 底部横色标：`anchor="BC"`，`offset_cm=[0, -偏移]`，`size_cm=[长, 厚]`
+- 左侧竖色标：`anchor="ML"`，`offset_cm=[-偏移, 0]`
+
+偏移取 §3.3 的公式值，推荐 0.5 ~ 1.0 cm。**注意语义**：GMT 的
+`colorbar -DjMR+o<偏移>` 是“色标边缘离图框”，plan 是“锚点在图框角 + 偏移，
+按 `size_cm` 从锚点展开”，两者通常差一个色标厚度；手写脚本直接用页面坐标
+`x<左>c/<下>c+jBL+w<长>c/<宽>c` 才能精确复现 plan。GMT ≥ 6.5 会按
+`sqrt(width/15)` 缩放色标字号，PyGMT 用 `H=True` 关掉（见
+`../../gmt_plot-plot/references/pygmt-gotchas.md` §3）。
 
 ---
 
@@ -154,25 +162,32 @@ gmt colorbar -DjML+o-<水平偏移>c/0c+w<色标长度>c/<色标宽度>c+h
 | 海洋区域 | 最远离陆地的角落 | 不遮挡海岸线和岛屿标注 |
 | 极地区域 | 最远离研究站的角落 | 避免遮挡科考站标注 |
 
-### 4.3 偏移计算
+### 4.3 偏移与尺寸
 
 ```
 偏移量(cm) = max(0.2, 图框短边(cm) × 0.02)
 推荐范围：0.3 ~ 0.5 cm
 大图（> A4）：0.5 ~ 0.8 cm
+
+图例宽度：3.0 ~ 5.0 cm（超出只 WARN，装不下才 FAIL）
+图例高度：不超过图框高度的 30%（preflight R4）
 ```
 
-### 4.4 GMT 参数模板
+### 4.4 plan 写法
 
-```bash
-# 推荐方式：-Dj 参考位置 + 偏移
-gmt legend -DjTR+o-0.3c/-0.3c+w<图例宽度>c -l1p
-
-# 备选方式：图框坐标（-Dx，值域 0-1，左下角原点）
-gmt legend -Dx0.92c/0.92c+w<图例宽度>c -l1p
-
-# 图例宽度建议：3.0 ~ 5.0 cm（视标注文字长度而定）
+```json
+{"id": "legend_events", "type": "legend", "anchor": "TR",
+ "offset_cm": [-0.4, -0.4], "size_cm": [4.0, 1.4],
+ "items": [{"symbol": "c", "size_cm": 0.25, "fill": "red",
+            "pen": "0.5p", "text": "Epicenter"}]}
 ```
+
+- 锚点角与偏移同 GMT `-Dj`：往框内放用负值（`TR` + `[-0.4, -0.4]`）。
+- `size_cm` 的高度是估值：GMT 自己排版，measure G5 对图例高度只做 0.5 cm
+  或 25% 的 WARN，不按 `size_cm` FAIL。
+- 多个图例需要紧贴时，用 `relations` 声明
+  （`{"type": "stacked", "side": "above", "a": ..., "b": ..., "gap_cm": 0.2}`），
+  由 measure G6 核对，而不是手算叠加高度。
 
 ---
 
@@ -185,29 +200,20 @@ gmt legend -Dx0.92c/0.92c+w<图例宽度>c -l1p
 - 偏移范围：0.5 ~ 1.5 cm（约占图框对应边长的 5-10%）
 - 不与图例或指北针同角
 
-### 5.2 GMT 参数模板
+### 5.2 plan 写法
 
-```bash
-# 方式一：地图坐标定位（推荐，自动适配投影）
-gmt basemap -Lg<经度>/<纬度>+w<距离>k+c<经度>/<纬度>+f
-
-# 方式二：相对位置定位
-gmt basemap -LjBL+o<X偏移>c/<Y偏移>c+w<距离>k+f
-
-# 参数说明：
-#   -Lg: 地图坐标位置绘制
-#   -Lj: 参考位置（BL=左下角, BR=右下角）
-#   +w:  实际距离（k=km）
-#   +c:  标注文字位置
-#   +f:  花哨样式（交替黑白方块）
-
-# 示例：左下角偏移 0.6cm，200 km 比例尺
-gmt basemap -LjBL+o0.6c/0.6c+w200k+f
+```json
+{"id": "scalebar", "type": "scalebar", "anchor": "BL",
+ "offset_cm": [0.6, 0.6], "size_cm": [4.0, 0.4], "length_km": 500}
 ```
+
+`length_km` 是地理距离（preflight R6 用 `map.span_km` 校验比例 0.25–0.35）；
+`size_cm` 只描述 bbox 估值，渲染器按 `length_km` 和投影算实际长度。手写脚本
+对应用 GMT `-LjBL+o0.6c/0.6c+w500k+f` 或地图坐标 `-Lg<经度>/<纬度>+w500k+f`。
 
 ### 5.3 比例尺距离选择
 
-选取图幅宽度的 1/4 ~ 1/3 对应的实际距离，取整到合适数量级：
+选取图幅跨度的 0.25 ~ 0.35（preflight R6），取整到 1/2/5 × 10^n：
 
 | 图幅实际跨度 | 推荐比例尺距离 |
 |------------|-------------|
@@ -245,25 +251,15 @@ gmt basemap -LjBL+o0.6c/0.6c+w200k+f
 - 偏移：`max(0.4, 图框短边(cm) × 0.03)`，推荐 0.4 ~ 1.0 cm
 - 尺寸：0.8 ~ 2.0 cm
 
-### 6.3 GMT 参数模板
+### 6.3 plan 写法
 
-```bash
-# 右上角指北针
-gmt basemap -TdjTR+o-<X偏移>c/-<Y偏移>c+w<尺寸>c+f<字体>
-
-# 左上角指北针
-gmt basemap -TdjTL+o<X偏移>c/-<Y偏移>c+w<尺寸>c+f<字体>
-
-# 参数说明：
-#   -Td: 指北针（d = directional / compass rose）
-#   jTR/jTL: 参考位置（TR=右上角, TL=左上角）
-#   +o: 偏移（负值向内侧）
-#   +w: 尺寸（cm）
-#   +f: "N"标注字体规格
-
-# 示例：右上角偏移 0.5cm，1.0cm 指北针
-gmt basemap -TdjTR+o-0.5c/-0.5c+w1.0c+f8p,Helvetica,black
+```json
+{"id": "northarrow", "type": "northarrow", "anchor": "TL",
+ "offset_cm": [0.6, -0.6], "size_cm": [1.2, 1.2]}
 ```
+
+`size_cm` 两维相等；preflight R7 校验 0.8 ~ 2.0 cm。手写脚本对应
+`gmt basemap -TdjTL+o0.6c/-0.6c+w1.2c+f8p,Helvetica,black`。
 
 ---
 
@@ -278,15 +274,20 @@ gmt basemap -TdjTR+o-0.5c/-0.5c+w1.0c+f8p,Helvetica,black
 
 **中国地图南海诸岛插图标准：**
 - 位置：主图框右下角
-- 大小：主图框面积的 8-15%
+- 大小：主图框面积的 8-15%（preflight R8）
 - 与主图框间距：0.3 ~ 0.5 cm
 
-```bash
-# GMT inset 方式
-gmt inset begin -DjBR+o-0.3c/0.3c+w3.5c/3c
-  # ... 南海诸岛绘制命令 ...
-gmt inset end
+```json
+{"id": "inset_scs", "type": "inset", "anchor": "BR",
+ "offset_cm": [-0.3, 0.3], "size_cm": [3.5, 3.0],
+ "region": [105, 125, 10, 25], "projection": "M3.5c",
+ "layers": [{"id": "inset_coast", "type": "coast",
+             "shorelines": "0.3p,black", "water": "white",
+             "land": "lightgray"}]}
 ```
+
+手写脚本对应 GMT `inset begin -DjBR+o-0.3c/0.3c+w3.5c/3c`；插图内图层与主图
+用同一套 `region`/`projection` 规则。
 
 ---
 
@@ -329,17 +330,17 @@ gmt inset end
 
 ### 画布参数
 - 图件尺寸: W cm × H cm
-- 投影: -JXxx
+- 投影: `M12c` / `N12c` …（见 `projection-guide.md`）
 
 ### 组件位置一览
 
-| 组件 | 是否绘制 | 位置 | 偏移/参数 | 尺寸 |
-|------|---------|------|----------|------|
-| 色标 | ✅ | 右侧 | +o0.8c/0c | 8.4c×0.3c |
-| 图例 | ✅ | 右上角 | -DjTR+o-0.3c/-0.3c | 宽4.0c |
-| 比例尺 | ✅ | 左下角 | -LjBL+o0.6c/0.6c+w200k+f | — |
-| 指北针 | ✅ | 左上角 | -TdjTL+o0.5c/-0.5c+w1.0c | 1.0c |
-| 插图 | ✅ | 右下角 | -DjBR+o-0.3c/0.3c+w3.5c/3c | 3.5×3c |
+| 组件 | 是否绘制 | anchor | offset_cm | size_cm |
+|------|---------|--------|-----------|---------|
+| 色标 | ✅ | MR | 0.8, 0.0 | 0.3 × 8.4 |
+| 图例 | ✅ | TR | -0.4, -0.4 | 4.0 × 1.4 |
+| 比例尺 | ✅ | BL | 0.6, 0.6 | 4.0 × 0.4（length_km 200） |
+| 指北针 | ✅ | TL | 0.6, -0.6 | 1.2 × 1.2 |
+| 插图 | ✅ | BR | -0.3, 0.3 | 3.5 × 3.0 |
 
 ### 空白区分析
 - 区域类型: [大陆型/海洋型/混合型]

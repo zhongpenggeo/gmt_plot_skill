@@ -156,7 +156,26 @@ def main():
     print(f"priors:        {last3}")
     if code3 != 0 and args.verbose:
         print(out3)
-    return 0 if (not bad and code == 0 and code2 == 0 and code3 == 0) else 1
+
+    # Doc <-> checker consistency (colorbar intervals in layout-guide).
+    code4, out4 = run([sys.executable, str(HERE / "check_docs.py")], HERE)
+    last4 = out4.strip().splitlines()[-1] if out4.strip() else "FAIL check failed"
+    if last4.startswith("docs: "):
+        last4 = last4[len("docs: "):]
+    print(f"docs:          {last4}")
+    if code4 != 0 and args.verbose:
+        print(out4)
+
+    # Skill packaging convention (kebab name, size, allowed keys).
+    code5, out5 = run([sys.executable, str(HERE / "check_skills.py")], HERE)
+    last5 = out5.strip().splitlines()[-1] if out5.strip() else "FAIL check failed"
+    if last5.startswith("skills: "):
+        last5 = last5[len("skills: "):]
+    print(f"skills:        {last5}")
+    if code5 != 0 and args.verbose:
+        print(out5)
+    return 0 if (not bad and code == 0 and code2 == 0 and code3 == 0
+                 and code4 == 0 and code5 == 0) else 1
 
 
 if __name__ == "__main__":

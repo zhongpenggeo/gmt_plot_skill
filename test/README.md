@@ -67,6 +67,19 @@ python test/run_all.py --only regional_relief --verbose
 - `references/projection-guide.md` 的 13 个“常见区域”推荐投影必须各自通过规则——
   改指南或改规则导致两者不一致时测试失败，保证先验表和 preflight 同步。
 
+`check_docs.py` 守住文档与校验器一致：
+
+- 扫描色标长边比例与厚度，从 preflight 的**实际行为**反推 R1/R2 的接受区间；
+- 要求 `gmt_plot-plan/scripts/preflight.py` 的 docstring 和
+  `references/layout-guide.md` 写的区间与之相同，并拒绝旧的 `0.65 ~ 0.85` /
+  `0.2 ~ 0.4 cm` 残留；
+- 要求 layout-guide 记录多面板色标的分母规则（`shared` / 总版面）。
+
+`check_skills.py` 按 Agent Skills 打包规范检查 7 个 SKILL.md：frontmatter 只有允许的键、
+`name` 是 kebab-case 且等于目录名的 kebab 形式、description ≤1024 字符、SKILL.md ≤500 行。
+目录名保留 `gmt_plot-*`（外部测评器按这个前缀匹配 transcript），frontmatter 用 `gmt-plot-*`
+作为可移植别名；Claude Code 以目录名为准，两者不会互相覆盖。
+
 `run_all.py` 最后会自动调用它们。
 
 ## 目录约定

@@ -1,5 +1,5 @@
 ---
-name: gmt_plot:plot
+name: gmt-plot-plot
 description: >
   GMT 绘图执行技能。根据 plan.json 用 PyGMT 渲染图件（scripts/render_figure.py），
   逐模块保存快照供校验阶段归因。必要时也可手写 PyGMT 或 Bash GMT 代码。
@@ -40,17 +40,13 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
 - plan.json → **PyGMT**；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
 - 渲染后自动跑 `preview.py`：`build/preview/contact.png` 是全部快照的接触表，`diff_NN_<id>.png` 把上一步压成浅灰、本步新增墨迹标红——**调图时先看这一张差分图，而不是对比 N 张 PDF**
 - 强制 `crop=False`：裁边会改变页面原点，测量就失去绝对坐标
-- 页面由 `figure.media` 决定：`"auto"`（默认）= 图框与元素包围盒 + `page_margin_cm`（默认 1.5）每边；`"A4"`/`"letter"` = 固定纸张但把内容**居中**。渲染器用 `fig.shift_origin` 抵消 GMT 默认的一英寸页边距，所以页面原点仍是已知的绝对坐标
+- 页面由 `figure.media` 决定：`"auto"`（默认）= 图框与元素包围盒 + `page_margin_cm`（默认 1.5）每边；`"A4"`/`"letter"` = 固定纸张但把内容**居中**。渲染器用 `fig.shift_origin` 抵消 GMT 默认的一英寸页边距，页面原点仍是已知的绝对坐标（原理与手写注意点见 `references/pygmt-gotchas.md` §1）
 - 必须 `pygmt.config(MAP_FRAME_TYPE="plain")`。GMT 6.7 的默认值是 `fancy`，在 Mercator/线性投影 + `frame=["af","WSne"]` 下会画出黑白棋盘格边框（案例 04 的实测缺陷）
-- **所有修饰组件的位置都由 anchor/offset_cm/size_cm 推导，不要手写位置字符串**。五条实测出来的 GMT 反直觉行为（GMT 6.7 / PyGMT 0.19，每条都做过对照实验）：
-  - 色标：只有 `-Dx<x>/<y>+jBL` 能保证图框 cm 坐标精确（实测 0.00 cm）；`-Dj/-DJ` 的 `+o` 语义随 `+j` 变化，不要用
-  - 色标 `+w` 是 `<length>/<thickness>`，默认竖排，`+h` 才横排
-  - 色标注记默认在竖标的**右侧**、横标的**下方**；所以色标放左边（竖）或上方（横）时标注会压在地图上，必须 `+mal` 翻面（`+ma+ml` 解析不了，只有 `+ma` 生效）
-  - GMT ≥6.5 会按色标长度自动缩放字号（5cm 的尺只剩 4pt），渲染器统一加 `-H`，字号以 plan 为准
-  - 图例/比例尺/指北针/插图用 `Position(cstype="plotcoords", anchor=...)` 直接给绝对 cm 点，绕开 `+o` 的正负问题
-  - 色标 CPT 可写 `{"base": "seis", "range": [0, 700, 100]}`，渲染器用 `makecpt` 落成文件；只写内置名字会按 CPT 自身区间标注（常常是 0–1）
-  - `plot` 图层不写 `style` 就是画线；**不要写 `style: ""`**，空字符串会发出空 `-S`，GMT 静默不画
-  - frame 列表里的 `+t/+s/...` 修饰必须**并入某个轴项**（`["af", "WSne+t标题"]`）。单独写成 `"+t标题"` 时 PyGMT 会把它拆成独立的一次 `-B`，GMT 直接拒绝整条边框（`Offending option -BWSne`）；渲染器的 `normalize_frame` 会兜底合并，但手写代码时要自己注意
+- **所有修饰组件的位置都由 anchor/offset_cm/size_cm 推导，不要手写位置字符串**。
+  色标 `-Dx` 精确坐标、`+w` 的 `<length>/<thickness>` 顺序、`-H` 关字号缩放、
+  `Position(...plotcoords)`、frame 修饰必须并入轴项、空 `style` 会静默不画——
+  这些 GMT 6.7 / PyGMT 0.19 的实测行为逐条记在
+  `references/pygmt-gotchas.md` §3–§6，写代码前先读，不要在 SKILL 里另抄一份。
   - 一次 basemap 里传两个 `-B`（如 `af` + `WSne`）可能把图框描两遍，两圈线相距约 0.1cm；measure 会在近等面积候选里取内圈，不要被外圈多出的 0.2cm 吓到
 - 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw / categorical；
   element：colorbar / legend / scalebar / northarrow / inset / text / panel_label
@@ -79,7 +75,7 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 ## 前提条件
 
 1. `plan.json` 已通过 preflight 硬门（退出码 0），`plan.md` 已生成
-2. 确认所有需要的数据已经就绪（如未就绪，建议用户先运行 `gmt_plot:download`）
+2. 确认所有需要的数据已经就绪（如未就绪，建议用户先运行 `gmt_plot-download`）
 3. 确认环境可用：`conda activate gmt && python3 -c "import pygmt; print(pygmt.__version__)"`（本机为 `/home/pengzhong/miniconda3/envs/gmt`，PyGMT 0.19 + GMT 6.7）
 
 ## 手改生成的脚本
@@ -191,7 +187,7 @@ fig.savefig("build/steps/02_colorbar.pdf", crop=False)
 ### 编写原则
 
 1. 严格按照 plan.json 中的数值（region、projection、frame_cm、字号、颜色）
-2. 每次 `savefig(..., crop=False)`；页面用自定义 `PS_MEDIA`（内容+边距）或固定纸张，并显式 `shift_origin`，否则页面原点漂移、测量失效
+2. 每次 `savefig(..., crop=False)`；页面用自定义 `PS_MEDIA`（内容+边距）或固定纸张，并按 `references/pygmt-gotchas.md` §1 处理页面原点，否则测量失效
 3. 投影与 `-R` 保持一致；`-B` 用列表写（`frame=["af", "WSen", "+t标题"]`）
 4. CPT 与数据类型匹配：内置名只适合定名 CPT；有明确数据范围时用 `{"base","range"}` 生成
 5. 地形图加 `shading="+d"`（或按 plan 的 `-I` 参数）
@@ -247,7 +243,7 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 
 ### 4. 交给校验
 
-渲染成功不等于画对。必须调用 `gmt_plot:verify`（`measure.py`）对 PDF 做几何测量，
+渲染成功不等于画对。必须调用 `gmt_plot-verify`（`measure.py`）对 PDF 做几何测量，
 拿到 `defects.json` 后才能进入 polish 或交付。
 
 ## 输出格式
@@ -293,16 +289,16 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 
 ## 已知缺口与模板路线
 
-`render_figure.py` 不发射下列模块。它们有通用模板，不能因为换写法就绕过计划/测量：
+`render_figure.py` 不发射 3D 曲面/柱、多面板、栅格掩膜、图案纹理这几类版式。
+**模板清单、每个模板对应的需求与 plan 字段只在
+`references/templates/README.md` 维护**；本文件不重复列表。
 
-| 需求 | 模板 |
-|---|---|
-| 3D 曲面、drape 贴图 | `references/templates/template_3d_surface.py` |
-| 3D 柱/杆 | `references/templates/template_3d_bars.py` |
-| 多面板地图/组合图（逐格内容、共享色标、面板标签） | `references/templates/template_panels.py` |
-| XY 多面板（折线/散点/误差棒/置信带、对数轴、共享轴标题） | `references/templates/template_xy_panels.py` |
-| 栅格掩膜/陆地裁剪 + 顶部色标 + 说明框 | `references/templates/template_clipped_image.py` |
-| 图案/纹理填充 | `references/templates/template_patterns.py` |
+复制对应模板到 `build/gmt_plot_hand.py`，改顶部 CONFIG。流程仍要求
+`plan.json`（`render_mode: "template"`），模板产出相同的 `steps/`、`manifest.json`、
+`out.pdf`，measure/finalize 照常工作。多面板必须在 plan 里写 `layout.panels` 和
+单面板 `map.frame_cm`；3D 用 `map.perspective`。共享色标写 `shared: true`，只属于
+某个面板的色标/图例写 `panel: N`。模板运行时是否读 plan、如何保证独立重跑，见
+`../gmt_plot-pipeline/SKILL.md`「重要原则」。
 
 模板之外的实测坑位（页面原点、色标字号/bbox、图例 spec、掩膜、描边地名、
 斜 Mercator）见：
@@ -314,14 +310,6 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 **选什么**（投影/CPT/坐标轴）不是本技能的职责，先看 plan 技能的实测决策表：
 `../gmt_plot-plan/references/projection-guide.md`、`cpt-guide.md`、`xy-axes-guide.md`。
 
-用法：复制到 `build/gmt_plot_hand.py`，改顶部 CONFIG。流程仍要求
-`plan.json`（`render_mode: "template"`），但模板运行时**不读**它：CONFIG 里的页面、
-图框、视角、面板行列/间距必须与 plan 对齐；产出相同的 `steps/`、`manifest.json`、
-`out.pdf`，因此 measure/finalize 照常工作。多面板必须在 plan 里写
-`layout.panels` 和单面板 `map.frame_cm`；3D 用 `map.perspective`。共享色标在
-plan 的 `elements` 里写 `shared: true`，只属于某个面板的色标/图例写 `panel: N`。
-
 - 只有单项参数缺失时，优先用 plan 的 `raw` 图层补那一块，仍保留快照。
 - `element.type == "symbol"` 尚未实现；需要时手写 `fig.plot(style="c...")` 并保留对应快照。
-- 不要停在“无法渲染”：要么走模板，要么用手写骨架；两条路都要求最小 plan，
-  但交付脚本本身都不读 plan.json。
+- 不要停在“无法渲染”：要么走模板，要么用手写骨架；两条路都要求最小 plan。

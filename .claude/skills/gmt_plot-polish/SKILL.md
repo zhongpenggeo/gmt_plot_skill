@@ -1,5 +1,5 @@
 ---
-name: gmt_plot:polish
+name: gmt-plot-polish
 description: >
   GMT 图件修饰技能。根据反馈（measure.py 的 defects.json、用户直接建议、审阅文件）
   修改 plan.json，重新渲染并测量，直到缺陷消除。可以独立运行。
@@ -25,12 +25,12 @@ description: >
 
 反馈来源：
 
-1. **`defects.json`**：`gmt_plot:verify` 产出的几何缺陷，带 check id（G2/G3/G4…）与模块归属
+1. **`defects.json`**：`gmt_plot-verify` 产出的几何缺陷，带 check id（G2/G3/G4…）与模块归属
 2. **用户直接建议**：对话中提出的修改意见
 3. **用户建议文件**：如 `review_user.md`，逐条处理
 4. **视觉自检**：`build/visual_check.md`（pipeline 阶段四点一，执行 Agent 自己看图后的
    通过项/问题/证据/建议）。这是主流程的常规反馈来源，不需要额外模型调用。
-5. **可选独立复核**：`build/review/review_findings.json`（`gmt_plot:compare` 归一化后的模型意见）
+5. **可选独立复核**：`build/review/review_findings.json`（`gmt_plot-compare` 归一化后的模型意见）
    及其可读版 `review_model.md`。先按 `severity` 排队：fail > warn > info；
    `plan_path` 有值就落到该字段，没有就按 `dimension` 找位置。
    **模型意见是建议**：与用户需求冲突时以用户为准；改完仍要 preflight → render → measure。
