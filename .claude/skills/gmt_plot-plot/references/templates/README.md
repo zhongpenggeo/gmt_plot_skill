@@ -1,8 +1,10 @@
 # 高级版式模板
 
-结构化渲染器（`render_figure.py`）覆盖二维地图/剖面/图例/色标等常用组合。
-以下能力不在渲染器里，但也不能因此绕过契约：复制模板到 `build/`，改顶部
-CONFIG，照常要求 plan、preflight、steps、manifest、measure、finalize。
+结构化渲染器（`render_figure.py`）覆盖二维地图/剖面/图例/色标，以及
+`subplot` 多面板和 `grdview`/`plot3d` 三维。下面这些是渲染器仍不覆盖、
+或需要比结构化字段更精细控制的版式；复制模板到 `build/plot.py` 或
+`build/proto/`，改顶部 CONFIG，照常要求 plan、preflight、steps、manifest、
+measure、finalize。
 
 模板脚本是**独立交付物**：运行时**不读** `plan.json`（不变量见
 `../../../gmt_plot-pipeline/SKILL.md`「重要原则」7）。CONFIG 里的页面、图框、
@@ -90,11 +92,14 @@ fill="white", pen="0.6p,black", clearance=...)` 与模板同款白底黑框，�
 - **3D 自动居中**：3D 模板先画一张草稿、量出内容包围盒，再整体居中重画。
   内容超出可用区域时会在 stderr 给出尺寸警告；先加大页面，或缩小
   `PROJECTION`/`ZSIZE`。3D 轴注记由 GMT 按 70% 绘制，measure 的 T1 已接受。
+  结构化 `grdview`/`plot3d` 也能直接渲染；需要**精确居中/固定纸张**时仍用模板。
 - **面板模板不用 `fig.subplot`**：GMT 会在 margins 之外自动加刻度注记空间，
   实际间距无法与 plan 对齐。模板按 `MARGIN + col*(SUB_W+gap)` 逐面板定位，
-  间距即 `gap_cm`，每个面板单独一张快照便于归因。
+  间距即 `gap_cm`，每个面板单独一张快照便于归因。结构化多面板已支持：
+  plan 里用 `"type":"subplot"` + `layout.panels`，不需要模板。
 - **页面原点**：所有模板开头都有 `fig.shift_origin("0c","0c")`，抵消 PyGMT
-  默认的 1 英寸内缩；原因和手写注意点见 `../pygmt-gotchas.md` §1。
+  默认的 1 英寸内缩；随后 `os.chdir(ROOT)`，DATA 等路径写相对于工作区根的短路径。
+  原因和手写注意点见 `../pygmt-gotchas.md` §1。
 
 ## 三条硬约束
 
@@ -107,7 +112,7 @@ fill="white", pen="0.6p,black", clearance=...)` 与模板同款白底黑框，�
 
 ```bash
 python3 .../gmt_plot-plan/scripts/preflight.py plan.json
-python build/gmt_plot_hand.py
+python build/plot.py
 python3 .../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json
 # 视觉检查写入 build/visual_check.md
 python3 .../gmt_plot-pipeline/scripts/finalize.py --workdir . --rerun

@@ -285,6 +285,19 @@ EOF
     长色标；此时 `size_cm` 是共享元素自身尺寸，不是单面板尺寸
 - `layers[]`：每个图层给 `id`、`type` 和该类型支持的键；**支持表以
   `render_figure.py --list-support` 为准**，不要凭印象加字段（未知键会 WARN，`--strict` 失败）。
+  - 结构化多面板用一条 `subplot` 图层，面板顺序行优先：
+    ```json
+    {"id": "panels", "type": "subplot", "nrows": 2, "ncols": 2,
+     "panels": [{"id": "a", "layer": {"type": "coast", "water": "lightblue"}},
+                {"id": "b", "layer": {"type": "coast", "water": "lightblue"}},
+                {"id": "c", "layer": {"type": "coast", "water": "lightblue"}},
+                {"id": "d", "layer": {"type": "coast", "water": "lightblue"}}]}
+    ```
+    `nrows/ncols` 必须与 `layout.panels` 一致（以 layout 为准）；每个面板继承
+    `map.region/projection`，可在 panel.layer 里覆盖。
+  - 3D 用 `grdview`（`grid`、`drape_grid`、`cmap`、`shading`、`surftype`）或
+    `plot3d`（`data`、`style`、`fill`、`cmap`）；`perspective`/`zsize` 默认取
+    `map.perspective`/`map.zsize`，`zrange` 可把 4 元素 region 补成 6 元素。
   单个图层/参数确实表达不了时，可写一条 `{"type": "raw", "code": "fig.<...>"}`：
   代码原样进入生成脚本、照常快照，但不参与几何测量（preflight R17 WARN）。
   分类多边形（OGR/GMT，如 geo3al）用 `{"type": "categorical", ...}`，见 plot 技能的

@@ -9,13 +9,17 @@ judge aesthetics and it does not re-run GMT unless asked.
 
 Checks
   1. plan.json exists and is the plan named by manifest.json;
-  2. preflight.json exists and has 0 FAIL (preflight.py writes it by default);
-  3. build/manifest.json has a non-null plan, a final PDF and all step PDFs;
-  4. defects.json exists and has 0 FAIL;
-  5. an editable PyGMT script exists (build/gmt_plot.py or gmt_plot_hand.py);
-  6. build/visual_check.md exists and is non-empty;
-  7. the final PDF opens and has at least one page;
-  8. build/out.pdf is the canonical deliverable (WARN if final uses another
+  2. plan.md exists (the human-readable view rendered from plan.json);
+  3. preflight.json exists and has 0 FAIL (preflight.py writes it by default);
+  4. build/manifest.json has a non-null plan, a final PDF and all step PDFs;
+  5. defects.json exists and has 0 FAIL;
+  6. an editable PyGMT script exists (canonical build/plot.py; legacy
+     build/gmt_plot.py / build/gmt_plot_hand.py still accepted);
+  7. build/visual_check.md exists and is non-empty, and every
+     acceptance[] item with check.type=="visual" is checked off there by id
+     with PASS/通过 (FAIL/未通过 is a blocker);
+  8. the final PDF opens and has at least one page;
+  9. build/out.pdf is the canonical deliverable (WARN if final uses another
      name; use --promote to make an existing PDF canonical).
 
 `--rerun` verifies the deliverable property, not just "it ran once": the
@@ -35,10 +39,16 @@ Exit code: 0 = ready to deliver, 1 = contract errors, 2 = bad invocation.
 import argparse
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+
+# Visual acceptance is a written checkoff, one line per plan.acceptance id.
+# Keep the vocabulary small and bilingual; free-form prose is not a verdict.
+VISUAL_PASS = re.compile(r"\bPASS\b|通过|✓|✅", re.IGNORECASE)
+VISUAL_FAIL = re.compile(r"\bFAIL\b|未通过|✗|❌", re.IGNORECASE)
 
 
 def load_json(path):
@@ -133,7 +143,8 @@ def main():
                     help="default: build/defects.json, then defects.json")
     ap.add_argument("--visual-check", default="build/visual_check.md")
     ap.add_argument("--script", default=None,
-                    help="default: build/gmt_plot.py, then build/gmt_plot_hand.py")
+                    help="default: build/plot.py, then build/gmt_plot.py, "
+                         "then build/gmt_plot_hand.py")
     ap.add_argument("--promote", default=None,
                     help="copy this PDF to build/out.pdf and update manifest")
     ap.add_argument("--rerun", action="store_true",
@@ -181,6 +192,20 @@ def main():
             ok("plan", str(plan_path))
         except Exception as exc:  # noqa: BLE001 - show the real parse error
             bad("plan", f"无法解析 {plan_path}: {exc}")
+
+    # ---- plan.md (human-readable view) ----------------------------------
+    plan_md = plan_path.with_name("plan.md")
+    if not plan_md.exists():
+        bad("plan_md", f"{plan_md} 不存在；阶段 2 未输出人读版计划")
+    else:
+        text = plan_md.read_text(errors="replace").strip()
+        if len(text) < 40:
+            bad("plan_md", f"{plan_md} 内容过短")
+        else:
+            ok("plan_md", f"{len(text)} chars")
+            if (plan_path.exists()
+                    and plan_md.stat().st_mtime + 1 < plan_path.stat().st_mtime):
+                warn("plan_md", "plan.json 比 plan.md 新；重新运行 render_plan.py")
 
     # ---- optional promotion ---------------------------------------------
     if args.promote:
@@ -295,12 +320,14 @@ def main():
     if args.script:
         script = p(args.script)
     else:
-        for candidate in (build / "gmt_plot.py", build / "gmt_plot_hand.py"):
+        for candidate in (build / "plot.py", build / "gmt_plot.py",
+                          build / "gmt_plot_hand.py"):
             if candidate.exists():
                 script = candidate
                 break
     if script is None or not script.exists():
-        bad("script", "找不到 build/gmt_plot.py 或 build/gmt_plot_hand.py")
+        bad("script", "找不到 build/plot.py、build/gmt_plot.py 或 "
+                      "build/gmt_plot_hand.py")
     else:
         text = script.read_text(errors="replace")
         try:
@@ -323,14 +350,49 @@ def main():
 
     # ---- visual check ----------------------------------------------------
     visual = p(args.visual_check)
+    visual_text = ""
     if not visual.exists():
         bad("visual_check", f"{visual} 不存在；阶段 4.1 未留证据")
     else:
-        text = visual.read_text(errors="replace").strip()
-        if len(text) < 20:
+        visual_text = visual.read_text(errors="replace").strip()
+        if len(visual_text) < 20:
             bad("visual_check", f"{visual} 内容过短")
         else:
-            ok("visual_check", f"{len(text)} chars")
+            ok("visual_check", f"{len(visual_text)} chars")
+
+    # A visual acceptance item is not closed by prose.  Each id must appear on
+    # a line with an explicit PASS/通过 verdict; FAIL/未通过 blocks delivery.
+    visual_ids = []
+    for item in (plan or {}).get("acceptance") or []:
+        if not isinstance(item, dict):
+            continue
+        check = item.get("check")
+        if isinstance(check, dict) and check.get("type") == "visual":
+            visual_ids.append(str(item.get("id", "?")))
+    if not visual_ids:
+        warn("acceptance", "plan.acceptance 没有 visual 项；视觉自检无逐条销号对象")
+    elif not visual_text:
+        # The missing/short visual_check error above already explains it.
+        pass
+    else:
+        lines = visual_text.splitlines()
+        missing, failed = [], []
+        for aid in visual_ids:
+            pattern = re.compile(
+                rf"(?<![A-Za-z0-9_]){re.escape(aid)}(?![A-Za-z0-9_])")
+            hits = [ln for ln in lines if pattern.search(ln)]
+            if any(VISUAL_FAIL.search(ln) for ln in hits):
+                failed.append(aid)
+            elif not any(VISUAL_PASS.search(ln) for ln in hits):
+                missing.append(aid)
+        if failed:
+            bad("acceptance", f"visual acceptance 未通过：{', '.join(failed)}")
+        if missing:
+            bad("acceptance",
+                f"visual acceptance 未在 {visual.name} 逐条销号："
+                f"{', '.join(missing)}（每条 id 一行，带 PASS/通过）")
+        elif not failed:
+            ok("acceptance", f"{len(visual_ids)} 个 visual 项已逐条销号")
 
     # ---- final PDF -------------------------------------------------------
     pdf = final_path

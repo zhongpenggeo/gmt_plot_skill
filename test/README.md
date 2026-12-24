@@ -16,12 +16,12 @@ python test/run_all.py --only regional_relief --verbose
 | `regional_relief` | grdimage + 光照 + 自定义 CPT 区间，与色标一致 | PASS |
 | `scs_relief` | 带标题的 frame（`+t` 列表写法）、双线图框、真实海岸线数据 | PASS |
 | `profile_section` | 非地图投影 `X12c/6c` 的剖面线 | PASS |
-| `subplot_4panel` | 多面板 | **渲染器无 subplot 分支**；走 `gmt_plot-plot/references/templates/template_panels.py`，面板几何可被 measure 核对 |
+| `subplot_4panel` | 结构化多面板：`subplot` + `layout.panels` | PASS：逐面板 shift_origin、独立图框/快照，measure G2 核对面板数/尺寸/间距 |
 
 `scs_relief` 的 plan 与 `GMT_demo/case01_scs/plan.json` 同源（后者引用本地裁剪网格），
 用来保证演示案例和回归案例不会各自漂移。
 
-`render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/gmt_plot.py` **单独执行生成的脚本**
+`render: ok` 的 case 还会被多验一步：`run_all.py` 用 `python build/plot.py` **单独执行生成的脚本**
 （不经 renderer），要求退出码为 0。这保证交付给用户的脚本确实能脱离技能跑起来。
 
 `check_contract.py` 另外守住十七条契约：
@@ -30,8 +30,8 @@ python test/run_all.py --only regional_relief --verbose
 2. `media="auto"` 的 `manifest.page_cm` 必须等于 plan 推导值；
 3. 固定 A4 页面下内容居中；
 4. 含中文的 plan 必须被 preflight R16 拒绝，声明 `cjk_ready` + `cjk_font` 后才放行；
-5. 每个渲染成功的 build 都必须有 `preview/index.json`、`contact.png`，且 PNG/差分图数量与
-   manifest 快照一致；
+5. 每个渲染成功的 build 都必须有 `preview/index.json`、`contact.png`、30 dpi 的
+   `lowres/contact.png` 与 `lowres/final.png`，且 PNG/差分图数量与 manifest 快照一致；
 6. `raw` 图层要原样落进脚本并出 R17 WARN，写文件的 raw 代码要被拒绝；plan 未知键要 WARN、
    `--strict` 下退出 1；
 7. 手写骨架是独立交付物：没有 plan.json 也能出图；manifest 只登记 plan 路径字符串，
@@ -52,8 +52,9 @@ python test/run_all.py --only regional_relief --verbose
 15. 六个高级模板（3D 曲面/柱、面板、XY 多面板、裁剪栅格、图案）各自渲染 fixture
     并通过 measure；面板模板每个面板一张快照，页面标题使用页面坐标；XY/裁剪模板
     覆盖对数轴、误差棒、置信带、共享轴标题、图例、栅格掩膜和顶部色标；
-16. `finalize.py` 对缺 `preflight.json`、空 `visual_check.md`、`manifest.plan=null`
-    的工作区退出 1；`--promote` 把原型复制成 `build/out.pdf` 并更新 manifest；
+16. `finalize.py` 对缺 `plan.md`/`preflight.json`、空 `visual_check.md`、
+    visual acceptance 未按 id 销号或销号为 FAIL、`manifest.plan=null` 的工作区退出 1；
+    优先认 `build/plot.py`；`--promote` 把原型复制成 `build/out.pdf` 并更新 manifest；
     `--rerun` 在删掉 plan 链的干净副本里重跑，独立脚本通过、读 plan 的脚本失败；
 17. 结构化计划可以声明 `panel_label`（图框角方框标签）：preflight 不再提示
     “仅手写/模板支持”，脚本生成 `fig.text(position=..., offset=...)`，
@@ -117,9 +118,11 @@ python3 test/check_examples.py --verbose
 python3 test/check_examples.py --write
 ```
 
-## 为什么缺口也要写成 PASS
+## 预期钉住当前能力
 
-`subplot_4panel` 的 `render` 是 `unsupported`，案例仍然 PASS —— 因为 `expect.json` 承诺的就是"现在不支持"。等哪天渲染器补上 subplot，这条会立刻 FAIL，提醒把预期改成 `ok`。测试钉住的是**当前能力边界**，不是"全绿"。
+`expect.json` 钉住的是**当前能力边界**，不是“全绿”。能力升级时（例如 subplot 从
+`unsupported` 改成 `ok`），旧预期会立刻 FAIL，提醒把预期和说明一起改掉；
+`render: unsupported` 仍可用于尚未覆盖的版式。
 
 ## 跑测试时会暴露的问题
 

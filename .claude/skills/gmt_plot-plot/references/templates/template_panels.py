@@ -17,10 +17,11 @@ plan 对齐，否则 measure 会如实报差异。finalize --rerun 会删掉 pla
 ``x = MARGIN + col*(SUB_W+GAP)``、``y = MARGIN + row*(SUB_H+GAP)`` 计算位置，
 逐面板 shift_origin，间距就是 CONFIG 里的值。
 
-使用：复制到 build/gmt_plot_hand.py，改 CONFIG，运行，再跑 measure。
+使用：复制到 build/plot.py，改 CONFIG，运行，再跑 measure。
 """
 import io
 import json
+import os
 import pathlib
 import sys
 
@@ -29,6 +30,9 @@ from pygmt.params import Position
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
+# 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
+ROOT = OUT.parent
+os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
 PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取

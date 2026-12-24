@@ -74,9 +74,9 @@ def one(case, verbose):
         # The generated script must be runnable on its own: it is the file the
         # user edits.  Re-running it also proves it does not depend on the
         # renderer's process state.
-        script = build / "gmt_plot.py"
+        script = build / "plot.py"
         if not script.exists():
-            row.update(ok=False, notes=[*row["notes"], "no build/gmt_plot.py"])
+            row.update(ok=False, notes=[*row["notes"], "no build/plot.py"])
         else:
             code, out = run([sys.executable, str(script)], case)
             if code != 0:

@@ -90,11 +90,12 @@ workspace 里的技能副本改了不会回流。
 
 ## 第二通道：直接改生成脚本
 
-plan 字段表达不了、或用户就要在这份代码上动手时，改 `build/gmt_plot.py` 而不是 plan：
+plan 字段表达不了、或用户就要在这份代码上动手时，改 `build/plot.py` 而不是 plan：
 
-1. **先复制**：`cp build/gmt_plot.py gmt_plot_hand.py`（重跑 renderer 会覆盖 `build/gmt_plot.py`）
-2. 改完直接 `python gmt_plot_hand.py`。脚本自己写 `steps/`、`manifest.json`、`out.pdf`，
-   所以照常跑 measure；再跑一次
+1. **实验先复制**：`cp build/plot.py build/proto/plot_<tag>.py`
+   （重跑 renderer 会覆盖 `build/plot.py`；原型留在 `build/proto/`，不占交付名）
+2. 改完直接 `python build/proto/plot_<tag>.py`。脚本自己写 `steps/`、`manifest.json`、
+   `out.pdf`，所以照常跑 measure；再跑一次
    `${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/preview.py --manifest build/manifest.json`
    刷新差分图（生成脚本不依赖 PIL，预览是独立一步）
 3. 在 `defects.json` 或交付说明里**写明“哪些改动不在 plan.json 里”**，否则下一轮
@@ -197,7 +198,7 @@ preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字�
 ### 复测
 - defects.json: FAIL N → 0（WARN M → K）
 - 图件: build/out.pdf, build/out.png
-- 生成脚本: build/gmt_plot.py（若走了第二通道，注明 gmt_plot_hand.py 与 plan 的偏离项）
+- 生成脚本: build/plot.py（若走了第二通道，注明 build/proto/ 里的原型与 plan 的偏离项）
 - 存档: plan_v<v>.json, build/out_v<v>.pdf
 ```
 

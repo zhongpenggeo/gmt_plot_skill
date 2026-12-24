@@ -62,11 +62,14 @@ def main():
     defects = _first([wd / "defects.json", wd / "build" / "defects.json"])
     visual = wd / "build" / "visual_check.md"
     finalize = wd / "build" / "finalize.json"
-    script = _first([wd / "build" / "gmt_plot.py",
+    script = _first([wd / "build" / "plot.py",
+                     wd / "build" / "gmt_plot.py",
                      wd / "build" / "gmt_plot_hand.py"])
+    plan_md = _first([wd / "plan.md", wd / "build" / "plan.md"])
 
     checks = []
     checks.append(("plan.json", plan is not None, str(plan or "缺失")))
+    checks.append(("plan.md", plan_md is not None, str(plan_md or "缺失")))
     pre_ok = preflight.exists() and _gate(preflight) == 0
     checks.append(("preflight.json fail=0", pre_ok,
                    str(preflight) if preflight.exists() else "缺失"))
@@ -98,7 +101,7 @@ def main():
         print(f"  -> NOT READY ({len(bad)} missing/invalid)")
         nxt = {
             "plan": "先写 plan.json，再跑 preflight.py",
-            "render": "先跑 render_figure.py 或 build/gmt_plot_hand.py，产出 build/out.pdf",
+            "render": "先跑 render_figure.py 或 build/plot.py，产出 build/out.pdf",
             "verify": "跑 measure.py 到 0 FAIL，并写 build/visual_check.md",
             "delivery": "跑 finalize.py --rerun，直到 build/finalize.json ok=true",
         }[args.stage]

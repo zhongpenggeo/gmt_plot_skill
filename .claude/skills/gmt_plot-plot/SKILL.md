@@ -18,7 +18,7 @@ description: >
 
 ```bash
 python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
-# 生成 build/gmt_plot.py，然后运行这个脚本本身
+# 生成 build/plot.py，然后运行这个脚本本身
 ```
 
 不确定 plan 能表达什么时，先查支持表 / 空跑：
@@ -33,13 +33,14 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
 **不再静默丢弃**。`unsupported type` 同样在 `--check` 阶段就暴露。
 
 **交付物里必须有这个脚本。** 完美的自动出图不存在，用户一定会手改：
-`build/gmt_plot.py` 是可直接编辑、可脱离本工具单独运行的 PyGMT 源码，
+`build/plot.py` 是可直接编辑、可脱离本工具单独运行的 PyGMT 源码，
 渲染器把「计划 → 代码」机械化，脚本就是唯一的渲染路径（生成后立刻执行它，
 不是另有一份等价逻辑）。
 
 - plan.json → **PyGMT**；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
-- 渲染后自动跑 `preview.py`：`build/preview/contact.png` 是全部快照的接触表，`diff_NN_<id>.png` 把上一步压成浅灰、本步新增墨迹标红——**调图时先看这一张差分图，而不是对比 N 张 PDF**
-- 强制 `crop=False`：裁边会改变页面原点，测量就失去绝对坐标
+- 渲染后自动跑 `preview.py`：`build/preview/contact.png` 是全部快照的接触表，`diff_NN_<id>.png` 把上一步压成浅灰、本步新增墨迹标红——**调图时先看这一张差分图，而不是对比 N 张 PDF**。同时生成 `preview/lowres/final.png`（30 dpi）用于第一次版式/配色自检：30 dpi 足够看整体与出界，**不足以判文字和细线**，后者看 110 dpi 的 step/diff 或 60–80 dpi 局部
+- 渲染后**自动跑 measure.py** 写 `build/defects.json`（`--no-measure` 可关）。第一次完整渲染就形成 measure→视觉→finalize 的闭环，不要把测量拖到最后
+- 快照强制 `crop=False`：裁边会改变页面原点，测量就失去绝对坐标。唯一例外是 auto 页面的 3D 最终 PDF：它没有矩形框可测，最后按 ink 裁边以免交付一张 40% 空白的图
 - 页面由 `figure.media` 决定：`"auto"`（默认）= 图框与元素包围盒 + `page_margin_cm`（默认 1.5）每边；`"A4"`/`"letter"` = 固定纸张但把内容**居中**。渲染器用 `fig.shift_origin` 抵消 GMT 默认的一英寸页边距，页面原点仍是已知的绝对坐标（原理与手写注意点见 `references/pygmt-gotchas.md` §1）
 - 必须 `pygmt.config(MAP_FRAME_TYPE="plain")`。GMT 6.7 的默认值是 `fancy`，在 Mercator/线性投影 + `frame=["af","WSne"]` 下会画出黑白棋盘格边框（案例 04 的实测缺陷）
 - **所有修饰组件的位置都由 anchor/offset_cm/size_cm 推导，不要手写位置字符串**。
@@ -48,9 +49,14 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
   这些 GMT 6.7 / PyGMT 0.19 的实测行为逐条记在
   `references/pygmt-gotchas.md` §3–§6，写代码前先读，不要在 SKILL 里另抄一份。
   - 一次 basemap 里传两个 `-B`（如 `af` + `WSne`）可能把图框描两遍，两圈线相距约 0.1cm；measure 会在近等面积候选里取内圈，不要被外圈多出的 0.2cm 吓到
-- 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw / categorical；
-  element：colorbar / legend / scalebar / northarrow / inset / text / panel_label
-  （`frame` 元素仍只走手写/模板路线）
+- 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw / categorical /
+  **subplot** / **grdview** / **plot3d**；element：colorbar / legend / scalebar / northarrow /
+  inset / text / panel_label（`frame` 元素仍只走手写/模板路线）
+- `subplot` 图层按 `layout.panels`（rows/cols/gap_cm，行优先）逐面板 `shift_origin`，每个面板
+  自己画 layer + frame + 快照；`layout.panels` 同时是 measure G2 校验面板数/尺寸/间距的契约。
+  面板内元素写 `panel: N`（1-based，行优先），跨面板色标/图例写 `shared: true`。
+- `grdview`/`plot3d` 用 `map.perspective` + `map.zsize`（也可写在图层上），`map.zrange`
+  可补 6 元素 region；3D 没有矩形框，measure 跳过 G2/D1，视角/遮挡由视觉自检负责
 - `panel_label` 是图框角上的方框标签（"(a)" 这类）：`anchor` 给图框角，`offset_cm` 往图框内侧收
   （顶角用 `[0.3, -0.3]`），字号取 `figure.panel_label_pt`，默认白底黑框；它不写 `x/y`（不是地图坐标），
   也不需要 `size_cm`（GMT 按字体自动定框）。measure G4 用文字角点核对 anchor+offset（0.25cm）
@@ -76,19 +82,22 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 
 1. `plan.json` 已通过 preflight 硬门（退出码 0），`plan.md` 已生成
 2. 确认所有需要的数据已经就绪（如未就绪，建议用户先运行 `gmt_plot-download`）
-3. 确认环境可用：`conda activate gmt && python3 -c "import pygmt; print(pygmt.__version__)"`（本机为 `/home/pengzhong/miniconda3/envs/gmt`，PyGMT 0.19 + GMT 6.7）
+3. 确认环境可用：`conda activate gmt && gs --version && python3 -c "import pygmt; print(pygmt.__version__)"`（本机为 `/home/pengzhong/miniconda3/envs/gmt`，PyGMT 0.19 + GMT 6.7；`gs` 不在 PATH 时 `savefig` 会报 `Cannot execute Ghostscript`，渲染器会在执行前直接拒绝）
 
 ## 手改生成的脚本
 
-`build/gmt_plot.py` 就是给人改的，按这个顺序操作：
+`build/plot.py` 就是给人改的，按这个顺序操作：
 
 1. **读结构**：文件分 `layers` → `frame` → `elements` 三段；每个图层/元素上方注释写明了
    `anchor / offset_cm / size_cm`、颜色/字号/CPT 等每个参数值的含义，顶部有坐标约定
    （cm、原点在图框左下、y 向上）。改参数前先读这段注释，不需要回去猜 plan。
-2. **先留副本**：`cp build/gmt_plot.py gmt_plot_hand.py`。
-   重跑 `render_figure.py` 会覆盖 `build/gmt_plot.py`，不会管副本。
-3. **直接运行**：`python build/gmt_plot.py`。脚本自带 `steps/`、`manifest.json`、`out.pdf`
-   的写出逻辑，不依赖渲染器进程；数据路径在生成时已解析为绝对路径。
+2. **实验先留副本**：`cp build/plot.py build/proto/plot_<tag>.py`。
+   重跑 `render_figure.py` 会覆盖 `build/plot.py`，不会管 `build/proto/`；
+   原型不要占用交付名。
+3. **直接运行**：`python build/plot.py`。脚本自带 `steps/`、`manifest.json`、`out.pdf`
+   的写出逻辑，不依赖渲染器进程。脚本开头 `os.chdir(BASE)` 到 plan 所在目录，
+   生成的数据路径因此是**相对路径**（也避开 GMT 长绝对路径崩溃）；在脚本里加数据时
+   也写相对于工作区根的路径。
 4. **再测偏离并看图**：
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
@@ -103,8 +112,8 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 5. 挪元素优先改脚本里的 `Position(refpoint=(x, y))` 或回 plan 改 `offset_cm` 重新生成；
    不要在脚本里手写 `-Dj...+o` 或 `-X/-Y` 累计位移。
 
-需要把脚本放到别处（例如工程根目录）时用 `--script gmt_plot.py`；此时输出的
-`OUT` 会写成绝对路径。`--final` 控制最终 PDF 文件名。
+原型/实验脚本用 `--script build/proto/<name>.py`，交付名 `build/plot.py` 只保留一版；
+脚本不在 outdir 下时 `OUT` 会写成绝对路径。`--final` 控制最终 PDF 文件名。
 
 ## 单个图层不支持：raw 图层
 
@@ -116,7 +125,7 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
  "code": "fig.meca(spec={...}, scale='1c+m', component=2)"}
 ```
 
-- `code` 原样写进 `build/gmt_plot.py`，照常 `snap()`；生成脚本仍是唯一渲染路径、仍可手改。
+- `code` 原样写进 `build/plot.py`，照常 `snap()`；生成脚本仍是唯一渲染路径、仍可手改。
 - raw 只画**数据**（海岸线、震源球、剖面……）；图框仍由渲染器按 `map.frame` 统一添加，
   不要在 raw 里再写 `basemap`/frame，否则会描两遍。
 - 只允许 `fig.` / `pygmt.` 开头的绘图语句；出现 `import`、`open(`、`savefig`、`os.`、`sys.`
@@ -153,7 +162,7 @@ OGR/GMT 文件（`>` 分段 + `# @D` 属性，例如 geo3al）用 `categorical` 
 `${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py` 起步，不要从空白文件写：
 
 ```bash
-cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/gmt_plot_hand.py
+cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/plot.py
 ```
 
 骨架已经写好 `OUT/STEPS`、`snap()`、`manifest.json`、`page_cm`、`crop=False` 和
@@ -227,7 +236,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 
 - `build/out.pdf` 与 `build/manifest.json` 存在且非空
 - `build/steps/` 的 PDF 数量 = manifest 条目数 = plan 中图层数 + 元素数（快照完整才能归因）
-- `build/preview/contact.png` 存在，先整体扫一眼；需要定位单层时看 `diff_NN_<id>.png`
+- `build/preview/lowres/final.png` 先整体扫一眼（30 dpi 看版式/配色/出界）；
+  `build/preview/contact.png` 看演进；需要定位单层时看 `diff_NN_<id>.png`
 - 最终外观仍转一张 PNG 目视（差分图会淡化其他层，不适合整体审美）：
   ```bash
   pdftoppm -png -r 150 -singlefile build/out.pdf build/out
@@ -256,11 +266,12 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 - 渲染方式: render_figure.py 生成脚本并执行 / 手写 PyGMT（副本）
 
 ### 产物
-- **生成脚本: build/gmt_plot.py（交付物，可独立运行、可手改）**
+- **生成脚本: build/plot.py（交付物，可独立运行、可手改）**
 - 主图件: build/out.pdf（+ build/out.png 预览）
 - 清单: build/manifest.json
 - 逐模块快照: build/steps/（N 个）
-- 预览: build/preview/contact.png + diff_NN_<id>.png
+- 预览: build/preview/contact.png + diff_NN_<id>.png + lowres/final.png
+- 即时测量: build/defects.json（渲染后自动生成）
 - 数据准备: build/cpt/, build/data/（如有）
 
 ### 使用的图层/元素
@@ -289,11 +300,11 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 
 ## 已知缺口与模板路线
 
-`render_figure.py` 不发射 3D 曲面/柱、多面板、栅格掩膜、图案纹理这几类版式。
-**模板清单、每个模板对应的需求与 plan 字段只在
+`render_figure.py` 已支持结构化 subplot 和 `grdview`/`plot3d`；仍不发射栅格掩膜、
+图案纹理、裁剪图、XY 面板这几类版式。**模板清单、每个模板对应的需求与 plan 字段只在
 `references/templates/README.md` 维护**；本文件不重复列表。
 
-复制对应模板到 `build/gmt_plot_hand.py`，改顶部 CONFIG。流程仍要求
+复制对应模板到 `build/plot.py`，改顶部 CONFIG。流程仍要求
 `plan.json`（`render_mode: "template"`），模板产出相同的 `steps/`、`manifest.json`、
 `out.pdf`，measure/finalize 照常工作。多面板必须在 plan 里写 `layout.panels` 和
 单面板 `map.frame_cm`；3D 用 `map.perspective`。共享色标写 `shared: true`，只属于

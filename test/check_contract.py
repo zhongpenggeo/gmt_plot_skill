@@ -57,6 +57,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILLS = ROOT / ".claude" / "skills"
 RENDER = SKILLS / "gmt_plot-plot" / "scripts" / "render_figure.py"
 PREFLIGHT = SKILLS / "gmt_plot-plan" / "scripts" / "preflight.py"
+PLAN_RENDER = SKILLS / "gmt_plot-plan" / "scripts" / "render_plan.py"
 MEASURE = SKILLS / "gmt_plot-verify" / "scripts" / "measure.py"
 SKELETON = SKILLS / "gmt_plot-plot" / "references" / "handwritten_skeleton.py"
 OGR = SKILLS / "gmt_plot-plot" / "scripts" / "ogr_gmt.py"
@@ -79,11 +80,11 @@ def load_renderer():
 
 def check_plain_frame():
     bad = []
-    for script in sorted((ROOT / "test").glob("*/build/gmt_plot.py")):
+    for script in sorted((ROOT / "test").glob("*/build/plot.py")):
         text = script.read_text()
         if "MAP_FRAME_TYPE='plain'" not in text:
             bad.append(str(script.relative_to(ROOT)))
-    return bad, f"{len(list((ROOT / 'test').glob('*/build/gmt_plot.py')))} scripts"
+    return bad, f"{len(list((ROOT / 'test').glob('*/build/plot.py')))} scripts"
 
 
 def check_auto_page(renderer):
@@ -96,7 +97,15 @@ def check_auto_page(renderer):
         if plan.get("figure", {}).get("media", "auto") != "auto":
             continue
         fw, fh = plan["map"]["frame_cm"]
-        want_media, _, want_page, _ = renderer.page_layout(plan, fw, fh)
+        extent = None
+        sub = [l for l in plan.get("layers", [])
+               if isinstance(l, dict) and l.get("type") == "subplot"]
+        if sub:
+            rows, cols, gx, gy = renderer.panel_grid(
+                sub[0], plan.get("layout") or {})
+            extent = (0.0, 0.0, cols * fw + (cols - 1) * gx,
+                      rows * fh + (rows - 1) * gy)
+        want_media, _, want_page, _ = renderer.page_layout(plan, fw, fh, extent)
         got = json.loads(manifest_path.read_text()).get("page_cm")
         if not got or any(abs(got[i] - want_page[i]) > 0.01 for i in range(2)):
             bad.append(f"{plan_path.parent.name}: manifest {got} != {list(want_page)} ({want_media})")
@@ -163,6 +172,14 @@ def check_previews():
                 if not fname or not (pdir / fname).exists():
                     bad.append(f"{name}: missing {key} for step {e.get('index')}")
                     break
+        low = index.get("lowres")
+        if not isinstance(low, dict):
+            bad.append(f"{name}: missing preview lowres entry (30 dpi self-check)")
+        else:
+            for key in ("contact", "final"):
+                fname = low.get(key)
+                if not fname or not (pdir / fname).exists():
+                    bad.append(f"{name}: missing lowres {key}")
     return bad, f"{seen} builds"
 
 
@@ -293,7 +310,7 @@ def check_raw_and_lint():
         if r.returncode != 0:
             errs.append(f"raw --check failed: {r.stderr[-200:]}")
         else:
-            text = (p / "build" / "gmt_plot.py").read_text()
+            text = (p / "build" / "plot.py").read_text()
             if "(raw, not measured)" not in text or "snap(1" not in text:
                 errs.append("raw layer not emitted/snapshotted")
 
@@ -326,10 +343,10 @@ def check_handwritten():
     with tempfile.TemporaryDirectory() as td:
         build = pathlib.Path(td) / "build"
         build.mkdir()
-        shutil.copy2(SKELETON, build / "gmt_plot_hand.py")
+        shutil.copy2(SKELETON, build / "plot.py")
 
         # Deliverable rule: the script must render with plan.json absent.
-        r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
+        r = run([sys.executable, str(build / "plot.py")], td)
         if r.returncode != 0:
             return [f"skeleton is not standalone: {r.stderr[-300:]}"], "skeleton"
         if not (build / "out.pdf").exists():
@@ -482,7 +499,7 @@ def check_relation_layout():
                  "--no-preview"], td)
         if r.returncode != 0:
             return [f"relation render failed: {r.stderr[-400:]}"], "relation render"
-        text = (p / "build" / "gmt_plot.py").read_text()
+        text = (p / "build" / "plot.py").read_text()
         if "_stack_position('legend_rock', 'legend_age'" not in text:
             errs.append("legend not placed through _stack_position")
 
@@ -535,7 +552,7 @@ def check_panel_label():
                  "--no-preview"], td)
         if r.returncode != 0:
             return [f"panel_label render failed: {r.stderr[-400:]}"], "panel_label"
-        text = (p / "build" / "gmt_plot.py").read_text()
+        text = (p / "build" / "plot.py").read_text()
         if ("fig.text(position='TL', offset=('0.3c', '-0.3c'), "
                 "text='(a)'") not in text:
             errs.append("panel_label not emitted as fig.text(position/offset)")
@@ -617,7 +634,7 @@ def check_categorical():
         for colour in ("> -G255/0/0", "> -G0/0/255"):
             if colour not in converted:
                 errs.append(f"converted polygons missing {colour!r}")
-        script = (p / "build" / "gmt_plot.py").read_text()
+        script = (p / "build" / "plot.py").read_text()
         for phrase in ("# categories: 2", "# CPT:", "# --- layer geol",
                        "anchor=", "size_cm=", "offset_cm=", "crop=False"):
             if phrase not in script:
@@ -720,8 +737,8 @@ def _template_case(td, template, plan, files=None, edit=None):
     text = (TEMPLATES / template).read_text()
     if edit:
         text = edit(text)
-    (build / "gmt_plot_hand.py").write_text(text)
-    r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
+    (build / "plot.py").write_text(text)
+    r = run([sys.executable, str(build / "plot.py")], td)
     return root, r
 
 
@@ -755,8 +772,8 @@ def check_templates():
         (pathlib.Path(td) / "bars.txt").write_text(
             "1 1 3 0.5\n2 2 5 0.5\n3 1 4 0.5\n")
         shutil.copy2(TEMPLATES / "template_3d_bars.py",
-                     build / "gmt_plot_hand.py")
-        r = run([sys.executable, str(build / "gmt_plot_hand.py")], td)
+                     build / "plot.py")
+        r = run([sys.executable, str(build / "plot.py")], td)
         if r.returncode != 0 or not (build / "out.pdf").exists():
             errs.append(f"template is not standalone: {r.stderr[-300:]}")
 
@@ -989,12 +1006,20 @@ def check_finalize():
     errs = []
     with tempfile.TemporaryDirectory() as td:
         p = pathlib.Path(td)
-        (p / "plan.json").write_text(json.dumps(raw_plan()))
+        plan = raw_plan()
+        plan["acceptance"] = [
+            {"id": "A1", "text": "frame and text are legible",
+             "check": {"type": "visual"}},
+        ]
+        (p / "plan.json").write_text(json.dumps(plan))
 
         r = run([sys.executable, str(RENDER), "plan.json", "--outdir", "build",
                  "--no-preview"], td)
         if r.returncode != 0:
             return [f"finalize fixture render: {r.stderr[-300:]}"], "finalize"
+        r = run([sys.executable, str(PLAN_RENDER), "plan.json"], td)
+        if r.returncode != 0:
+            return [f"finalize fixture plan.md: {r.stderr[-300:]}"], "finalize"
 
         r = run([sys.executable, str(PREFLIGHT), "plan.json"], td)
         if r.returncode != 0:
@@ -1004,7 +1029,7 @@ def check_finalize():
             errs.append(f"finalize fixture measure: {d.get('defects')}")
         (p / "build" / "visual_check.md").write_text(
             "Checked the rendered PDF: frame is 10x8cm, title legible, "
-            "no element overlaps. PASS.\n")
+            "no element overlaps.\nA1: frame and text legible. PASS.\n")
 
         r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
         result = (p / "build" / "finalize.json")
@@ -1019,7 +1044,7 @@ def check_finalize():
         # --rerun must use a clean copy: the structured script has no plan read.
         r = run([sys.executable, str(FINALIZE), "--workdir", ".", "--rerun"], td)
         if r.returncode != 0:
-            errs.append(f"finalize --rerun rejected standalone gmt_plot.py: "
+            errs.append(f"finalize --rerun rejected standalone plot.py: "
                         f"{r.stdout[-400:]}")
 
         # ... while a script that reads plan.json must fail the same check.
@@ -1052,12 +1077,32 @@ def check_finalize():
             errs.append("finalize accepted a missing preflight.json")
         run([sys.executable, str(PREFLIGHT), "plan.json"], td)
 
+        # plan.md (human-readable view) is part of the delivery record.
+        (p / "plan.md").unlink()
+        r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
+        if r.returncode != 1:
+            errs.append("finalize accepted a missing plan.md")
+        run([sys.executable, str(PLAN_RENDER), "plan.json"], td)
+
         # Empty visual_check.md is a blocker.
         (p / "build" / "visual_check.md").write_text(" ")
         r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
         if r.returncode != 1:
             errs.append("finalize accepted an empty visual_check.md")
-        (p / "build" / "visual_check.md").write_text("checked: fine, no overlap\n")
+
+        # A visual acceptance item must be checked off by id with a verdict.
+        (p / "build" / "visual_check.md").write_text(
+            "checked: fine, no overlap\n")
+        r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
+        if r.returncode != 1 or "acceptance" not in r.stdout:
+            errs.append("finalize accepted a visual acceptance item "
+                        "without an id checkoff")
+        (p / "build" / "visual_check.md").write_text("A1: not good. FAIL\n")
+        r = run([sys.executable, str(FINALIZE), "--workdir", "."], td)
+        if r.returncode != 1:
+            errs.append("finalize accepted a FAIL visual acceptance item")
+        (p / "build" / "visual_check.md").write_text(
+            "checked: fine, no overlap\nA1: frame and text legible. PASS.\n")
 
         # A manifest without a plan is a blocker.
         manifest = json.loads((p / "build" / "manifest.json").read_text())

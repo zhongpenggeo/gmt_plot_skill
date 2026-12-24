@@ -2,14 +2,21 @@
 """Rasterise build/steps/*.pdf into one contact sheet and per-step diffs.
 
     python preview.py --manifest build/manifest.json [--outdir build/preview]
-                      [--dpi 110] [--cols 3]
+                      [--dpi 110] [--dpi-low 30] [--cols 3]
 
 Writes:
     preview/step_NN_<id>.png    cumulative snapshot, exactly as rendered
     preview/diff_NN_<id>.png    previous step faded grey, ink added by this
                                 step in red, ink removed in blue
     preview/contact.png         every step tiled, labelled NN id (kind)
+    preview/lowres/contact.png  the same sheet at --dpi-low (default 30)
+    preview/lowres/final.png    final figure at --dpi-low
     preview/index.json          step file -> png/diff map (measure.py reads it)
+
+30 dpi is enough for the first self-check: overall layout, colour balance,
+empty corners and elements falling off the page.  It is *not* enough to judge
+text, hairlines or tick collisions -- an 8 pt glyph is ~3 px tall at 30 dpi.
+Use the 110 dpi step/diff images (or a 60-80 dpi crop) for those.
 
 Every snapshot is saved with crop=False on the same PS_MEDIA, so the pages are
 byte-for-byte the same size and the diff is pixel-aligned without registration.
@@ -27,6 +34,7 @@ import pymupdf
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 THUMB_W = 480          # contact sheet tile width, px
+LOW_THUMB_W = 240      # same sheet on the low-resolution self-check pass
 GAP = 18               # contact sheet gap, px
 LABEL_H = 24           # label strip above each tile, px
 INK_DELTA = 16         # grey-level change that counts as new/removed ink
@@ -66,16 +74,16 @@ def load_font():
         return ImageFont.load_default()
 
 
-def contact_sheet(items, cols):
+def contact_sheet(items, cols, thumb_w=THUMB_W):
     """items: [(label, PIL image)] -> single labelled grid."""
     font = load_font()
     tiles = []
     for label, im in items:
-        scale = THUMB_W / im.width
-        thumb = im.resize((THUMB_W, max(1, round(im.height * scale))))
+        scale = thumb_w / im.width
+        thumb = im.resize((thumb_w, max(1, round(im.height * scale))))
         tiles.append((label, thumb))
 
-    cell_w = THUMB_W
+    cell_w = thumb_w
     cell_h = max(t.height for _, t in tiles) + LABEL_H
     rows = (len(tiles) + cols - 1) // cols
     sheet = Image.new("RGB", (GAP + cols * (cell_w + GAP),
@@ -96,6 +104,8 @@ def main():
     ap.add_argument("--outdir", default=None,
                     help="default: <manifest dir>/preview")
     ap.add_argument("--dpi", type=int, default=110)
+    ap.add_argument("--dpi-low", type=int, default=30,
+                    help="resolution of the low-res self-check sheet; 0 disables")
     ap.add_argument("--cols", type=int, default=3)
     args = ap.parse_args()
 
@@ -145,9 +155,45 @@ def main():
 
     contact = contact_sheet(tiles, max(1, args.cols))
     contact.save(outdir / "contact.png")
+
+    index = {"contact": "contact.png", "steps": entries}
+    if args.dpi_low > 0:
+        # First-look self-check only: layout, colour and clipping are visible;
+        # text is not.  Rendering at 30 dpi keeps the image small enough to
+        # read in one view instead of paging through full-size snapshots.
+        lowdir = outdir / "lowres"
+        lowdir.mkdir(parents=True, exist_ok=True)
+        low_tiles, final_low = [], None
+        for pos, step in enumerate(steps, 1):
+            index_no = step.get("index", pos)
+            sid = step.get("id", f"step{index_no}")
+            kind = step.get("kind", "?")
+            im = render_page(build / "steps" / step["file"], args.dpi_low)
+            low_tiles.append((f"{index_no:02d} {sid} ({kind})", im))
+            final_low = im
+        # The deliverable may be cropped differently from the last snapshot
+        # (auto-page 3D crops to ink), so preview the actual final PDF.
+        final_pdf = manifest.get("final")
+        if final_pdf:
+            fp = pathlib.Path(final_pdf)
+            if not fp.is_absolute():
+                fp = build.parent / fp
+            if fp.exists():
+                final_low = render_page(fp, args.dpi_low)
+        low_contact = contact_sheet(low_tiles, max(1, args.cols), LOW_THUMB_W)
+        low_contact.save(lowdir / "contact.png")
+        if final_low is not None:
+            final_low.save(lowdir / "final.png")
+        index["lowres"] = {
+            "dpi": args.dpi_low,
+            "contact": "lowres/contact.png",
+            "final": "lowres/final.png" if final_low is not None else None,
+            "use": "整体版式/配色/遮挡/出界；文字与线型细节看 step/diff 或 60-80dpi 裁剪",
+        }
+        print(f"lowres: {args.dpi_low} dpi -> {lowdir / 'contact.png'}")
+
     (outdir / "index.json").write_text(json.dumps(
-        {"contact": "contact.png", "steps": entries},
-        ensure_ascii=False, indent=2))
+        index, ensure_ascii=False, indent=2))
     print(f"preview: {len(entries)} steps -> {outdir / 'contact.png'}")
     return 0
 

@@ -1,5 +1,6 @@
 {
   "preflight": "ok",
-  "render": "unsupported",
-  "gap": "render_figure.py 没有 subplot 分支：走 references/templates/template_panels.py，按 layout.panels 定位并每面板一张快照"
+  "render": "ok",
+  "measure_fail": 0,
+  "measure_warn_rules": []
 }

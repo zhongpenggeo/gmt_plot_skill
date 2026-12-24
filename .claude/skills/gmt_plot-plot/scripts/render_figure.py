@@ -2,26 +2,31 @@
 """Turn plan.json into a readable PyGMT script, then run that script.
 
 The script is the artefact, not a side effect: generation is the only render
-path, so what you read in build/gmt_plot.py is exactly what produced the PDF.
+path, so what you read in build/plot.py is exactly what produced the PDF.
 Users are expected to hand-edit it -- perfect plans are not the goal.  The
-generated script is standalone (plain pygmt, absolute/derived paths) and
-writes the same step snapshots + manifest that measure.py consumes.
+generated script is standalone (plain pygmt, chdir to the plan directory,
+relative data paths) and writes the same step snapshots + manifest that
+measure.py consumes.
 
     python render_figure.py plan.json [--outdir build] [--final out.pdf]
                                        [--script PATH] [--check] [--strict]
-                                       [--no-preview]
+                                       [--no-preview] [--no-measure]
     python render_figure.py --list-support
 
 Writes:
-    build/gmt_plot.py                 the script (executed by this command)
+    build/plot.py                     the deliverable script (executed here)
     build/steps/NN_<id>.pdf           cumulative snapshots, one per module
     build/preview/contact.png         all snapshots tiled; diff_NN_<id>.png
                                       shows only what module NN added
+    build/preview/lowres/final.png    final figure at 30 dpi for the first
+                                      layout/colour self-check
     build/manifest.json               id/kind/file per step
+    build/defects.json                measure.py summary (immediate gate)
     build/out.pdf                     final figure (uncropped; auto page = content + margin)
 
-Re-running overwrites build/gmt_plot.py.  Keep hand edits as a separate copy
-(e.g. gmt_plot_hand.py) if you need both.
+Re-running overwrites build/plot.py.  Put experiments/prototypes under
+build/proto/ with --script build/proto/<name>.py so the deliverable stays
+canonical.
 
 Unknown plan keys are reported (``--strict`` makes them fatal) instead of being
 silently dropped.  A ``raw`` layer is emitted verbatim and snapshotted, but has
@@ -30,7 +35,10 @@ no geometry contract (preflight R17 WARN).
 import argparse
 import importlib.util
 import json
+import os
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -61,10 +69,23 @@ LAYER_KEYS = {
                   "distribution", "stairs", "annotate", "frame"},
     "text": {"x", "y", "text", "font", "justify"},
     "frame": {"frame"},
+    # Multi-panel: every panel gets its own frame and snapshot, laid out
+    # row-major from the top-left.  rows/cols may be omitted when
+    # layout.panels declares them; the two declarations must agree.
+    "subplot": {"nrows", "ncols", "panels", "gap_cm"},
+    # 3D: perspective and zsize fall back to plan.map.perspective/zsize.
+    # G2/D1 are skipped by measure.py (no axis-aligned frame).
+    "grdview": {"grid", "drape_grid", "cmap", "shading", "surftype",
+                "perspective", "zsize", "zrange", "frame"},
+    "plot3d": {"data", "style", "fill", "pen", "cmap", "perspective",
+               "zsize", "zrange", "frame"},
     "raw": {"code", "note"},
 }
 COMMON_ELEMENT_KEYS = {"id", "type", "anchor", "offset_cm", "size_cm",
-                       "on", "cells", "font_pt"}
+                       "on", "cells", "font_pt",
+                       # multi-panel placement: `panel` is 1-based row-major,
+                       # `shared` measures against the whole panel grid
+                       "panel", "shared"}
 ELEMENT_KEYS = {
     "colorbar": {"cpt", "label", "frame"},
     "legend": {"items", "box", "symbol_gap_cm", "text_gap_cm"},
@@ -103,6 +124,21 @@ def lint_plan(plan):
             for key in extra:
                 out.append(f"{noun} {item.get('id', '?')!r} ({kind}): "
                            f"unknown key {key!r} -- ignored by the renderer")
+            if kind == "subplot":
+                for panel in item.get("panels") or []:
+                    inner = panel.get("layer") if isinstance(panel, dict) else None
+                    if not isinstance(inner, dict):
+                        continue
+                    ikind = inner.get("type")
+                    if ikind not in table:
+                        out.append(f"subplot {item.get('id', '?')!r} panel "
+                                   f"{panel.get('id', '?')!r}: unsupported "
+                                   f"layer type {ikind!r}")
+                        continue
+                    for key in sorted(set(inner) - common - table[ikind]):
+                        out.append(f"subplot {item.get('id', '?')!r} panel "
+                                   f"{panel.get('id', '?')!r} ({ikind}): "
+                                   f"unknown key {key!r} -- ignored by the renderer")
     return out
 
 
@@ -245,11 +281,129 @@ def emit_cpt(spec, key, out, indent=""):
 
 
 def _data_path(value, base):
-    """Resolve plan-relative data paths so the script runs from any cwd."""
+    """Plan-relative path -> path relative to the plan directory.
+
+    The generated script chdirs to BASE (the plan directory) before drawing,
+    so passing a relative path here is both portable and immune to GMT's
+    long-absolute-input-path bug (observed with a ~130-character grid path
+    plus -I+d: "*** stack smashing detected ***").  @remote and URL values
+    are passed through untouched.
+    """
     if not isinstance(value, str) or value.startswith("@") or "://" in value:
         return value
     p = pathlib.Path(value)
-    return str(p if p.is_absolute() else (base / p).resolve())
+    if not p.is_absolute():
+        return str(p)
+    try:
+        return os.path.relpath(p, base)
+    except ValueError:          # different drive on Windows
+        return str(p)
+
+
+def _abs_path(value, base):
+    """Plan path -> absolute, for reads/writes done *at generation time*.
+
+    The emitted script uses _data_path (relative, after chdir); the generator
+    itself may run from another cwd, so audits and file writes need this.
+    """
+    if not isinstance(value, str) or value.startswith("@") or "://" in value:
+        return value
+    p = pathlib.Path(value)
+    return p if p.is_absolute() else (base / p).resolve()
+
+
+
+
+def panel_grid(layer, layout):
+    """Return (rows, cols, gap_x_cm, gap_y_cm) for a subplot layer.
+
+    ``layout.panels`` is the measurement contract (preflight/measure read
+    it), so it wins when both are declared; the layer's nrows/ncols are
+    checked against it instead of silently producing a different grid.
+    """
+    panels = (layout or {}).get("panels") if isinstance(layout, dict) else None
+    rows = cols = None
+    gap = 0.0
+    if isinstance(panels, dict):
+        rows, cols = panels.get("rows"), panels.get("cols")
+        gap = panels.get("gap_cm", 0.0)
+    lrows = layer.get("nrows")
+    lcols = layer.get("ncols")
+    if rows is None:
+        rows = lrows
+    if cols is None:
+        cols = lcols
+    if not isinstance(rows, int) or not isinstance(cols, int) \
+            or rows < 1 or cols < 1:
+        raise ValueError(
+            f"subplot layer {layer.get('id', '?')!r} needs positive integer "
+            "nrows/ncols (or layout.panels.rows/cols)")
+    if lrows is not None and lrows != rows:
+        raise ValueError(f"subplot layer nrows={lrows} disagrees with "
+                         f"layout.panels.rows={rows}")
+    if lcols is not None and lcols != cols:
+        raise ValueError(f"subplot layer ncols={lcols} disagrees with "
+                         f"layout.panels.cols={cols}")
+    layer_gap = layer.get("gap_cm")
+    if layer_gap is not None:
+        if isinstance(layer_gap, (int, float)):
+            gap = layer_gap
+        else:
+            gap = layer_gap
+    gx, gy = ((float(gap), float(gap)) if isinstance(gap, (int, float))
+              else (float(gap[0]), float(gap[1])))
+    items = layer.get("panels")
+    if not isinstance(items, list) or len(items) != rows * cols:
+        raise ValueError(
+            f"subplot layer {layer.get('id', '?')!r} has "
+            f"{len(items) if isinstance(items, list) else 'no'} panels; "
+            f"{rows}x{cols} needs {rows * cols}")
+    return rows, cols, gx, gy
+
+
+def panel_offset(index, rows, cols, fw, fh, gx, gy):
+    """0-based row-major index -> (x, y) frame origin in cm, y up.
+
+    Panel 1 is top-left; the overall grid's lower-left corner is (0, 0).
+    """
+    row, col = divmod(index, cols)
+    return col * (fw + gx), (rows - 1 - row) * (fh + gy)
+
+
+def zsize_cm(value, default=3.0):
+    """'3c' / '1.2i' / 3 -> vertical axis length in cm."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    m = re.match(r"\s*([0-9.]+)\s*([ci]?)", str(value or ""))
+    if not m:
+        return default
+    v = float(m.group(1))
+    return v * 2.54 if m.group(2) == "i" else v
+
+
+def projection_footprint(projection, default=(8.0, 8.0)):
+    """Rough flat footprint (cm) from 'M8c' / 'X10c/8c'; 3D page padding only."""
+    m = re.match(r"\s*[A-Za-z]+([0-9.]+)c(?:/([0-9.]+)c)?", str(projection or ""))
+    if not m:
+        return default
+    w = float(m.group(1))
+    h = float(m.group(2)) if m.group(2) else w
+    return (w, h)
+
+
+def layout_extent(plan, fw, fh):
+    """Total panel-grid width/height, or None without layout.panels."""
+    panels = (plan.get("layout") or {}).get("panels")
+    if not isinstance(panels, dict):
+        return None
+    rows, cols = panels.get("rows"), panels.get("cols")
+    if not isinstance(rows, int) or not isinstance(cols, int) \
+            or rows < 1 or cols < 1:
+        return None
+    gap = panels.get("gap_cm", 0.0)
+    gx, gy = ((float(gap), float(gap)) if isinstance(gap, (int, float))
+              else (float(gap[0]), float(gap[1])))
+    return (cols * fw + (cols - 1) * gx, rows * fh + (rows - 1) * gy)
 
 
 # --- page geometry ---------------------------------------------------------
@@ -261,21 +415,43 @@ MEDIA_CM = {"A4": (21.0, 29.7), "letter": (21.59, 27.94)}
 COLORBAR_PAD_CM = 1.2     # room for tick numbers + label outside the bar
 
 
-def content_bbox(plan, fw, fh):
+def content_bbox(plan, fw, fh, extent=None):
     """Union of the map frame and every placed element, in frame cm.
 
     A colorbar's plan bbox is only the bar; its tick numbers and label sit
     outside it.  Pad the relevant side so an auto page does not clip them.
     Text layers are map coordinates and normally inside the frame; they are
     deliberately ignored.
+
+    ``extent`` overrides the base frame box (a multi-panel grid is wider than
+    one panel).  ``shared`` elements are laid out against the whole grid;
+    ``panel: N`` elements are translated by that panel's origin, exactly as
+    the generated script places them.
     """
-    boxes = [(0.0, 0.0, fw, fh)]
+    base = extent if extent is not None else (0.0, 0.0, fw, fh)
+    boxes = [base]
+    layout_w, layout_h = layout_extent(plan, fw, fh) or (None, None)
+    panels = (plan.get("layout") or {}).get("panels") or {}
+    rows, cols = panels.get("rows"), panels.get("cols")
+    gap = panels.get("gap_cm", 0.0)
+    if isinstance(gap, (int, float)):
+        gx = gy = float(gap)
+    else:
+        gx, gy = float(gap[0]), float(gap[1])
     for el in plan.get("elements", []):
         if not el.get("on", True):
             continue
         if not (el.get("anchor") and el.get("size_cm")):
             continue
-        x0, y0, x1, y1 = element_bbox(el, fw, fh)
+        ebw, ebh = (layout_w, layout_h) if (el.get("shared") and layout_w) \
+            else (fw, fh)
+        x0, y0, x1, y1 = element_bbox(el, ebw, ebh)
+        idx = el.get("panel")
+        if (not el.get("shared") and isinstance(idx, int)
+                and isinstance(rows, int) and isinstance(cols, int)
+                and 1 <= idx <= rows * cols):
+            dx, dy = panel_offset(idx - 1, rows, cols, fw, fh, gx, gy)
+            x0, y0, x1, y1 = x0 + dx, y0 + dy, x1 + dx, y1 + dy
         if el.get("type") == "colorbar":
             w, h = el["size_cm"]
             if h >= w:                      # vertical: labels left/right
@@ -293,7 +469,7 @@ def content_bbox(plan, fw, fh):
             max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def page_layout(plan, fw, fh):
+def page_layout(plan, fw, fh, extent=None):
     """Return (PS_MEDIA, (xshift, yshift), (page_w, page_h), (content_w, content_h)).
 
     ``media="auto"`` makes the page exactly the frame+elements plus
@@ -302,11 +478,15 @@ def page_layout(plan, fw, fh):
     PyGMT's default one-inch page margin is bypassed by an explicit
     ``fig.shift_origin``; that also makes the lower-left page corner a known
     absolute origin for crop=False snapshots.
+
+    ``extent`` is the full drawing footprint when it is not one frame (a
+    multi-panel grid); element anchors still resolve against one panel unless
+    they declare ``shared``.
     """
     fig = plan.get("figure", {})
     media = fig.get("media", "auto")
     margin = float(fig.get("page_margin_cm", 1.5))
-    x0, y0, x1, y1 = content_bbox(plan, fw, fh)
+    x0, y0, x1, y1 = content_bbox(plan, fw, fh, extent)
     cw, ch = x1 - x0, y1 - y0
 
     if media == "auto":
@@ -381,6 +561,16 @@ def layer_comments(layer, kind, base, out, indent=""):
                    "alignment")
     elif kind == "frame":
         out.append(f"{indent}# frame={layer.get('frame')!r}: GMT -B axes/tick labels")
+    elif kind in {"grdview", "plot3d"}:
+        out.append(f"{indent}# perspective={layer.get('perspective')!r}, "
+                   f"zsize={layer.get('zsize')!r}: 3D viewpoint and vertical axis")
+        if layer.get("zrange"):
+            out.append(f"{indent}# zrange={layer['zrange']!r}: appended to a "
+                       "4-element region to make a 6-element 3D region")
+    elif kind == "subplot":
+        out.append(f"{indent}# {layer.get('nrows')}x{layer.get('ncols')} panels, "
+                   "row-major from the top-left; each panel gets its own frame "
+                   "and snapshot")
 
 
 def emit_layer(layer, region, projection, out, indent="", base=None, workdir=None):
@@ -425,9 +615,11 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
         # rule once so hand-written parsers cannot shift the attributes.
         data = _data_path(layer["data"], base)
         cpt = _data_path(layer["cpt"], base)
+        data_abs = _abs_path(layer["data"], base)
+        cpt_abs = _abs_path(layer["cpt"], base)
         field = layer.get("category_field", ogr_gmt.DEFAULT_FIELD)
         aliases = layer.get("cpt_aliases") or {}
-        info = ogr_gmt.audit(data, cpt, field, aliases)
+        info = ogr_gmt.audit(data_abs, cpt_abs, field, aliases)
         if info["rings_without_attrs"] or info["rings_with_empty_field"]:
             raise ValueError(
                 f"categorical layer {lid!r}: {info['rings_without_attrs']} ring(s) "
@@ -439,10 +631,12 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
                 f"categorical layer {lid!r}: categories missing from CPT "
                 f"{info['unresolved']} (use cpt_aliases or fix the CPT)")
         missing = tuple(layer.get("missing_colour", (200, 200, 200)))
-        target = (pathlib.Path(workdir or base) / "data" /
-                  f"{lid}_categories.gmt").resolve()
-        stats = ogr_gmt.write_category_gmt(data, cpt, target, field,
-                                          missing, aliases)
+        target_abs = (pathlib.Path(workdir or base) / "data" /
+                      f"{lid}_categories.gmt").resolve()
+        target_abs.parent.mkdir(parents=True, exist_ok=True)
+        stats = ogr_gmt.write_category_gmt(data_abs, cpt_abs, target_abs,
+                                           field, missing, aliases)
+        target = _data_path(str(target_abs), base)
         out.append(f"{indent}# --- layer {lid} (categorical: {field} -> CPT)")
         out.append(f"{indent}# input: {data}")
         out.append(f"{indent}# CPT: {cpt}")
@@ -495,6 +689,47 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
         frame = normalize_frame(layer.get("frame", ["af", "WSne"]))
         out.append(f"{indent}fig.basemap(region={reg!r}, projection={proj!r}, "
                    f"frame={frame!r})")
+    elif kind in {"grdview", "plot3d"}:
+        # 3D view.  perspective/zsize are usually inherited from map; the
+        # footprint for page layout is still map.frame_cm (measure.py skips
+        # G2/D1 for 3D and the visual check owns viewpoint/occlusion).
+        camera = []
+        for key in ("perspective", "zsize"):
+            if layer.get(key) is not None:
+                camera.append(f"{key}={layer[key]!r}")
+        region3d = reg
+        zrange = layer.get("zrange")
+        if zrange and isinstance(reg, (list, tuple)) and len(reg) == 4:
+            region3d = list(reg) + list(zrange)
+        if kind == "grdview":
+            cpt_lines, cpt_expr = emit_cpt(layer.get("cmap", "geo"), lid, out,
+                                           indent)
+            out.extend(cpt_lines)
+            args = [f"grid={_data_path(layer['grid'], base)!r}",
+                    f"region={region3d!r}", f"projection={proj!r}",
+                    f"cmap={cpt_expr}"] + camera
+            if layer.get("drape_grid"):
+                args.append(f"drape_grid={_data_path(layer['drape_grid'], base)!r}")
+            if layer.get("shading"):
+                args.append(f"shading={layer['shading']!r}")
+            if layer.get("surftype") is not None:
+                args.append(f"surftype={layer['surftype']!r}")
+            if layer.get("frame") is not None:
+                args.append(f"frame={normalize_frame(layer['frame'])!r}")
+            out.append(f"{indent}fig.grdview({', '.join(args)})")
+        else:
+            args = [f"data={_data_path(layer['data'], base)!r}",
+                    f"region={region3d!r}", f"projection={proj!r}"] + camera
+            for key in ("style", "fill", "pen", "cmap"):
+                if layer.get(key) is not None:
+                    args.append(f"{key}={layer[key]!r}")
+            if layer.get("frame") is not None:
+                args.append(f"frame={normalize_frame(layer['frame'])!r}")
+            out.append(f"{indent}fig.plot3d({', '.join(args)})")
+    elif kind == "subplot":
+        raise ValueError(
+            f"subplot layer {lid!r} must be handled by build_script (it "
+            "shifts the origin per panel); it cannot be nested in an element")
     elif kind == "raw":
         code = layer.get("code")
         if not isinstance(code, str) or not code.strip():
@@ -751,17 +986,20 @@ HEADER = '''#!/usr/bin/env python3
 plan     : {plan_path}
 figure   : {final_path}
 snapshots: {steps_dir}/NN_<id>.pdf
-previews : {preview_dir}/contact.png + diff_NN_<id>.png (via preview.py)
+previews : {preview_dir}/contact.png + lowres/final.png (via preview.py)
 
-This is plain PyGMT and meant to be edited.  Re-running render_figure.py
-regenerates it (overwriting your changes); keep hand edits as a separate
-copy if you want both.  After editing, run measure.py against manifest.json
-to see how far the figure has drifted from plan.json, and preview.py on the
-same manifest to see which step changed.
+This is the deliverable script: plain PyGMT, meant to be edited.  Keep
+experiments under build/proto/ by passing --script build/proto/<name>.py;
+re-running render_figure.py without --script overwrites build/plot.py.
+After editing, run measure.py against manifest.json to see how far the
+figure has drifted from plan.json, and preview.py on the same manifest to
+see which step changed.
 """
 import io
 import json
+import os
 import pathlib
+import sys
 
 import pygmt
 from pygmt.params import Position
@@ -771,7 +1009,11 @@ STEPS = OUT / "steps"
 CPT = OUT / "cpt"
 STEPS.mkdir(parents=True, exist_ok=True)
 CPT.mkdir(parents=True, exist_ok=True)
-PLAN = pathlib.Path({plan_path!r})
+# Plan directory, derived from this script's location (not a baked absolute
+# path), so the whole workspace can be copied/moved and still rerun.
+BASE = (pathlib.Path(__file__).resolve().parent / {base_rel!r}).resolve()
+os.chdir(BASE)                      # runnable from any cwd; keeps GMT inputs short
+PLAN = BASE / {plan_name!r}          # provenance string only; never read
 PAGE_CM = {page_cm!r}
 PAGE_H_CM = {page_h_cm!r}
 FRAME_LL_CM = {frame_ll_cm!r}   # frame lower-left in page cm
@@ -794,7 +1036,9 @@ pygmt.config(
 # Page: {page_note}
 # shift_origin below zeroes PyGMT's default one-inch page margin; the frame
 # then sits at the planned offset inside a page of known absolute size.
+'''
 
+INIT = '''
 fig = pygmt.Figure()
 fig.shift_origin(xshift={xshift!r}, yshift={yshift!r})
 manifest = []
@@ -805,18 +1049,24 @@ def snap(idx, sid, kind):
     name = f"{{idx:02d}}_{{sid}}.pdf"
     fig.savefig(STEPS / name, crop=False)
     manifest.append({{"index": idx, "id": sid, "kind": kind, "file": name}})
+'''
 
-{helpers}'''
-
-
+# 3D figures are composed twice: a draft pass measures the actual ink bbox of
+# the perspective view, then the final pass is shifted so the view is centred
+# (fixed media) or the page is sized to it (auto).  A flat frame footprint is
+# a poor page-size predictor for a rotated box and its z axis.
 def build_script(plan, outdir, final_name, plan_path, script_path):
     """plan -> standalone PyGMT source (the only render path)."""
     outdir = pathlib.Path(outdir)
     final = outdir / final_name
-    if pathlib.Path(script_path).resolve().parent == outdir.resolve():
-        out_expr = "pathlib.Path(__file__).resolve().parent"
-    else:
-        out_expr = f"pathlib.Path({str(outdir.resolve())!r})"
+    script_dir = pathlib.Path(script_path).resolve().parent
+    out_abs = outdir.resolve()
+    try:
+        out_rel = os.path.relpath(out_abs, script_dir)
+        out_expr = (f"(pathlib.Path(__file__).resolve().parent / "
+                    f"{out_rel!r}).resolve()")
+    except ValueError:
+        out_expr = f"pathlib.Path({str(out_abs)!r})"
 
     base = plan["figure"].get("base_font_pt", 8)
     title = plan["figure"].get("title_pt", round(base * 1.25, 1))
@@ -826,8 +1076,47 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     # >= 1.3x body text); panel_label_bold=False drops the Bold style.
     bold = "" if plan["figure"].get("panel_label_bold", True) is False else "-Bold"
     label_font = f"{float(panel):g}p,{family}{bold},black"
-    fw, fh = plan["map"]["frame_cm"]
-    media, (sx, sy), (pw, ph), (cw, ch) = page_layout(plan, fw, fh)
+    # 3D is detected before frame_cm because perspective views may omit the
+    # flat frame footprint entirely (preflight allows perspective OR frame_cm).
+    is_3d = bool(plan["map"].get("perspective")) or any(
+        l.get("type") in {"grdview", "plot3d"} for l in plan.get("layers", []))
+    raw_frame = plan["map"].get("frame_cm")
+    if (isinstance(raw_frame, (list, tuple)) and len(raw_frame) == 2
+            and all(isinstance(v, (int, float)) for v in raw_frame)):
+        fw, fh = float(raw_frame[0]), float(raw_frame[1])
+    elif is_3d:
+        fw, fh = projection_footprint(plan["map"].get("projection"))
+    else:
+        raise ValueError("map.frame_cm is required for 2D plans")
+    layout = plan.get("layout") or {}
+    subplots = [l for l in plan.get("layers", [])
+                if l.get("type") == "subplot"]
+    if len(subplots) > 1:
+        raise ValueError("only one subplot layer per plan is supported: "
+                         f"found {len(subplots)}")
+    subplot_layer = subplots[0] if subplots else None
+    rows = cols = gx = gy = None
+    extent = None
+    if subplot_layer is not None:
+        rows, cols, gx, gy = panel_grid(subplot_layer, layout)
+        extent = (0.0, 0.0, cols * fw + (cols - 1) * gx,
+                  rows * fh + (rows - 1) * gy)
+    camera = {key: plan["map"].get(key) for key in ("perspective", "zsize")}
+    for layer in plan.get("layers", []):
+        if layer.get("type") in {"grdview", "plot3d"}:
+            for key in ("perspective", "zsize"):
+                if camera.get(key) is None and layer.get(key) is not None:
+                    camera[key] = layer[key]
+    if is_3d:
+        # A perspective view extends past the flat frame footprint, mostly
+        # up and to one side.  Pad the auto page symmetrically by the
+        # vertical-axis length so the default output is not clipped; the
+        # template route remains the way to compose a tightly cropped 3D
+        # figure with draft-pass centring.
+        pad = 1.5 + zsize_cm(camera.get("zsize"))
+        bx0, by0, bx1, by1 = extent or (0.0, 0.0, fw, fh)
+        extent = (bx0 - pad, by0 - pad, bx1 + pad, by1 + pad)
+    media, (sx, sy), (pw, ph), (cw, ch) = page_layout(plan, fw, fh, extent)
     relations = plan.get("relations") or []
     needs_stack = any(
         rel.get("type", "stacked") == "stacked"
@@ -846,20 +1135,87 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     projection = plan["map"]["projection"]
 
     idx = 0
+
+    def emit_shift(x, y, back=False):
+        if back:
+            x, y = -x, -y
+        if x or y:
+            body.append(f"fig.shift_origin(xshift={_cm(x)!r}, "
+                        f"yshift={_cm(y)!r})")
+
     for layer in plan.get("layers", []):
+        if layer.get("type") == "subplot":
+            # Manual page-origin placement, not GMT subplot mode: each panel
+            # is an independent map with its own frame and cumulative
+            # snapshot, which is what measure.py's panel checks expect.
+            lid = layer.get("id", "subplot")
+            for i, panel in enumerate(layer.get("panels") or []):
+                if not isinstance(panel, dict):
+                    raise ValueError(f"subplot layer {lid!r} panel {i} "
+                                     "must be an object")
+                pid = str(panel.get("id", i + 1))
+                inner = panel.get("layer")
+                if not isinstance(inner, dict):
+                    raise ValueError(f"subplot layer {lid!r} panel {pid!r} "
+                                     "needs a 'layer' object")
+                inner = dict(inner)
+                inner.setdefault("region", region)
+                inner.setdefault("projection", projection)
+                x, y = panel_offset(i, rows, cols, fw, fh, gx, gy)
+                emit_shift(x, y)
+                emit_layer(inner, region, projection, body,
+                           base=plan_path.parent, workdir=outdir)
+                frame = normalize_frame(plan["map"].get("frame",
+                                                        ["af", "WSne"]))
+                body.append(
+                    f"fig.basemap(region={inner['region']!r}, "
+                    f"projection={inner['projection']!r}, frame={frame!r})")
+                idx += 1
+                body.append(f"snap({idx}, {lid + '_' + pid!r}, 'subplot')")
+                emit_shift(x, y, back=True)
+                body.append("")
+            continue
+
+        layer = dict(layer)
+        if layer["type"] in {"grdview", "plot3d"}:
+            is_3d = True
+            for key in ("perspective", "zsize"):
+                if layer.get(key) is None and camera.get(key) is not None:
+                    layer[key] = camera[key]
+                elif layer.get(key) is not None and camera.get(key) is None:
+                    camera[key] = layer[key]
         emit_layer(layer, region, projection, body, base=plan_path.parent,
                    workdir=outdir)
         idx += 1
-        body.append(f"snap({idx}, {layer.get('id', layer['type'])!r}, {layer['type']!r})")
+        body.append(f"snap({idx}, {layer.get('id', layer['type'])!r}, "
+                    f"{layer['type']!r})")
         body.append("")
 
     body += ["# frame last among structure so annotations sit on top of the data",
              ""]
-    emit_layer({"type": "frame", "region": region, "projection": projection,
-                "frame": plan["map"].get("frame", ["af", "WSne"])},
-               region, projection, body, base=plan_path.parent)
-    idx += 1
-    body.append(f"snap({idx}, 'frame', 'frame')")
+    if subplot_layer is None:
+        if is_3d:
+            if camera.get("perspective") is None:
+                raise ValueError("3D layers need map.perspective "
+                                 "(or layer.perspective)")
+            region3d = region
+            zrange = plan["map"].get("zrange")
+            if zrange and isinstance(region, (list, tuple)) and len(region) == 4:
+                region3d = list(region) + list(zrange)
+            frame = normalize_frame(plan["map"].get("frame", ["af", "WSneZ"]))
+            args = [f"region={region3d!r}", f"projection={projection!r}",
+                    f"frame={frame!r}",
+                    f"perspective={camera['perspective']!r}"]
+            if camera.get("zsize") is not None:
+                args.append(f"zsize={camera['zsize']!r}")
+            body.append(f"fig.basemap({', '.join(args)})")
+        else:
+            emit_layer({"type": "frame", "region": region,
+                        "projection": projection,
+                        "frame": plan["map"].get("frame", ["af", "WSne"])},
+                       region, projection, body, base=plan_path.parent)
+        idx += 1
+        body.append(f"snap({idx}, 'frame', 'frame')")
     body += ["", "# ================================================ elements", ""]
 
     for el in plan.get("elements", []):
@@ -872,26 +1228,49 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                         "its markers come from a plot layer")
             body.append("")
             continue
-        emit_element(el, region, projection, fw, fh, body,
+        efw, efh, dx, dy = fw, fh, 0.0, 0.0
+        if subplot_layer is not None:
+            if el.get("shared"):
+                efw, efh = extent[2], extent[3]
+            elif isinstance(el.get("panel"), int) \
+                    and 1 <= el["panel"] <= rows * cols:
+                dx, dy = panel_offset(el["panel"] - 1, rows, cols,
+                                      fw, fh, gx, gy)
+        emit_shift(dx, dy)
+        emit_element(el, region, projection, efw, efh, body,
                      base=plan_path.parent, relations=relations,
                      workdir=outdir, label_font=label_font)
         idx += 1
         body.append(f"snap({idx}, {el['id']!r}, {el['type']!r})")
+        emit_shift(dx, dy, back=True)
         body.append("")
 
-    body += [f"fig.savefig(OUT / {final_name!r}, crop=False)",
-             "# crop=False keeps the page origin absolute; measure.py needs that.",
-             "(OUT / 'manifest.json').write_text(json.dumps(",
-             f"    {{'plan': str(PLAN), 'final': str(OUT / {final_name!r}),",
-             f"     'page_cm': [round({pw:g}, 2), round({ph:g}, 2)],",
-             "     'steps': manifest}, ensure_ascii=False, indent=2))",
-             f"print('rendered', len(manifest), 'steps ->', OUT / {final_name!r})",
-             ""]
+    page_value = ("None" if is_3d
+                  else f"[round({pw:g}, 2), round({ph:g}, 2)]")
+    # A perspective view has no rectangular frame for measure.py to anchor;
+    # auto-page 3D is cropped to its ink so the deliverable is not 40%
+    # whitespace.  Fixed media (A4/letter) stays uncropped.
+    crop_final = is_3d and plan["figure"].get("media", "auto") == "auto"
+    out_lines = [f"fig.savefig(OUT / {final_name!r}, crop={crop_final!r})",
+                 ("# auto 3D: crop to ink; no rectangular frame to measure."
+                  if crop_final else
+                  "# crop=False keeps the page origin absolute; measure.py needs that."),
+                 "(OUT / 'manifest.json').write_text(json.dumps(",
+                 f"    {{'plan': str(PLAN), 'final': str(OUT / {final_name!r}),",
+                 f"     'page_cm': {page_value},",
+                 "     'steps': manifest}, ensure_ascii=False, indent=2))",
+                 f"print('rendered', len(manifest), 'steps ->', OUT / {final_name!r})",
+                 ""]
 
     page_note = (f"{plan['figure'].get('media', 'auto')} {pw:.2f} x {ph:.2f} cm "
                  f"(content {cw:.2f} x {ch:.2f} cm, "
                  f"margin {plan['figure'].get('page_margin_cm', 1.5):g} cm)")
+    base_rel = os.path.relpath(
+        pathlib.Path(plan_path).resolve().parent,
+        pathlib.Path(script_path).resolve().parent)
     header = HEADER.format(plan_path=str(pathlib.Path(plan_path).resolve()),
+                           base_rel=base_rel,
+                           plan_name=pathlib.Path(plan_path).name,
                            final_path=str(final.resolve()),
                            steps_dir=str(outdir.resolve() / "steps"),
                            preview_dir=str(outdir.resolve() / "preview"),
@@ -902,9 +1281,10 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                            page_h_cm=round(ph, 3),
                            frame_ll_cm=(round(sx, 3), round(sy, 3)),
                            page_note=page_note,
-                           helpers=STACK_HELP if needs_stack else "",
                            xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
-    return header + "\n".join(body)
+    helpers = STACK_HELP if needs_stack else ""
+    init = INIT.format(xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
+    return header + init + helpers + "\n".join(body + out_lines)
 
 
 # --- entry point -----------------------------------------------------------
@@ -915,7 +1295,9 @@ def main():
     ap.add_argument("--outdir", default="build")
     ap.add_argument("--final", default="out.pdf")
     ap.add_argument("--script", default=None,
-                    help="path of the generated script (default: <outdir>/gmt_plot.py)")
+                    help="path of the generated script "
+                         "(default: <outdir>/plot.py; use build/proto/<name>.py "
+                         "for experiments)")
     ap.add_argument("--check", action="store_true",
                     help="write the script but do not execute GMT")
     ap.add_argument("--strict", action="store_true",
@@ -924,6 +1306,8 @@ def main():
                     help="print supported layer/element types and keys")
     ap.add_argument("--no-preview", action="store_true",
                     help="do not rasterise steps into <outdir>/preview/")
+    ap.add_argument("--no-measure", action="store_true",
+                    help="do not run measure.py immediately after rendering")
     args = ap.parse_args()
 
     if args.list_support:
@@ -942,7 +1326,7 @@ def main():
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "steps").mkdir(parents=True, exist_ok=True)
 
-    script = pathlib.Path(args.script) if args.script else outdir / "gmt_plot.py"
+    script = pathlib.Path(args.script) if args.script else outdir / "plot.py"
     script.parent.mkdir(parents=True, exist_ok=True)
     try:
         text = build_script(plan, outdir, args.final, plan_path, script)
@@ -955,18 +1339,35 @@ def main():
         print(f"checked {script}: {len(problems)} warning(s), not executed")
         return 1 if (args.strict and problems) else 0
 
+    if shutil.which("gs") is None:
+        print("ERROR Ghostscript (gs) is not on PATH; PyGMT cannot write PDF/PNG "
+              "without it.  Activate the GMT environment or install gs.",
+              file=sys.stderr)
+        return 2
+    if shutil.which("gmt") is None:
+        print("WARN gmt CLI is not on PATH; PyGMT will use its bundled library",
+              file=sys.stderr)
+
     # Run the generated source itself, with the file name attached so any
-    # traceback points at a real line the user can edit.
-    code = compile(text, str(script), "exec")
-    exec(code, {"__name__": "__main__", "__file__": str(script)})
+    # traceback points at a real line the user can edit.  The script chdirs
+    # to its BASE (plan directory); restore the caller's cwd afterwards so
+    # later relative paths in this command still mean what they said.
+    outdir_abs = outdir.resolve()
+    script_abs = script.resolve()
+    manifest_abs = outdir_abs / "manifest.json"
+    old_cwd = pathlib.Path.cwd()
+    code = compile(text, str(script_abs), "exec")
+    try:
+        exec(code, {"__name__": "__main__", "__file__": str(script_abs)})
+    finally:
+        os.chdir(old_cwd)
     print(f"script: {script}")
 
     if not args.no_preview:
         preview = pathlib.Path(__file__).with_name("preview.py")
-        manifest = outdir / "manifest.json"
-        if preview.exists() and manifest.exists():
+        if preview.exists() and manifest_abs.exists():
             r = subprocess.run([sys.executable, str(preview),
-                                "--manifest", str(manifest.resolve())],
+                                "--manifest", str(manifest_abs)],
                                capture_output=True, text=True)
             if r.returncode == 0:
                 print(r.stdout.strip() or "preview: ok")
@@ -976,6 +1377,32 @@ def main():
         else:
             print("preview: skipped (preview.py or manifest.json missing)",
                   file=sys.stderr)
+
+    # Immediate measurement: the first complete render is the moment to see
+    # whether the plan was honoured, before any aesthetic polish.  Deferring
+    # this to the end of the budget is how evaluation cases ran out of turns
+    # with no defects.json at all.  A FAIL here does not abort the render;
+    # it is the input to the polish loop.
+    if not args.no_measure and manifest_abs.exists():
+        measure = (pathlib.Path(__file__).resolve().parents[2]
+                   / "gmt_plot-verify" / "scripts" / "measure.py")
+        defects = outdir_abs / "defects.json"
+        if measure.exists():
+            r = subprocess.run(
+                [sys.executable, str(measure), "--manifest", str(manifest_abs),
+                 "--plan", str(plan_path.resolve()), "--out", str(defects)],
+                capture_output=True, text=True)
+            tail = (r.stdout.strip().splitlines() or [""])[-1]
+            print(f"gate: {tail or 'measure produced no summary'}")
+            if r.returncode not in (0, 1):
+                err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+                print(f"gate: measure failed ({err}); defects.json may be stale",
+                      file=sys.stderr)
+            print("gate: next = inspect preview/lowres/final.png, write "
+                  "build/visual_check.md per acceptance id, then "
+                  "finalize.py --rerun")
+        else:
+            print(f"gate: measure skipped ({measure} missing)", file=sys.stderr)
     return 0
 
 

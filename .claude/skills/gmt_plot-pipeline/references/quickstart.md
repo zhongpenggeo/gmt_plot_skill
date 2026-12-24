@@ -21,9 +21,10 @@ head -5 data/<第一个数据文件>
    - `layout.panels`（多面板）
    - `elements`（色标/图例/比例尺/面板标签；多面板元素写 `panel`，跨面板色标写 `shared`）
    - `acceptance`（至少 1 条 `visual`）
-2. 跑 preflight：
+2. 渲染人读版并跑 preflight（`plan.md` 是 finalize 的必检产物）：
 
 ```bash
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/render_plan.py plan.json --output plan.md
 python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
 ```
 
@@ -52,19 +53,23 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage plan
   `../../gmt_plot-plot/references/pygmt-gotchas.md` §1、§3.1）。
 
 ```bash
-python build/gmt_plot_hand.py     # 或 render_figure.py
+python build/plot.py     # 或 render_figure.py（它会自动跑 measure + 低分辨率预览）
 python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage render
 ```
 
 ## 2. 第一次校验（16–25 次工具调用）
 
 ```bash
+# render_figure.py 已自动生成 defects.json 和 preview/lowres/final.png；
+# 单独跑 plot.py 后再补一次：
 python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
-    --manifest build/manifest.json --plan plan.json --out defects.json
-pdftoppm -png -r 150 -singlefile build/out.pdf build/out
+    --manifest build/manifest.json --plan plan.json --out build/defects.json
 ```
 
-看 `build/out.png`，把逐项结论写进 `build/visual_check.md`（必做，不是可选）。
+先看 `build/preview/lowres/final.png`（30 dpi）判版式/配色/出界；
+文字可读性再看 110 dpi 的 step/diff 或 60–80 dpi 局部裁剪。
+把逐项结论写进 `build/visual_check.md`：每个 visual acceptance 一行、带 id 和
+`PASS`/`FAIL`（必做，不是可选）。
 然后跑一次 finalize：
 
 ```bash

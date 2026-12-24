@@ -5,9 +5,9 @@
 grdview，所以这类图走“模板路线”：复制本文件、改 CONFIG、照常跑完整契约。
 
 使用：
-    cp .../references/templates/template_3d_surface.py build/gmt_plot_hand.py
+    cp .../references/templates/template_3d_surface.py build/plot.py
     # 编辑下面的 CONFIG
-    python build/gmt_plot_hand.py
+    python build/plot.py
     python .../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json
 
 契约（与结构化路线一致）：
@@ -22,6 +22,7 @@ grdview，所以这类图走“模板路线”：复制本文件、改 CONFIG、
     build/manifest.json / build/out.pdf（crop=False，页面坐标绝对）
 """
 import json
+import os
 import pathlib
 import sys
 
@@ -29,6 +30,9 @@ import pygmt
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE                                  # 本文件放在 build/ 下
+# 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
+ROOT = OUT.parent
+os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
 PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取

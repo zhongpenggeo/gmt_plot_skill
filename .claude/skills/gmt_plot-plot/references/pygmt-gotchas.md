@@ -156,6 +156,17 @@ fig.grdimage(grid="topo_masked.nc", cmap="geo", region=REGION,
 - `savefig` 需要 Ghostscript 在 PATH 上（conda 环境的 `bin`）；否则报
   `psconvert [ERROR]: Cannot execute Ghostscript (gs)`。
 
+## 6.1 输入路径过长（GMT C 层崩溃）
+
+实测：`fig.grdimage(grid="<130 字符绝对路径>", shading="+d")` 触发
+`*** stack smashing detected ***`，进程直接 abort；同一条路径去掉 `shading`
+能跑，120 字符的路径加 `shading` 也能跑。这是 GMT 6.7 C 层的固定缓冲区问题，
+不是 PyGMT 参数错误，也不是脚本逻辑错误。
+
+规避：生成脚本开头 `os.chdir(BASE)`（plan 所在目录），数据路径写**相对路径**；
+`BASE` 由脚本自身位置推导（`__file__.parent / '..'`），工作区整体复制/移动后仍可用。
+手写脚本和模板同样遵守这条。不要把“绝对路径更保险”带进 GMT 输入参数。
+
 ## 7. 交付前 30 秒检查
 
 1. 页面标题/图例/色标是否在页内，且没有压住轴注记（T2）？

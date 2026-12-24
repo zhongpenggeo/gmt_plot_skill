@@ -8,9 +8,11 @@ plan.json
    │  preflight.py     纯算术，不碰 GMT：R1–R20 几何/字号/占用格/页面/中文预检/raw 提示/
    │                   relations/计划契约；R21–R23 投影/CPT/对数轴先验（WARN）
    ▼
-render_figure.py      生成 build/gmt_plot.py 并执行，逐模块绘制、每模块后存一版 PDF
-   │                  → build/gmt_plot.py + build/steps/NN_<id>.pdf + build/manifest.json
+render_figure.py      生成 build/plot.py 并执行，逐模块绘制、每模块后存一版 PDF
+   │                  → build/plot.py + build/steps/NN_<id>.pdf + build/manifest.json
    │                  → preview.py 栅格化：contact.png + diff_NN_<id>.png
+   │                    + lowres/final.png（30 dpi，首次版式自检）
+   │                  → 立即跑 measure.py → build/defects.json（首次闭环）
    ▼
 measure.py            PyMuPDF 读 PDF 结构，按 manifest 逐步差分
    │                  → defects.json（FAIL/WARN + rule + element + step/diff）
@@ -56,6 +58,14 @@ for el in plan["elements"]:
   固定纸张则居中。开头显式 `fig.shift_origin(...)` 抵消 GMT 默认的一英寸页边距。
 - `pygmt.config(MAP_FRAME_TYPE="plain")`：GMT 6.7 默认 `fancy`，矩形投影 + `af` 会画出棋盘格
   边框；这是 eval 案例 04 的直接缺陷。
+- **多面板**：`subplot` 图层按 `layout.panels` 的 rows/cols/gap，逐面板
+  `fig.shift_origin` 到网格位置，再画该面板的 layer + 自己的 `basemap` 图框，每面板一张
+  快照。不用 GMT subplot 模式，因为累积快照/绝对页面坐标是 measure 的归因基础。
+- **3D**：`grdview`/`plot3d` 图层把 `map.perspective`/`zsize` 传给 GMT；页面按
+  `frame_cm` 加 zsize 量级的对称留白，auto 页面最后 `savefig(crop=True)` 裁掉空白
+  （3D 没有矩形框，measure 跳过 G2/D1）。需要精确居中的 3D 仍走模板的草稿测量路线。
+- 生成脚本开头 `os.chdir(BASE)`（plan 所在目录），数据路径写相对路径：既能在任意 cwd
+  独立运行，也绕开 GMT 长绝对输入路径 + `-I+d` 的栈溢出崩溃。
 - 中文预检：GMT 6.7 不会自动支持中文（只换字体仍乱码）。plan 的图上文字含中文时，必须声明
   `figure.cjk_ready=true` + `figure.cjk_font`，否则 preflight R16 FAIL；内置范例改用英文标签。
 - **受控子集**：渲染器只实现 `--list-support` 列出的键，plan 里多写的键会 WARN（`--strict`

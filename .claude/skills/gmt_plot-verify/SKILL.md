@@ -89,7 +89,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
 
 ## 边界
 
-- 只读 `crop=False` 的 PDF。**不要读 PNG/JPG 做测量**，也不要把 PS 文本喂给模型。
+- 只读 `crop=False` 的 PDF（唯一例外：auto 页面的 3D 最终 PDF 按 ink 裁边；3D 没有
+  矩形图框，G1/G2/D1 本就跳过或使用 manifest 的 `page_cm: null`）。
+  **不要读 PNG/JPG 做测量**，也不要把 PS 文本喂给模型。
 - measure 只判几何/字号/重叠/密度，**不判内容语义与审美**。内容与观感由 pipeline 阶段四点一
   的视觉自检覆盖；compare 的独立复核是可选旁路，结论只作建议，不改写 measure 的 FAIL。
 - 没有 plan / 只有一张位图时：`--allow-no-plan` 只跑 G1、T1、T2。旧的 `verify_plot.py`

@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Starting point when plan.json cannot express the figure.
 
-Copy it next to the build directory and edit the drawing block:
+Copy it into the build directory as the canonical deliverable and edit the
+drawing block:
 
-    cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/gmt_plot_hand.py
-    python build/gmt_plot_hand.py
+    cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/plot.py
+    python build/plot.py
+
+Prototypes belong under build/proto/ (e.g. build/proto/try_colors.py) so the
+deliverable name stays stable; finalize.py looks for build/plot.py first.
+The script chdirs to the workspace root, so data paths are short and
+relative (this also avoids GMT's long-absolute-input-path crash with -I).
 
 A plan.json is still required by the workflow, even on this route.  It is the
 minimal, hand-authored plan with render_mode="handwritten" (or "template"):
@@ -38,18 +44,26 @@ Do not write a separate savefig path for the final PDF: the last snap() plus
 the final savefig below is what measure.py expects.
 """
 import json
+import os
 import pathlib
 
 import pygmt
 
 OUT = pathlib.Path(__file__).resolve().parent
+# build/plot.py -> workspace; build/proto/<name>.py -> workspace; elsewhere
+# the script's own directory is the workspace.
+ROOT = OUT.parent if OUT.name in {"build", "proto"} else OUT
+if OUT.name == "proto" and OUT.parent.name == "build":
+    ROOT = OUT.parent.parent
+os.chdir(ROOT)                           # data paths below are relative to it
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"          # recorded in manifest; never read
+PLAN = ROOT / "plan.json"                # recorded in manifest; never read
 
 # ============================== CONFIG ==================================
 # Keep these in sync with plan.json by hand.  The script does not read the
 # plan at runtime: it must survive a clean-copy rerun with plan.json removed.
+# Data paths you add below are relative to ROOT (the workspace root).
 MARGIN = 1.5                             # page margin on every side (cm)
 PAGE_W, PAGE_H = 13.0, 7.0               # = plan.figure.page_cm
 FRAME_W, FRAME_H = 10.0, 4.0             # = plan.map.frame_cm

@@ -840,6 +840,10 @@ def run(plan):
     width = fig.get("width_cm")
     base = fig.get("base_font_pt")
     if len(frame) != 2 or not all(isinstance(v, (int, float)) and v > 0 for v in frame):
+        if m.get("perspective") or m.get("three_d"):
+            # A perspective view legitimately has no flat frame_cm; G2/D1 are
+            # skipped downstream too.  Silently skip the size rules.
+            return r
         r.add("WARN", "R0", None,
               "map.frame_cm 未声明或非法，所有依赖图框尺寸的规则（R1-R9,R12）被跳过",
               "map.frame_cm: [w_cm, h_cm]", frame)

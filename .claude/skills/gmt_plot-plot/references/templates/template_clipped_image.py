@@ -13,9 +13,10 @@
 
 本脚本不读 plan.json；finalize --rerun 会删掉 plan 后重跑。
 
-使用：复制到 build/gmt_plot_hand.py，改 CONFIG，运行，再跑 measure。
+使用：复制到 build/plot.py，改 CONFIG，运行，再跑 measure。
 """
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -25,6 +26,9 @@ from pygmt.params import Position
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
+# 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
+ROOT = OUT.parent
+os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
 PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取

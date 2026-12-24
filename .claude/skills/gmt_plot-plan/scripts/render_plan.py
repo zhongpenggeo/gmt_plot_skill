@@ -18,6 +18,7 @@ TYPE_LABEL = {
 LAYER_LABEL = {
     "coast": "海岸线/海陆填充", "meca": "震源机制", "plot": "符号/线",
     "grdimage": "栅格", "histogram": "直方图", "text": "文本", "frame": "图框",
+    "subplot": "多面板", "grdview": "三维曲面", "plot3d": "三维符号/柱",
 }
 
 
@@ -48,6 +49,17 @@ def layer_summary(layer):
         return (f"data={layer.get('data')}; bin={layer.get('series')}; "
                 f"type={layer.get('histtype', 0)} (counts); "
                 f"fill={layer.get('fill')}; pen={layer.get('pen')}")
+    if kind == "subplot":
+        ids = ", ".join(str(p.get("id", "?"))
+                        for p in layer.get("panels") or []
+                        if isinstance(p, dict))
+        return (f"{layer.get('nrows', '?')}x{layer.get('ncols', '?')}; "
+                f"panels: {ids or '-'}; gap={layer.get('gap_cm', 'layout.panels')}")
+    if kind in {"grdview", "plot3d"}:
+        target = layer.get("grid") or layer.get("data")
+        return (f"input={target}; cmap={layer.get('cmap')}; "
+                f"perspective={layer.get('perspective', 'map.perspective')}; "
+                f"zsize={layer.get('zsize', 'map.zsize')}")
     return "; ".join(f"{k}={v}" for k, v in layer.items()
                      if k not in {"id", "type"}) or "-"
 
