@@ -22,11 +22,51 @@ description: >
 **开工后 5 次工具调用内必须写出 `plan.json` v0 并跑完 preflight。** 计划可以先粗、后面再改，
 但不允许“先把图在 `/tmp` 里试到完美，最后再补 plan”。
 
-调用预算（0–5 / 6–15 / 16–25 次）、阶段 checkpoint 命令和四类常见返工**只在
-`references/quickstart.md`**，本文件不再重复。两条底线：
+分阶段命令（0–5 / 6–15 / 16–25 次）、checkpoint 命令和四类常见返工**只在
+`references/quickstart.md`**；知识路由见 §0.1，停手规则见 §0.2。底线：
+任何只存在于 `/tmp` 的原型，下一次工具调用必须复制进 `build/` 或丢弃。
 
-- 任何只存在于 `/tmp` 的原型，下一次工具调用必须复制进 `build/` 或丢弃。
-- 单个审美参数连续试 3 次仍不满意：保留当前版本，把残留写进 `visual_check.md`，继续交付。
+## 0.1 知识路由（技能加载 ≠ 知识加载）
+
+本文件是入口，但**不会**自动把相邻技能的正文带进上下文；只有 Read 过的文件才算“已有知识”。
+出现下表信号时，先 Read 对应文件，再动手。不要先 grep 关键词就下结论，也不要只读前
+100 行——关键节可能靠后（`templates/README.md` 的斜轴入口在开头，其它文档不一定）。
+
+| 症状 / 需求信号 | 先读 | 先做 |
+|---|---|---|
+| 投影陌生、`Oa`/斜轴、跨经度、高纬、极区 | `../gmt_plot-plan/references/projection-guide.md`；斜轴再读 `../gmt_plot-plot/references/oblique-mercator.md` | plan 写 `render_mode: structured`，直接跑 `render_figure.py`；不要用 `psbasemap` 连续试探 `-JOa` |
+| `layout.panels`、多面板、面板间距 | `../gmt_plot-plan/references/layout-guide.md` + `../gmt_plot-plot/SKILL.md` 的 subplot 段 | 结构化 `subplot`；渲染器支持时不要抄模板 |
+| 色标位置/朝向/厚度/字号 | `../gmt_plot-plan/references/cpt-guide.md` + `../gmt_plot-plot/references/pygmt-gotchas.md` §3 | 改 plan 的 `colorbar` 字段后重跑 |
+| 图例压图、两个图例堆叠、图例内文字压色块 | `../gmt_plot-plan/references/layout-guide.md` 的 relations 段 + `../gmt_plot-plot/references/pygmt-gotchas.md` §4 | 写 `relations`，不要靠 `offset_cm` 硬堆 |
+| 中文、上下标、图案、透明度 | `../gmt_plot-plot/references/pygmt-gotchas.md` §6；中文另见 preflight R16 | 声明 `cjk_ready`/`cjk_font`，或改英文 |
+| 数据源、远程网格、海岸线/DCW | `../gmt_plot-download/references/datasets.md` | 优先 `@` 远程数据，下载后用 `grdinfo` 核对范围 |
+| 三维视角/遮挡、掩膜裁剪、纹理、XY 多面板 | `../gmt_plot-plot/references/templates/README.md`（读整份） | `render_mode: template` + 最小 plan，照模板 CONFIG 抄 |
+| measure 报 G2/T1/T3/D1 等 | `../gmt_plot-verify/SKILL.md` 对应检查项 | 按缺陷的 `diff` 定位图层，改 plan 数值 |
+| finalize 缺件、找不到最终 PDF | 本文件阶段四点二 + `scripts/checkpoint.py` | 补产物；只有 `build/proto/*.pdf` 时先出 `build/out.pdf`，不要把调试框 promote 成交付物 |
+| GMT/PyGMT 参数报错 | Context7 或官方文档；仍不确定时查 `../gmt_plot-plot/references/pygmt-gotchas.md` | 查清楚再改，同一参数不要凭感觉连试 |
+
+进入阶段三前至少 Read `../gmt_plot-plot/SKILL.md` 的分诊块：它是渲染器能力、
+斜轴/多面板路由的第一入口。路由后的第一动作是**回到渲染器或 plan**，不是继续手调探针。
+
+## 0.2 收敛纪律（先完整，再完美）
+
+**“完整图”的定义**：`build/out.pdf` + `build/manifest.json` + `build/defects.json` +
+`build/preview/lowres/final.png` 同时存在，且 measure 已跑过。只有 `build/proto/*.pdf`、
+或只有图框没有数据层，都不算。
+
+1. **时限**：开工 5 次调用内落 plan + preflight；15 次内出第一张完整图（允许丑）；
+   预算过半或 50 turns 仍未完整 → 冻结功能，只修 FAIL、内容错误和不可读文字。
+2. **两击规则**：同一个 GMT 选项/模块连续失败 2 次，停止手调；按 §0.1 查文档，
+   或换结构化渲染器/模板/手写骨架。路由后最多再做 1 次定向重试。
+3. **审美三试**：同一个审美参数（色标位置、标题偏移、掩膜半径）连试 3 次仍不满意，
+   保留当前版本，把残留写进 `visual_check.md`，继续交付。
+4. **调试产物纪律**：探针先转 PNG 看；`build/proto/*.pdf` 看完即删；
+   `build/out.pdf` 是唯一交付 PDF。`checkpoint.py --stage render` 会把
+   “只有 proto PDF、没有 out.pdf”判 NOT READY。
+5. **不空图交付**：`color_layers > 0` 或声明了色标却没有 `grdimage`/`grdview` 时，
+   preflight R25 会 WARN；先把数据层画出来，再谈版式。
+6. **升级条件**：需求冲突、数据缺失/凭证、两击并路由后仍失败 → 停手问用户，
+   带上“已试什么 / 查到什么 / 卡在哪”一起问。
 
 ## 全流程概览
 
@@ -127,12 +167,9 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
   `../gmt_plot-plot/SKILL.md` 与 `../gmt_plot-plot/references/templates/README.md`
 - 实验脚本放 `build/proto/`（`--script build/proto/<name>.py`），
   `build/plot.py` 只保留交付版本
-- **调试产物规则**：探针图先转 PNG 看；`build/proto/*.pdf` 只作临时文件，看完删掉。
-  `build/out.pdf` 是唯一交付 PDF——只有 proto PDF 没有 out.pdf 时，
-  下游会把最新调试框误当交付物
-- **两击规则**：同一个 GMT 选项/模块连续失败 2 次，停止手调，改查
-  `../gmt_plot-plot/references/`（投影、色标、坑位）或回到渲染器；
-  不要把一轮预算花在 basemap 探针上
+- **调试产物**：`build/out.pdf` 是唯一交付 PDF，`build/proto/*.pdf` 看完即删（§0.2）
+- **两击规则**：同一选项/模块连续失败 2 次就停手，按 §0.1 路由或换渲染器，
+  不要把一轮预算花在 basemap 探针上（§0.2）
 - 渲染成功后**自动跑 measure** 写 `build/defects.json`，并生成
   `build/preview/lowres/final.png`（30 dpi）。第一张完整图出来就进入下面的
   “首次闭环”，不要先修饰再看缺陷
