@@ -11,6 +11,25 @@ relations, legend internals, font sizes, text overlap, text-over-data density). 
 `plan.json` numbers, never pixels. The generated script is a standalone deliverable; it does
 not read `plan.json` at runtime. Implementation details: `.claude/skills/gmt_plot-pipeline/references/design.md`.
 
+## 效果预览
+
+`00_geological_map` 是评测集中最复杂的案例：22 MB OGR/GMT 地质多边形、按年代着色、岩性花纹叠加，以及两套图内图例。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/full_20261224/00_geological_map/result.png" width="480" alt="00_geological_map 技能生成图">
+      <br><sub><b>技能生成</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/full_20261224/00_geological_map/reference.png" width="480" alt="00_geological_map 参考图">
+      <br><sub><b>参考图</b></sub>
+    </td>
+  </tr>
+</table>
+
+[查看全部 19 个案例的对比 →](docs/eval_full_20261224.md)
+
 ---
 
 ## 概述
@@ -151,8 +170,6 @@ python3 test/check_docs.py     # layout-guide 与 preflight 阈值一致
 
 ## version
 
-- v0–v4：从 Bash 到 PyGMT 主链路；preflight/measure/finalize；relations/G6/T3；模板与交付门
-- v5：交付脚本与 plan 解耦（脚本运行时不读 plan）；finalize `--rerun` 在删掉 plan 链的副本里重跑
-- v6：文档收敛——阈值以 preflight 为准并加一致性测试；layout-guide 改用 plan 字段；
-  plan.md 模板改由 `render_plan.py` 生成；删除已降级的 `verify_plot.py` 与孤儿 `compare_ps.py`；
-  README 单语化，实现原理移入 `design.md`
+- v0：初始版本，目前 skill 全部用中文编写的，便于修改，后期将全部修改为英文
+- v1：去除用 VLM 反馈，测试效果很差还费钱，性价比不高，暂时方案是增强 plan，分配好各个地图要素的位置，同时保留 polish 技能用于用户反馈绘图存在的问题让 agent 去改。全自动变为半自动，因为实在做不到全自动
+- v3：plan-first 的可测量绘图链路——`plan.json` → preflight → PyGMT 渲染 → PDF 几何测量；生成脚本独立交付且运行时不读 plan；补齐 3D、多面板、掩膜、纹理与手写脚本模板；视觉自检必做，独立复核可选；技能目录自包含，阈值以 preflight 为单一来源；增加 19 个案例的参考图对比与评测资产
