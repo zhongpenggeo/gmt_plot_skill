@@ -11,6 +11,7 @@
 | `left_colorbar.json` | 竖置色标放图框左侧：标注默认压图，要靠 `+mal` 翻面 |
 | `profile_section.json` | 非地图投影 `X12c/6c` 的剖面线，frame 分 x/y 轴项写标签 |
 | `scs_relief.json` | 完整示例：带标题 frame、海岸线/国界/陆地掩膜、框外竖色标 + 框内比例尺 |
+| `subplot_title.json` | 结构化 2×2 + 页面级共享标题：`figure.title`/`subtitle`、`gmt_config`，不需要 raw |
 
 所有范例都是 `figure.media: "auto"`：页面按图框/元素 + `page_margin_cm` 生成，
 不是 A4。只有用户明确要求固定纸张时才改成 `"A4"`/`"letter"`（渲染器会居中）。
@@ -39,3 +40,4 @@
   各用例目录下的小样本
 - `scs_relief`：`@earth_relief_05m` 按 region 裁剪（`gmt grdcut`），
   完整走查见 `../../../gmt_plot-pipeline/references/walkthrough-scs.md`
+- `subplot_title`：coast 图层用 GMT 自带 GSHHG，不需要额外数据文件

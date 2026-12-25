@@ -34,7 +34,14 @@ plan 里写 `"projection": "Oa190/25.5/292/16c"`（或 `map.oblique: true`）后
   只支持 `grdimage`/`frame`/`raw`；
 - `map.frame_cm` 仍要写目标矩形尺寸；native 会调方位角去匹配高度；
 - native 图框由 GMT 保证**东在右、北在上**；不要手动给坐标取负。
-  共享标题等页面级元素仍建议放 raw 图层（见 §4）。
+- **共享标题直接写 `figure.title`/`figure.subtitle`**，渲染器会把它画在整组面板上方、
+  计入自动页高，不需要 raw 图层或伪 `X` 投影。斜轴注记方向用
+  `figure.gmt_config` 覆盖（渲染器对 `Oa` 已默认 `MAP_ANNOT_OBLIQUE="lon_horizontal"`
+  和 `MAP_ANNOT_OFFSET_PRIMARY="0.22c"`，避免 160°E 与角上纬度注记相碰）：
+  ```json
+  "figure": {"title": "Hawaiian Topo and Geoid",
+             "gmt_config": {"MAP_ANNOT_MIN_SPACING": "0"}}
+  ```
 
 ## 1. 投影字符串
 
@@ -141,8 +148,9 @@ native，不需要这一步。
   注记和下一面板的顶部标题容易撞。
 - 竖直色标用绝对页面坐标（见 `pygmt-gotchas.md` §3.2），不要用
   `JMR+o` 猜色标厚度。
-- 地图框外的经纬度标签、色标、标题都属于“页面级元素”；画之前先把原点
-  归零，或把它们放在面板绘制之前。
+- 地图框外的经纬度标签、色标、标题都属于“页面级元素”。共享标题写
+  `figure.title`/`subtitle`（structured 路线由渲染器统一放页面顶部）；只有需要
+  完全自由排版时才用 `raw`，并先把原点归零、把页面级元素放在面板之前。
 
 ## 5. 验收要点
 

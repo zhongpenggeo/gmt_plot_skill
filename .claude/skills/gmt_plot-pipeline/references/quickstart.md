@@ -20,6 +20,7 @@ head -5 data/<第一个数据文件>
 1. 写 `plan.json` 初版。字段可以粗，但必须包含：
    - `render_mode`: `structured` / `handwritten` / `template`
    - `figure.width_cm`（structured）/ `figure.page_cm`（手写、模板）、`figure.base_font_pt`
+   - 共享标题写 `figure.title`/`subtitle`（structured 直接支持多面板/斜轴，不需要 raw）
    - `map.region`、`map.projection`、`map.frame_cm`（3D 用 `map.perspective`）
    - `layout.panels`（多面板）
    - `elements`（色标/图例/比例尺/面板标签；多面板元素写 `panel`，跨面板色标写 `shared`）

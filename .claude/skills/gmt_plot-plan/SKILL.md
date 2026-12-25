@@ -248,13 +248,28 @@ EOF
 
 - `render_mode`：`structured`（默认，走渲染器）、`handwritten`（手写 PyGMT 脚本）、
   `template`（复制 `../gmt_plot-plot/references/templates/`）。**有 `layout.panels` 或
-  斜轴投影（`map.oblique` / `Oa`）时优先 structured**：渲染器已支持多面板与 Oa 矩形化；
-  preflight R24 会在你选 template/handwritten 时提醒。后两条**仍然必须有 plan**：
+  斜轴投影（`map.oblique` / `Oa`）时优先 structured**：渲染器已支持多面板、Oa 原生矩形框、
+  页面级共享标题（`figure.title`）、每面板色标/图例/指北针/面板标签，以及 `figure.gmt_config`
+  的 GMT 参数覆盖；preflight R24 会在你选 template/handwritten 时提醒。**只有渲染器的图层/
+  元素表确实没有你要的能力时才手写**，并在 `plan.note` 写明缺哪个字段/元素。后两条
+  **仍然必须有 plan**：
   R20 要求合法 `map.frame_cm`（3D 用 `map.perspective`），以及 layers/elements/
   `layout.grid`/`layout.panels`/`acceptance` 至少一项；只有渲染器被绕过，契约不绕过。
   **plan 是设计与测量记录，不是脚本的运行时配置**：手写/模板脚本必须把页面、图框、
   视角/面板参数抄进自己的 CONFIG，删除 plan.json 后仍能独立重跑
-- `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`font_sizes`、`media`、`page_margin_cm`、`dpi`
+- `figure`：`width_cm`、`base_font_pt`、`title_pt`、`panel_label_pt`、`font_sizes`、`media`、`page_margin_cm`、`dpi`、
+  `title`/`subtitle`、`title_gap_cm`、`gmt_config`
+  - `title`/`subtitle` 是**页面级共享标题**：渲染器把它画在整组面板（或单图框）上方并计入
+    `media="auto"` 的页高，多面板、斜轴投影都直接支持，不需要 `raw` 图层或伪投影：
+    ```json
+    "figure": {"title": "Hawaiian Topo and Geoid", "title_pt": 11.8,
+               "subtitle": "oblique Mercator", "title_gap_cm": 0.35}
+    ```
+  - `gmt_config` 是 `{大写GMT参数: 标量}`，在生成的 `pygmt.config` 里生效；
+    斜轴渲染器对 `Oa` 默认 `MAP_ANNOT_OBLIQUE="lon_horizontal"` +
+    `MAP_ANNOT_OFFSET_PRIMARY="0.22c"`（防止角上经/纬注记相碰），plan 可覆盖；
+    其余如 `MAP_ANNOT_MIN_SPACING`/`FONT_ANNOT_PRIMARY` 按需写。
+    不能设置 `PS_MEDIA`（页尺寸由 `media` + `page_margin_cm` 决定，preflight R26 会拦）
   - 手写/模板路线另外写 `page_cm`（页面宽高），模板的 CONFIG 按它对齐；structured 路线不用写，
     页面由 `media` + 图框/元素包围盒决定
   - `font_sizes` 是逐个元素的例外字号白名单（如 `[10, 12]`）。元素自己的 `font_pt`/`font`

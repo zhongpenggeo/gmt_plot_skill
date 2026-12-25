@@ -1196,6 +1196,16 @@ def main():
                     for key in ("title_pt", "panel_label_pt"):
                         if fig.get(key):
                             allowed.append(float(fig[key]))
+                    # figure.title/subtitle are page furniture: allow the
+                    # renderer's defaults when the plan does not spell them out.
+                    if fig.get("title") and not fig.get("title_pt"):
+                        allowed.append(round(base_pt * 1.25, 1))
+                    if fig.get("subtitle"):
+                        sub_pt = fig.get("subtitle_pt")
+                        if sub_pt is None:
+                            sub_pt = round(float(
+                                fig.get("title_pt", base_pt * 1.25)) * 0.8, 1)
+                        allowed.append(float(sub_pt))
                 for value in fig.get("font_sizes") or []:
                     if isinstance(value, (int, float)):
                         allowed.append(float(value))

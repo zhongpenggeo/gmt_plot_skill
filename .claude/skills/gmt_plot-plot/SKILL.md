@@ -72,6 +72,11 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
   `xyz2grd` + `-JX` 重采样（`map.oblique_mode: "resample"`），该兜底只支持
   `grdimage`/`frame`/`raw`，四角会留白。细节见
   `references/oblique-mercator.md`
+- **页面级共享标题**写 `figure.title`/`subtitle`（可选 `title_gap_cm`）：渲染器在页面归零后、
+  面板之前把它画在整组面板上方，并计入 `media="auto"` 的页高；斜轴/多面板都不需要
+  `raw fig.text` 或伪 `X` 投影。`figure.gmt_config` 可覆盖 GMT 参数
+  （斜轴默认 `MAP_ANNOT_OBLIQUE="lon_horizontal"` + `MAP_ANNOT_OFFSET_PRIMARY="0.22c"`，
+  可用 `MAP_ANNOT_MIN_SPACING` 等微调）；`PS_MEDIA` 不允许覆盖（preflight R26）
 - `panel_label` 是图框角上的方框标签（"(a)" 这类）：`anchor` 给图框角，`offset_cm` 往图框内侧收
   （顶角用 `[0.3, -0.3]`），字号取 `figure.panel_label_pt`，默认白底黑框；它不写 `x/y`（不是地图坐标），
   也不需要 `size_cm`（GMT 按字体自动定框）。measure G4 用文字角点核对 anchor+offset（0.25cm）

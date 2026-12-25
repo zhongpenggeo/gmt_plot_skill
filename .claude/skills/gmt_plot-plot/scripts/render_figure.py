@@ -936,14 +936,56 @@ MEDIA_CM = {"A4": (21.0, 29.7), "letter": (21.59, 27.94)}
 
 COLORBAR_PAD_CM = 1.2     # room for tick numbers + label outside the bar
 
+# One line of title/subtitle text, in cm.  PyGMT/GMT line spacing is ~1.32x
+# the font size; the page reserve is deliberately a little generous.
+PT_TO_LINE_CM = 1.32 * 2.54 / 72.0
 
-def content_bbox(plan, fw, fh, extent=None):
+
+def figure_title_lines(plan):
+    """Shared figure title/subtitle as bottom-to-top drawable lines.
+
+    ``figure.title`` and ``figure.subtitle`` are page-level furniture: they are
+    centred above the whole panel grid (or the single frame), not attached to a
+    map frame, so an oblique projection or a subplot never has to fake map
+    coordinates for them.  Return [] when neither is set.
+    """
+    fig = plan.get("figure") or {}
+    title = fig.get("title")
+    subtitle = fig.get("subtitle")
+    if not title and not subtitle:
+        return []
+    base = float(fig.get("base_font_pt", 8.0))
+    title_pt = float(fig.get("title_pt", round(base * 1.25, 1)))
+    subtitle_pt = float(fig.get("subtitle_pt", round(title_pt * 0.8, 1)))
+    lines = []
+    if subtitle:
+        lines.append({"kind": "subtitle", "text": str(subtitle),
+                      "font_pt": subtitle_pt})
+    if title:
+        lines.append({"kind": "title", "text": str(title),
+                      "font_pt": title_pt})
+    return lines
+
+
+def title_reserve_cm(plan):
+    """Vertical room the page must leave above the content for the title."""
+    lines = figure_title_lines(plan)
+    if not lines:
+        return 0.0
+    fig = plan.get("figure") or {}
+    gap = float(fig.get("title_gap_cm", 0.35))
+    return gap + sum(ln["font_pt"] * PT_TO_LINE_CM for ln in lines)
+
+
+def content_bbox(plan, fw, fh, extent=None, reserve_title=True):
     """Union of the map frame and every placed element, in frame cm.
 
     A colorbar's plan bbox is only the bar; its tick numbers and label sit
     outside it.  Pad the relevant side so an auto page does not clip them.
     Text layers are map coordinates and normally inside the frame; they are
-    deliberately ignored.
+    deliberately ignored.  ``figure.title``/``subtitle`` are not map text:
+    when ``reserve_title`` is true their height is added above the content so
+    an auto page does not clip them.
 
     ``extent`` overrides the base frame box (a multi-panel grid is wider than
     one panel).  ``shared`` elements are laid out against the whole grid;
@@ -987,8 +1029,11 @@ def content_bbox(plan, fw, fh, extent=None):
                 elif y0 >= fh:
                     y1 += COLORBAR_PAD_CM
         boxes.append((x0, y0, x1, y1))
+    top = max(b[3] for b in boxes)
+    if reserve_title:
+        top += title_reserve_cm(plan)
     return (min(b[0] for b in boxes), min(b[1] for b in boxes),
-            max(b[2] for b in boxes), max(b[3] for b in boxes))
+            max(b[2] for b in boxes), top)
 
 
 def page_layout(plan, fw, fh, extent=None):
@@ -1651,6 +1696,48 @@ def snap(idx, sid, kind):
 # the perspective view, then the final pass is shifted so the view is centred
 # (fixed media) or the page is sized to it (auto).  A flat frame footprint is
 # a poor page-size predictor for a rotated box and its z axis.
+GMT_CONFIG_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def figure_furniture(plan):
+    """Validate and return (title, subtitle, gap_cm, gmt_config).
+
+    ``figure.title``/``subtitle`` are page-level text; ``figure.gmt_config`` is
+    a flat ``{PARAM: scalar}`` map emitted inside ``pygmt.config`` so an oblique
+    frame can request e.g. ``MAP_ANNOT_OBLIQUE="lon_horizontal"`` without
+    falling back to a hand-written script.  Unknown names are left to GMT
+    (which reports them), but keys and values are type-checked here so a plan
+    cannot inject source into the generated file.
+    """
+    fig = plan.get("figure") or {}
+    title = fig.get("title")
+    subtitle = fig.get("subtitle")
+    for key, value in (("title", title), ("subtitle", subtitle)):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise ValueError(f"figure.{key} must be a non-empty string")
+    gap = fig.get("title_gap_cm", 0.35)
+    if not isinstance(gap, (int, float)) or float(gap) < 0:
+        raise ValueError("figure.title_gap_cm must be a non-negative number")
+    raw = fig.get("gmt_config")
+    cfg = {}
+    if raw is not None:
+        if not isinstance(raw, dict):
+            raise ValueError("figure.gmt_config must be an object")
+        for key, value in raw.items():
+            if not isinstance(key, str) or not GMT_CONFIG_KEY.match(key):
+                raise ValueError(
+                    f"figure.gmt_config key {key!r} must look like GMT_PARAM")
+            if key == "PS_MEDIA":
+                raise ValueError(
+                    "figure.gmt_config cannot set PS_MEDIA; page size comes "
+                    "from figure.media + page_margin_cm")
+            if not isinstance(value, (str, int, float, bool)):
+                raise ValueError(
+                    f"figure.gmt_config[{key!r}] must be a string/number/bool")
+            cfg[key] = value
+    return title, subtitle, float(gap), cfg
+
+
 def build_script(plan, outdir, final_name, plan_path, script_path):
     """plan -> standalone PyGMT source (the only render path)."""
     outdir = pathlib.Path(outdir)
@@ -1668,6 +1755,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     title = plan["figure"].get("title_pt", round(base * 1.25, 1))
     panel = plan["figure"].get("panel_label_pt", round(base * 1.3, 1))
     family = plan["figure"].get("cjk_font") or "Helvetica"
+    _fig_title, _fig_subtitle, title_gap, gmt_config = figure_furniture(plan)
     # panel_label elements share figure.panel_label_pt (preflight R11 asks for
     # >= 1.3x body text); panel_label_bold=False drops the Bold style.
     bold = "" if plan["figure"].get("panel_label_bold", True) is False else "-Bold"
@@ -1772,18 +1860,63 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
         and any(el.get("id") == rel.get("a") and el.get("type") == "legend"
                 for el in plan.get("elements", []))
         for rel in relations)
-    cfg = [f"    PS_MEDIA={media!r},  # page: auto = content + 2*page_margin",
-           "    MAP_FRAME_TYPE='plain',  # GMT 6.7 defaults to fancy (checkerboard)",
-           f"    FONT_ANNOT_PRIMARY={f'{base}p,{family},black'!r},  # tick annotations",
-           f"    FONT_LABEL={f'{base}p,{family},black'!r},  # axis labels",
-           f"    FONT_TITLE={f'{title}p,{family}-Bold,black'!r},  # map title",
-           f"    FONT_HEADING={f'{panel}p,{family}-Bold,black'!r},  # panel/inset headings"]
+    cfg = [
+        ("PS_MEDIA", media, "page: auto = content + 2*page_margin"),
+        ("MAP_FRAME_TYPE", "plain",
+         "GMT 6.7 defaults to fancy (checkerboard)"),
+        ("FONT_ANNOT_PRIMARY", f"{base}p,{family},black", "tick annotations"),
+        ("FONT_LABEL", f"{base}p,{family},black", "axis labels"),
+        ("FONT_TITLE", f"{title}p,{family}-Bold,black", "map title"),
+        ("FONT_HEADING", f"{panel}p,{family}-Bold,black",
+         "panel/inset headings"),
+    ]
     if oblique:
-        cfg.append("    COLOR_NAN='white',  # masked oblique corners -> page white")
+        cfg.append(("COLOR_NAN", "white",
+                    "masked oblique corners -> page white"))
+        # Hotine Oblique Mercator labels otherwise follow the oblique axis;
+        # the reference figures keep longitudes horizontal.  A plan can
+        # override this through figure.gmt_config.
+        cfg.append(("MAP_ANNOT_OBLIQUE", "lon_horizontal",
+                    "native oblique: keep longitude labels horizontal"))
+        # Horizontal longitude labels at the lower corners otherwise touch
+        # the latitude annotation; 0.22 cm is the value the reference figure
+        # uses.  A plan can override it through figure.gmt_config.
+        cfg.append(("MAP_ANNOT_OFFSET_PRIMARY", "0.22c",
+                    "native oblique: keep corner annotations apart"))
+    cfg_map = {key: value for key, value, _note in cfg}
+    cfg_map.update(gmt_config)
+    notes = {key: note for key, _value, note in cfg if key not in gmt_config}
+    cfg = [f"    {key}={value!r}," + (f"  # {notes[key]}" if notes.get(key) else "")
+           for key, value in cfg_map.items()]
 
-    body = ["", "# ================================================== layers", ""]
-
+    # Page-level shared title/subtitle.  Drawn after the page shift and before
+    # any panel so its coordinates are the content origin; an oblique frame or
+    # a subplot then needs no fake map-coordinate text layer for it.
+    title_lines = figure_title_lines(plan)
+    title_body = []
     idx = 0
+    if title_lines:
+        base_bbox = content_bbox(plan, fw, fh, extent, reserve_title=False)
+        bx0, by0, bx1, by1 = extent or (0.0, 0.0, fw, fh)
+        top = base_bbox[3]
+        width, height = bx1 - bx0, top - by0
+        region = [round(bx0, 4), round(bx1, 4), round(by0, 4), round(top, 4)]
+        projection = f"X{width:g}c/{height:g}c"
+        x = (bx0 + bx1) / 2
+        y = top + title_gap
+        title_body = ["# ============================================ figure title", ""]
+        for line in title_lines:
+            style = "-Bold" if line["kind"] == "title" else ""
+            font = f"{line['font_pt']:g}p,{family}{style},black"
+            title_body.append(
+                f"fig.text(x={x:g}, y={y:g}, text={line['text']!r}, "
+                f"font={font!r}, justify='BC', region={region!r}, "
+                f"projection={projection!r}, no_clip=True)")
+            y += line["font_pt"] * PT_TO_LINE_CM
+        idx += 1
+        title_body.append(f"snap({idx}, 'figure_title', 'title')")
+        title_body.append("")
+    body = title_body + ["", "# ================================================== layers", ""]
 
     def emit_shift(x, y, back=False):
         if back:

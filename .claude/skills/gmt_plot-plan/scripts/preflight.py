@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R25, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R26, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
     python preflight.py plan.json [--json report.json] [--no-json] [--strict]
@@ -88,10 +88,14 @@ test/check_docs.py 对照本脚本的实际行为核对）
       spec 里写 note 可豁免（规则见 references/cpt-guide.md）
   R23 对数轴（-JX..l）要求对应 region 下界 > 0              [WARN]
       （判断条件见 references/xy-axes-guide.md）
-  R24 声明了 layout.panels 却不用 structured 时 WARN；
-      斜轴 native 不支持的图层/scalebar/inset WARN
+  R24 声明了 layout.panels 或斜轴投影却不用 structured 时 WARN
+      （structured 已支持多面板/共享标题/Oa 原生框）；斜轴 native
+      不支持的图层/scalebar/inset WARN
   R25 声明 color_layers 或色标元素却没有 grdimage/grdview 图层 WARN
       （防止“只有图框和色标”的空图）
+  R26 figure.title/subtitle 必须是非空字符串、title_gap_cm 非负；
+      figure.gmt_config 必须是 {大写参数名: 字符串/数字/布尔}，
+      用于页面级共享标题和斜轴注记等 GMT 配置覆盖
 """
 import argparse
 import json
@@ -437,8 +441,15 @@ def check_render_route(plan, m, layout, els):
     if mode != "structured" and isinstance(panels, dict):
         r.add("WARN", "R24", None,
               "layout.panels 已声明，但 render_mode 不是 structured；"
-              "结构化渲染器逐面板 shift_origin 并生成可测量的图框",
+              "结构化渲染器已支持多面板、共享标题(figure.title)、每面板色标/"
+              "标签和 Oa 原生框，只有图层/元素表里没有的能力才需手写",
               "render_mode: structured；模板/手写只作兜底", mode)
+    elif mode != "structured" and oblique:
+        r.add("WARN", "R24", None,
+              "斜轴 Oa 已由 structured 原生支持（-R...+r + figure.title/"
+              "figure.gmt_config），当前选择 template/handwritten 会绕过测量",
+              "render_mode: structured；如确有渲染器缺的能力，在 plan.note 说明",
+              mode)
 
     if oblique and mode == "structured":
         supported = {"grdimage", "coast", "plot", "text", "frame", "raw",
@@ -470,6 +481,60 @@ def check_render_route(plan, m, layout, els):
         r.add("WARN", "R25", None,
               "plan 有色标元素但没有网格图层；色标会指向不存在的数据",
               "补 grdimage/grdview，或删除色标", 0)
+    return r
+
+
+GMT_CONFIG_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def check_figure_furniture(fig):
+    """R26: schema for the shared title and GMT config overrides.
+
+    ``figure.title``/``subtitle`` let structured plans draw page-level text
+    without a ``raw`` layer (which was the main reason an oblique two-panel
+    plan used to fall back to a hand-written script).  ``figure.gmt_config``
+    carries scalar GMT parameters such as ``MAP_ANNOT_OBLIQUE``; the renderer
+    emits them inside ``pygmt.config``.
+    """
+    r = Report()
+    for key in ("title", "subtitle"):
+        value = fig.get(key)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            r.add("FAIL", "R26", None,
+                  f"figure.{key} 必须是非空字符串", "英文/中文标题文本", value)
+    if fig.get("subtitle") and not fig.get("title"):
+        r.add("WARN", "R26", None,
+              "figure.subtitle 有值但 figure.title 为空；副标题会单独出现在页面顶部",
+              "同时写 figure.title，或删掉 subtitle", None)
+    gap = fig.get("title_gap_cm")
+    if gap is not None and (not isinstance(gap, (int, float)) or float(gap) < 0):
+        r.add("FAIL", "R26", None,
+              f"figure.title_gap_cm={gap!r} 非法", ">= 0 的数值（默认 0.35）", gap)
+    sub_pt = fig.get("subtitle_pt")
+    if sub_pt is not None and (not isinstance(sub_pt, (int, float))
+                               or float(sub_pt) <= 0):
+        r.add("FAIL", "R26", None,
+              f"figure.subtitle_pt={sub_pt!r} 非法", "正数字号", sub_pt)
+    cfg = fig.get("gmt_config")
+    if cfg is not None:
+        if not isinstance(cfg, dict):
+            r.add("FAIL", "R26", None,
+                  "figure.gmt_config 必须是对象", '{"MAP_ANNOT_OBLIQUE": "lon_horizontal"}',
+                  type(cfg).__name__)
+        else:
+            for key, value in cfg.items():
+                if not isinstance(key, str) or not GMT_CONFIG_KEY.match(key):
+                    r.add("FAIL", "R26", None,
+                          f"figure.gmt_config 键 {key!r} 非法",
+                          "大写 GMT 参数名，如 MAP_ANNOT_OBLIQUE", key)
+                elif key == "PS_MEDIA":
+                    r.add("FAIL", "R26", None,
+                          "figure.gmt_config 不能设置 PS_MEDIA",
+                          "页面大小由 figure.media + page_margin_cm 决定", key)
+                elif not isinstance(value, (str, int, float, bool)):
+                    r.add("FAIL", "R26", None,
+                          f"figure.gmt_config[{key!r}] 必须是字符串/数字/布尔",
+                          "标量值", type(value).__name__)
     return r
 
 
@@ -884,6 +949,9 @@ def run(plan):
         r.add("FAIL", "R15", None,
               f"figure.page_margin_cm={margin!r} 超出 [0.2, 3.0]cm",
               "0.2–3.0cm（默认 1.5）", margin)
+
+    # ---- R26 shared title / GMT config ----------------------------------
+    r.items.extend(check_figure_furniture(fig).items)
 
     # ---- R16 CJK preflight ----------------------------------------------
     cjk = sorted({s for k, s in text_values(plan) if CJK_RE.search(s)})
