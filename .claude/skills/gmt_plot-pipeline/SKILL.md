@@ -220,8 +220,9 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 
 **首图时限**：拿到 plan 后的前 ~15 次工具调用内必须跑出第一张完整图（粗样式也算）。
 如果 projection 含 `Oa`（斜轴）或 plan 声明了 `layout.panels`，第一选择是
-`render_figure.py`：它会在生成时算投影矩形、运行时重采样网格，并输出
-`build/out.pdf`；手写/模板只作为失败后的兜底。
+`render_figure.py`：斜轴默认用 GMT 原生 `-Rwest/south/east/north+r` 矩形框，
+直接铺满网格并输出 `build/out.pdf`；只有原生框尺寸匹配不了时才回退重采样。
+手写/模板只作为失败后的兜底。
 
 **缺件先查 checkpoint**：`checkpoint.py --stage render` 现在会把
 “只有 `build/proto/*.pdf`、没有 `build/out.pdf`”直接判 NOT READY，

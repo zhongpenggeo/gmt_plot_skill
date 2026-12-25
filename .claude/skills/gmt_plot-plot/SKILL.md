@@ -16,8 +16,10 @@ description: >
 
 > **先分诊，再写代码**：projection 含 `Oa`（斜轴 Mercator）或 plan 有
 > `map.oblique` / `layout.panels` 时，先读 `references/oblique-mercator.md`，
-> 并**先跑一次 `render_figure.py`**。渲染器会生成矩形化投影框、重采样网格，
-> 产出可测量的 `build/out.pdf`；手写/模板只作为它失败后的兜底。
+> 并**先跑一次 `render_figure.py`**。渲染器默认用 GMT 原生
+> `-R...+r` 矩形框（网格铺满、四角有区域外数据），产出可测量的
+> `build/out.pdf`；只有原生框尺寸不匹配时才回退重采样。手写/模板只作为
+> 兜底。
 > 不要先用 `psbasemap` 连续试探 `-JOa` 参数——那是案例 11 耗尽 80 轮的路径。
 
 ## 首选：用 render_figure.py 从 plan.json 生成脚本并执行
@@ -64,12 +66,12 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
 - `grdview`/`plot3d` 用 `map.perspective` + `map.zsize`（也可写在图层上），`map.zrange`
   可补 6 元素 region；3D 没有矩形框，measure 跳过 G2/D1，视角/遮挡由视觉自检负责
 - **斜轴投影**：`map.projection` 以 `Oa`/`OA` 开头或 `map.oblique=true` 时，
-  结构化渲染器在生成时用 `mapproject` 算出投影矩形，生成脚本里用
-  `mapproject -I` + `grdtrack` + `xyz2grd` 把地理格网重采样到该矩形，再用
-  `-JX` 绘制，所以 measure G2 仍量到矩形框。目前只重采样 `grdimage` 网格；
-  `coast`/`plot`/`text`/`scalebar` 仍需手写投影坐标（preflight R24 会提示）。
-  矩形框下 GMT 的自动经纬度注记不可用，默认只画 `frame=["wsne"]`；
-  经纬网与边注按 `references/oblique-mercator.md` 手工补
+  结构化渲染器默认发 `-Rwest/south/east/north+r` + `Oa`，由 GMT 直接铺满
+  矩形框并自动注记经纬度；四角显示名义区域外数据是正确行为。只有原生框
+  高度匹配不了 `map.frame_cm` 时才回退到 `mapproject -I` + `grdtrack` +
+  `xyz2grd` + `-JX` 重采样（`map.oblique_mode: "resample"`），该兜底只支持
+  `grdimage`/`frame`/`raw`，四角会留白。细节见
+  `references/oblique-mercator.md`
 - `panel_label` 是图框角上的方框标签（"(a)" 这类）：`anchor` 给图框角，`offset_cm` 往图框内侧收
   （顶角用 `[0.3, -0.3]`），字号取 `figure.panel_label_pt`，默认白底黑框；它不写 `x/y`（不是地图坐标），
   也不需要 `size_cm`（GMT 按字体自动定框）。measure G4 用文字角点核对 anchor+offset（0.25cm）

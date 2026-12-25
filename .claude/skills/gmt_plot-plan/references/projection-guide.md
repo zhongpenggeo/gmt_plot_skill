@@ -69,17 +69,21 @@ UTM（`U`）只在 84°N–80°S 内有定义；圆锥投影（`B/L/D`）的两�
 
 **斜轴 Mercator（`Oa`）的 plan 写法**：
 - `render_mode` 用 `"structured"`，`map.oblique: true`，投影写
-  `"Oa<lon0>/<lat0>/<azimuth>/<width>c"`；渲染器会自动把地理网格重采样到投影矩形；
-- `map.frame_cm` 的 `[w,h]` 要按投影后的长宽比写，不能拿经纬度差估；
-  偏差超过 2% 时渲染器会打印 WARN 并可能拉伸图面；
-- 渲染器会探测 `Oa` 投影的 x/y 轴向并翻转成**东在右、北在上**，同时自动画
-  经纬网、标下边经度和左边纬度；不要再用 `plot.py` 里取负坐标或手写
-  `grat_*.txt` 的办法修方向。默认 10°/5°，可用
-  `map.graticule: {"lon": 10, "lat": 5, "labels": true}` 覆盖或设 `false`；
+  `"Oa<lon0>/<lat0>/<azimuth>/<width>c"`；渲染器默认直接用 GMT 原生
+  `-Rwest/south/east/north+r` + `Oa` 绘制，网格铺满矩形框；
+- `map.frame_cm` 写目标图框尺寸；渲染器会在 plan 方位角 ±10° 内微调，
+  使原生框高匹配 `frame_cm`。生成脚本中可能出现 1–3° 的方位角修正；
+- 四角显示 20–30°N 之外的数据是正常的：矩形框的角本来就落在名义经纬度框
+  外，真实网格通常覆盖得到；不要把角裁白；
+- 只有原生框匹配不了尺寸时才写 `map.oblique_mode: "resample"` 强制重采样
+  兜底；该路径四角为空白三角区，`map.graticule` 只在这条路径生效；
+- 不要手写 `plot.py` 取负坐标或 `grat_*.txt` 修方向：native 由 GMT 保证
+  **东在右、北在上**，重采样由 `OBLIQUE_FLIP` 处理；
 - 斜轴/极射还必须声明 `northarrow.on = true`（R7 FAIL），且 plan 至少要有
   一个 `grdimage`/`grdview` 图层（R25 会抓“只有色标的空图”）；
-- `map.region` 始终写经纬度框，**不要加 `+r`**：`+r` 是斜坐标平面矩形的
-  左下/右上角，写错会报 `South is outside -90 to +90 degree range`；
+- **`map.region` 始终写经纬度 W/E/S/N 顺序，不要自己拼 `+r`。** 渲染器会把
+  它转成 W/S/E/N + `+r`：`-R160/20/220/30+r` 是左下/右上角；写成
+  `-R160/220/20/30+r` 会报 `South is outside -90 to +90 degree range`；
 - 南半球/跨赤道优先用大写 `OA`（小写 `Oa` 强制北半球极点）；
 - 代码配方、`-R`/`+r` 语义与最小验证命令见
   `../gmt_plot-plot/references/oblique-mercator.md` §1.1；

@@ -1,9 +1,9 @@
 # 高级版式模板
 
 > **斜轴墨卡托（`Oa`）或多面板先别抄模板。** 结构化渲染器已支持
-> `map.oblique` / `projection` 含 `Oa`：生成期用 `mapproject` 求投影包围盒，
-> 运行期把栅格重采样到 `X` 平面。直接拿地理区域画 `-JOa` 会得到
-> 巨大页面或窄条（实测 1155cm）。先跑
+> `map.oblique` / `projection` 含 `Oa`：默认发 `-Rwest/south/east/north+r`
+> + `Oa`，GMT 自己把网格铺满矩形框。只有原生框匹配不了 `frame_cm` 时才回退
+> 到重采样。先跑
 > `python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json`，
 > 细节见 `../oblique-mercator.md`。
 

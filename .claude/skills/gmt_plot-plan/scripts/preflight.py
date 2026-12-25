@@ -88,8 +88,8 @@ test/check_docs.py 对照本脚本的实际行为核对）
       spec 里写 note 可豁免（规则见 references/cpt-guide.md）
   R23 对数轴（-JX..l）要求对应 region 下界 > 0              [WARN]
       （判断条件见 references/xy-axes-guide.md）
-  R24 斜轴（Oa）/声明了 layout.panels 却不用 structured 时 WARN；
-      斜轴结构化目前只重采样 grdimage，其它图层/text/scalebar WARN
+  R24 声明了 layout.panels 却不用 structured 时 WARN；
+      斜轴 native 不支持的图层/scalebar/inset WARN
   R25 声明 color_layers 或色标元素却没有 grdimage/grdview 图层 WARN
       （防止“只有图框和色标”的空图）
 """
@@ -419,11 +419,13 @@ def _all_layers(plan):
 def check_render_route(plan, m, layout, els):
     """R24/R25: route oblique/panel plans to the structured renderer.
 
-    Case 11 spent its whole turn budget hand-debugging -JOa basemap probes
-    while the plan asked for two panels; the renderer can now resample oblique
-    grids itself, so a plan should say so instead of quietly choosing a
-    hand/template route.  R25 catches plans that name colour layers but carry
-    no grid layer at all (a frame-only figure).
+    The renderer now supports native oblique rectangles (``-Rwest/south/
+    east/north+r`` against ``Oa``), so an oblique plan normally stays
+    structured; hand/template routes are only a fallback.  R24 still warns
+    when a multi-panel plan bypasses the structured panel layout, and when a
+    structured oblique plan carries layer types the renderer cannot draw.
+    R25 catches plans that name colour layers but carry no grid layer at all
+    (a frame-only figure).
     """
     r = Report()
     mode = plan.get("render_mode", "structured")
@@ -432,32 +434,29 @@ def check_render_route(plan, m, layout, els):
     panels = (layout or {}).get("panels")
     layers = _all_layers(plan)
 
-    if mode != "structured" and oblique:
-        r.add("WARN", "R24", None,
-              "斜轴投影（Oa）已由结构化渲染器支持（自动重采样成矩形框）；"
-              "当前 render_mode 会绕开它",
-              "先跑 render_figure.py；确实失败再改手写/模板", mode)
     if mode != "structured" and isinstance(panels, dict):
         r.add("WARN", "R24", None,
               "layout.panels 已声明，但 render_mode 不是 structured；"
               "结构化渲染器逐面板 shift_origin 并生成可测量的图框",
               "render_mode: structured；模板/手写只作兜底", mode)
 
-    if oblique:
-        supported = {"grdimage", "frame", "raw", "subplot"}
+    if oblique and mode == "structured":
+        supported = {"grdimage", "coast", "plot", "text", "frame", "raw",
+                     "subplot"}
         bad = sorted({layer.get("type") for layer in layers
                       if layer.get("type") not in supported})
         if bad:
             r.add("WARN", "R24", None,
-                  f"斜轴渲染目前只重采样 grdimage；图层 {bad} 需要手写投影坐标",
-                  "先出 grdimage 首图，再按 oblique-mercator.md 补 coast/plot",
+                  f"斜轴 native 模式暂不支持图层 {bad}；"
+                  "重采样兜底只支持 grdimage/frame/raw",
+                  "先出 grdimage 首图，再按 oblique-mercator.md 处理",
                   ", ".join(map(str, bad)))
         bad_el = sorted({el.get("type") for el in els
-                         if el.get("type") in {"text", "scalebar", "inset"}})
+                         if el.get("type") in {"scalebar", "inset"}})
         if bad_el:
             r.add("WARN", "R24", None,
-                  f"斜轴图里的 {bad_el} 仍按经纬度定位，会落到错误位置",
-                  "先不要用；或在 generate 后手改投影坐标", ", ".join(bad_el))
+                  f"斜轴图里的 {bad_el} 需要手写投影/页面坐标",
+                  "先不要用；或在 generate 后手改坐标", ", ".join(bad_el))
 
     colour_layers = m.get("color_layers")
     grids = [layer for layer in layers

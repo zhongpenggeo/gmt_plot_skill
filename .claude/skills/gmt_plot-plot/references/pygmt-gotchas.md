@@ -146,19 +146,31 @@ fig.grdimage(grid="topo_masked.nc", cmap="geo", region=REGION,
 
 ## 5.1 斜轴墨卡托 `Oa` 的页面尺寸
 
-直接把地理区域交给 `Oa`（如 `-R160/220/20/30 -JOa190/25.5/292/16c`）时，
-GMT 会按旋转后的图框重算页面：实测出过 1155cm 的页面和 16×1.8cm 的窄条，
-`measure.frame_rect` 也找不到矩形图框。正确链路：
+关键是 `-R` 要带 **`+r`**，并按 **W/S/E/N** 顺序写左下/右上角：
 
-1. 生成期对区域四边采样，跑 `gmt mapproject -JOa... -R<地理区域>` 得到投影包围盒；
-2. 运行期用 `gmt mapproject -I -R<地理区域>` 在规则投影网格上求经纬度，
-   `gmt grdtrack -G<原栅格>` 采样，写 `x y z`，再 `gmt xyz2grd -R<x0>/<x1>/<y0>/<y1>`
-   重建栅格；
-3. 绘图时用 `-JX<宽>c/<高>c` + 投影包围盒 `-R`，图框保持矩形。
+```python
+# ✅ 16 x 9.x cm 的矩形框，网格铺满
+region = "160/20/220/30+r"
+projection = "Oa190/25.5/292/16c"
+fig.grdimage(grid="HI_topo_02.nc", region=region, projection=projection)
+```
 
-结构化渲染器对 `map.oblique` / `projection` 含 `Oa` 的 `grdimage` 已自动这么做
-（见 `../oblique-mercator.md`）。不要用 `gmt psbasemap` 反复试探图框；
-同一个选项失败两次就停手，改走渲染器或参考文档。
+- `-R160/220/20/30`（无 `+r`）会让 GMT 按地理 W/E/S/N 重算旋转图框，实测
+  map scale 2084.91 km/cm 且页面/比例尺不对；
+- `-R160/220/20/30+r` 把 220 当南边界，报
+  `South is outside -90 to +90 degree range`；
+- `-R160/20/220/30+r` 才是左下 (160,20)、右上 (220,30)，map scale
+  327–335 km/cm，图框是标准矩形，measure G2 能量。
+
+图框高度由区域 + 方位角决定。渲染器会在 plan 方位角 ±10° 内微调，使
+`map.frame_cm[1]` 匹配；生成的脚本里能看到实际方位角（通常与 plan 差 1–3°）。
+
+只有原生框无法匹配尺寸时才用重采样兜底（`map.oblique_mode: "resample"`）：
+`mapproject -I -R<地理框>` + `grdtrack -N` + `xyz2grd` + `-JX`。这条路径只
+采样 `map.region` 内的点，四角会是 NaN/白色；正常交付不要走它。
+
+不要再用 `gmt psbasemap` 盲试图框；同一个选项失败两次就查
+`../oblique-mercator.md` §1.1 或 `gmt psbasemap -?` 的 `-R` 段。
 
 ## 6. 图案、透明与字体
 

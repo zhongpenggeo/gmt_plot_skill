@@ -416,10 +416,11 @@ def _region_4(region):
 def oblique_frame(region, projection, samples=90):
     """Projected frame and axis flips for an Oblique Mercator map.
 
-    GMT draws an Oblique Mercator map as a rotated quadrilateral, which
-    measure.py cannot anchor and which leaves most of the page blank.  We
-    therefore sample the region boundary, project it once at generation time,
-    and let the generated script resample grids onto this rectangle.
+    Used by the resampling fallback (``map.oblique_mode: "resample"``).  The
+    native path instead asks GMT for a rectangular ``-R...+r`` frame, which
+    measure.py can anchor directly.  For the fallback we sample the region
+    boundary, project it once at generation time, and let the generated script
+    resample grids onto this rectangle.
 
     Oa's projected axes do not always point east/north: at azimuth 292 the
     x axis runs west and y runs south, so a raw bbox renders the map 180
@@ -477,6 +478,125 @@ def oblique_bbox(region, projection, samples=90):
     return oblique_frame(region, projection, samples)[0]
 
 
+def oblique_native_region(region):
+    """`-R` string for a native oblique frame: west/south/east/north + ``+r``.
+
+    GMT's ``+r`` means the four values are the lower-left (west/south) and
+    upper-right (east/north) corners of the rectangular map area.  The order
+    is therefore W/S/E/N, not the usual geographic W/E/S/N.  This is the
+    native way to get a rectangular oblique frame that fills with data;
+    ``-Rwest/east/south/north+r`` is invalid because the third value becomes
+    the south boundary.
+    """
+    lon0, lon1, lat0, lat1 = _region_4(region)
+    return f"{lon0:g}/{lat0:g}/{lon1:g}/{lat1:g}+r"
+
+
+def _oblique_projection_edit(projection, azimuth=None, width=None):
+    """Return an Oa projection with a replaced azimuth/width, or None.
+
+    Accepts both the 4-field form ``Oa<lon>/<lat>/<az>/<width>`` and the
+    5-field form with an explicit map scale before the width.
+    """
+    m = re.match(r"^\s*(O[aA])(.*)$", str(projection))
+    if not m:
+        return None
+    code, rest = m.groups()
+    parts = rest.split("/")
+    if len(parts) not in (4, 5):
+        return None
+    if azimuth is not None:
+        parts[2] = f"{azimuth:.6f}".rstrip("0").rstrip(".")
+    if width is not None:
+        parts[-1] = f"{float(width):g}c"
+    return code + "/".join(parts)
+
+
+def _oblique_native_size(region, projection):
+    """(width, height) in cm of a native ``-R...+r`` oblique frame.
+
+    With ``+r`` the region is a rectangle in the oblique map plane, so the
+    upper-right corner projects to the frame's width and height.  GMT scales
+    by the projection's width; the height follows from region + azimuth.
+    """
+    if shutil.which("gmt") is None:
+        raise ValueError(
+            "oblique Mercator needs the gmt CLI on PATH to size the native "
+            "frame; activate the GMT environment")
+    lon0, lon1, lat0, lat1 = _region_4(region)
+    native = oblique_native_region(region)
+    text = f"{lon1:.8f} {lat1:.8f}\n"
+    r = subprocess.run(
+        ["gmt", "mapproject", f"-J{projection}", f"-R{native}"],
+        input=text, capture_output=True, text=True, timeout=20)
+    if r.returncode or not r.stdout.strip():
+        tail = (r.stderr.strip().splitlines() or ["no output"])[-1]
+        raise ValueError(
+            f"cannot size native oblique frame {native!r} with "
+            f"-J{projection}: {tail}")
+    parts = r.stdout.split()[-2:]
+    return float(parts[0]), float(parts[1])
+
+
+def oblique_native_frame(region, projection, fw, fh, tol=0.02):
+    """Fit a native ``-R...+r`` frame to ``fw`` x ``fh`` cm.
+
+    GMT's oblique rectangle has a fixed width but a height set by the region
+    and azimuth.  When the plan's requested azimuth does not produce the
+    requested height, search a few degrees around it (the plan usually says
+    "about N degrees").  If no azimuth fits, return None so the caller can
+    fall back to the resampling path.
+
+    Returns ``{"region", "projection", "azimuth", "height"}`` or None.
+    """
+    base = _oblique_projection_edit(projection, width=fw)
+    if base is None:
+        return None
+    parts = base[2:].split("/")
+    az0 = float(parts[2])
+
+    def height(az):
+        proj = _oblique_projection_edit(base, azimuth=az)
+        return _oblique_native_size(region, proj)[1]
+
+    try:
+        y0 = height(az0)
+    except ValueError:
+        return None
+    if abs(y0 - fh) <= tol:
+        return {"region": oblique_native_region(region),
+                "projection": base, "azimuth": az0, "height": y0}
+
+    lo, hi = az0 - 10.0, az0 + 10.0
+    try:
+        ylo, yhi = height(lo), height(hi)
+    except ValueError:
+        return None
+    if not (min(ylo, yhi) - tol <= fh <= max(ylo, yhi) + tol):
+        return None
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        ym = height(mid)
+        if abs(ym - fh) <= 0.002:
+            break
+        if (ylo - fh) * (ym - fh) <= 0:
+            hi, yhi = mid, ym
+        else:
+            lo, ylo = mid, ym
+    az = 0.5 * (lo + hi)
+    proj = _oblique_projection_edit(base, azimuth=az)
+    try:
+        got = _oblique_native_size(region, proj)
+    except ValueError:
+        return None
+    # Width comes from the projection; only accept a frame that matches the
+    # planned panel width as well as its height.
+    if abs(got[0] - fw) > 0.15 or abs(got[1] - fh) > max(tol, 0.05):
+        return None
+    return {"region": oblique_native_region(region),
+            "projection": proj, "azimuth": az, "height": got[1]}
+
+
 def oblique_graticule_spec(plan, region):
     """Graticule spacing/style for an oblique map, or None to disable it.
 
@@ -512,7 +632,7 @@ def oblique_graticule_spec(plan, region):
 
 
 OBLIQUE_HELP = '''
-# --- oblique Mercator: resample geographic grids onto the map plane --------
+# --- oblique Mercator resampling fallback -----------------------------------
 # GMT's Oblique Mercator frame is rotated; measure.py needs a rectangular
 # frame, so each geographic grid is sampled onto the projected rectangle and
 # drawn with an ordinary X projection.  Paths stay relative to BASE.
@@ -979,9 +1099,9 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
                oblique=None):
     """Emit one layer (and its CPT if needed) as PyGMT source lines.
 
-    ``oblique`` (set by build_script for Oa projections) switches the map to
-    a rectangular X projection: geographic grids are resampled onto the
-    projected plane and only grid layers are currently supported.
+    ``oblique`` (set by build_script for Oa projections) selects the native
+    ``-R...+r`` frame (mode ``native``) or the projected-X resampling fallback
+    (mode ``resample``).  The fallback only supports grid/frame/raw layers.
     """
     base = pathlib.Path(base or ".")
     kind = layer["type"]
@@ -995,16 +1115,23 @@ def emit_layer(layer, region, projection, out, indent="", base=None, workdir=Non
     if kind not in {"raw", "categorical"}:
         out.append(f"{indent}# --- layer {lid} ({kind})")
         layer_comments(layer, kind, base, out, indent)
-    if oblique is not None and kind not in {"grdimage", "frame", "raw"}:
+    if (oblique is not None and oblique.get("mode") != "native"
+            and kind not in {"grdimage", "frame", "raw"}):
         raise ValueError(
-            f"oblique layer {lid!r} ({kind}) is not supported yet: the "
-            "structured renderer can resample grdimage grids, while coast/"
-            "plot/text still need hand-projected coordinates.  Use a "
-            "template or keep only grdimage layers.")
+            f"oblique layer {lid!r} ({kind}) is not supported by the "
+            "resampling fallback: only grdimage/frame/raw can be resampled. "
+            "Use the native oblique mode (default) or a template.")
     if kind == "grdimage":
         cpt_lines, cpt_expr = emit_cpt(layer.get("cmap", "geo"), lid, out, indent)
         out.extend(cpt_lines)
-        if oblique is not None:
+        if oblique is not None and oblique.get("mode") == "native":
+            # Native oblique rectangle: GMT samples the geographic grid over
+            # the whole frame, including corners outside the nominal lat/lon
+            # box (the grid normally extends farther).  No resampling.
+            args = [f"grid={_data_path(layer['grid'], base)!r}",
+                    f"region={reg!r}", f"projection={proj!r}",
+                    f"cmap={cpt_expr}"]
+        elif oblique is not None:
             src = _data_path(layer["grid"], base)
             # Name by source grid so stacked panels do not overwrite each
             # other's resampled file (panel inner layers often share the id).
@@ -1566,22 +1693,48 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
         raise ValueError("oblique Mercator and 3D perspective cannot be "
                          "combined in one plan")
     if is_oblique:
-        bbox, flip = oblique_frame(region, projection)
-        x0, x1, y0, y1 = bbox
-        aspect_h = fw * (y1 - y0) / (x1 - x0)
-        if abs(fh - aspect_h) > 0.02 * aspect_h:
-            print(f"WARN oblique frame_cm height {fh:g} cm does not match the "
-                  f"projected aspect ({aspect_h:.2f} cm); the X projection "
-                  "will stretch the map.  Update plan.map.frame_cm.",
-                  file=sys.stderr)
-        draw_region = [round(x0, 4), round(x1, 4), round(y0, 4), round(y1, 4)]
-        draw_projection = f"X{fw:g}c/{fh:g}c"
+        mode = str(plan["map"].get("oblique_mode", "native")).lower()
+        if mode not in {"native", "resample"}:
+            raise ValueError("map.oblique_mode must be 'native' or 'resample'")
+        native = None
+        if mode == "native":
+            native = oblique_native_frame(region, projection, fw, fh)
+            if native is None:
+                print("WARN native oblique frame cannot match "
+                      f"{fw:g} x {fh:g} cm near the requested azimuth; "
+                      "falling back to resampling.  Set map.oblique_mode="
+                      "'resample' to silence this.", file=sys.stderr)
         geo = _region_4(region)
-        oblique = {"region": draw_region, "projection": draw_projection,
-                   "geo_region": "/".join(f"{v:g}" for v in geo),
-                   "source_projection": projection, "bbox": bbox, "flip": flip,
-                   "graticule": oblique_graticule_spec(plan, region),
-                   "nx": max(240, int(round(fw * 40)))}
+        geo_region = "/".join(f"{v:g}" for v in geo)
+        if native is not None:
+            draw_region = native["region"]
+            draw_projection = native["projection"]
+            oblique = {"mode": "native",
+                       "region": draw_region, "projection": draw_projection,
+                       "geo_region": geo_region,
+                       "source_projection": projection,
+                       "bbox": (0.0, fw, 0.0, fh), "flip": (1.0, 1.0),
+                       "graticule": None, "nx": None,
+                       "azimuth": native["azimuth"]}
+        else:
+            bbox, flip = oblique_frame(region, projection)
+            x0, x1, y0, y1 = bbox
+            aspect_h = fw * (y1 - y0) / (x1 - x0)
+            if abs(fh - aspect_h) > 0.02 * aspect_h:
+                print(f"WARN oblique frame_cm height {fh:g} cm does not match "
+                      f"the projected aspect ({aspect_h:.2f} cm); the X "
+                      "projection will stretch the map.  Update "
+                      "plan.map.frame_cm.", file=sys.stderr)
+            draw_region = [round(x0, 4), round(x1, 4),
+                           round(y0, 4), round(y1, 4)]
+            draw_projection = f"X{fw:g}c/{fh:g}c"
+            oblique = {"mode": "resample",
+                       "region": draw_region, "projection": draw_projection,
+                       "geo_region": geo_region,
+                       "source_projection": projection,
+                       "bbox": bbox, "flip": flip,
+                       "graticule": oblique_graticule_spec(plan, region),
+                       "nx": max(240, int(round(fw * 40)))}
     else:
         draw_region, draw_projection = region, projection
     layout = plan.get("layout") or {}
@@ -1665,13 +1818,16 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                 # Oblique frames are in projected coordinates, so automatic
                 # lon/lat annotations would be wrong; draw the frame plain and
                 # add the projected graticule + edge labels ourselves.
-                frame = (["wsne"] if oblique else
-                         normalize_frame(plan["map"].get("frame",
-                                                         ["af", "WSne"])))
+                if oblique and oblique.get("mode") != "native":
+                    frame = ["wsne"]
+                else:
+                    frame = normalize_frame(plan["map"].get("frame",
+                                                             ["af", "WSne"]))
                 body.append(
                     f"fig.basemap(region={inner['region']!r}, "
                     f"projection={inner['projection']!r}, frame={frame!r})")
-                if oblique and oblique["graticule"]:
+                if (oblique and oblique.get("mode") != "native"
+                        and oblique["graticule"]):
                     body.append(
                         f"oblique_graticule(fig, {fw:g}, {fh:g})")
                 idx += 1
@@ -1714,13 +1870,15 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                 args.append(f"zsize={camera['zsize']!r}")
             body.append(f"fig.basemap({', '.join(args)})")
         else:
+            frame = (["wsne"] if oblique and oblique.get("mode") != "native"
+                     else plan["map"].get("frame", ["af", "WSne"]))
             emit_layer({"type": "frame", "region": draw_region,
                         "projection": draw_projection,
-                        "frame": (["wsne"] if oblique else
-                                  plan["map"].get("frame", ["af", "WSne"]))},
+                        "frame": frame},
                        draw_region, draw_projection, body,
                        base=plan_path.parent, oblique=oblique)
-            if oblique and oblique["graticule"]:
+            if (oblique and oblique.get("mode") != "native"
+                    and oblique["graticule"]):
                 body.append(f"oblique_graticule(fig, {fw:g}, {fh:g})")
         idx += 1
         body.append(f"snap({idx}, 'frame', 'frame')")
@@ -1796,7 +1954,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                            page_note=page_note,
                            xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
     helpers = STACK_HELP if needs_stack else ""
-    if oblique:
+    if oblique and oblique.get("mode") == "resample":
         helpers += OBLIQUE_HELP.format(
             proj=oblique["source_projection"],
             geo_region=oblique["geo_region"],
