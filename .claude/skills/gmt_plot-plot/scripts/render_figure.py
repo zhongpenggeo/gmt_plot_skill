@@ -413,13 +413,20 @@ def _region_4(region):
     return lon0, lon1, lat0, lat1
 
 
-def oblique_bbox(region, projection, samples=90):
-    """Projected (x0, x1, y0, y1) rectangle for a geographic region.
+def oblique_frame(region, projection, samples=90):
+    """Projected frame and axis flips for an Oblique Mercator map.
 
     GMT draws an Oblique Mercator map as a rotated quadrilateral, which
     measure.py cannot anchor and which leaves most of the page blank.  We
     therefore sample the region boundary, project it once at generation time,
     and let the generated script resample grids onto this rectangle.
+
+    Oa's projected axes do not always point east/north: at azimuth 292 the
+    x axis runs west and y runs south, so a raw bbox renders the map 180
+    degrees rotated.  Project a centre point plus a small east/north step,
+    then return ``flip = (sx, sy)`` such that display coordinates
+    ``(sx*x, sy*y)`` are east-right and north-up.  The returned bbox is
+    already in those display coordinates.
     """
     if shutil.which("gmt") is None:
         raise ValueError(
@@ -433,6 +440,13 @@ def oblique_bbox(region, projection, samples=90):
         pts += [(lon, lat0), (lon, lat1),
                 (lon0, lat0 + (lat1 - lat0) * f),
                 (lon1, lat0 + (lat1 - lat0) * f)]
+    lonc, latc = 0.5 * (lon0 + lon1), 0.5 * (lat0 + lat1)
+    dlon = max(1e-4, 0.01 * (lon1 - lon0))
+    dlat = max(1e-4, 0.01 * (lat1 - lat0))
+    # Keep the probe inside the region even for a very small region.
+    east = min(lon1, lonc + dlon)
+    north = min(lat1, latc + dlat)
+    pts += [(lonc, latc), (east, latc), (lonc, north)]
     text = "\n".join(f"{x:.8f} {y:.8f}" for x, y in pts) + "\n"
     r = subprocess.run(
         ["gmt", "mapproject", f"-J{projection}",
@@ -443,15 +457,58 @@ def oblique_bbox(region, projection, samples=90):
         raise ValueError(
             f"cannot project oblique region {region!r} with -J{projection}: "
             f"{tail}")
-    xs, ys = [], []
+    rows = []
     for line in r.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 2:
-            xs.append(float(parts[0]))
-            ys.append(float(parts[1]))
-    if not xs:
+            rows.append((float(parts[0]), float(parts[1])))
+    if len(rows) < 3:
         raise ValueError(f"oblique projection returned no points for {region!r}")
-    return (min(xs), max(xs), min(ys), max(ys))
+    (xc, yc), (xe, _ye), (_xn, yn) = rows[-3:]
+    sx = -1.0 if xe < xc else 1.0
+    sy = -1.0 if yn < yc else 1.0
+    xs = [sx * x for x, _ in rows]
+    ys = [sy * y for _, y in rows]
+    return (min(xs), max(xs), min(ys), max(ys)), (sx, sy)
+
+
+def oblique_bbox(region, projection, samples=90):
+    """Backward-compatible wrapper returning the display-coordinate bbox."""
+    return oblique_frame(region, projection, samples)[0]
+
+
+def oblique_graticule_spec(plan, region):
+    """Graticule spacing/style for an oblique map, or None to disable it.
+
+    Oa frames are drawn in projected coordinates, so GMT's automatic ``-Baf``
+    annotations cannot label them.  The resampler therefore draws a graticule
+    from lon/lat lines projected at runtime and labels the frame edges.
+    Defaults are 10-degree meridians and 5-degree parallels, widened for very
+    large regions; ``map.graticule`` can override ``lon``, ``lat``, ``pen``,
+    ``labels`` and ``font``, or be ``false`` to turn the graticule off.
+    """
+    cfg = plan["map"].get("graticule")
+    if cfg is False:
+        return None
+    if cfg is None:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        raise ValueError("map.graticule must be an object or false")
+    lon0, lon1, lat0, lat1 = _region_4(region)
+    span_lon, span_lat = lon1 - lon0, lat1 - lat0
+    lon_step = cfg.get("lon")
+    if lon_step is None:
+        lon_step = 10 if span_lon <= 90 else 20 if span_lon <= 180 else 30
+    lat_step = cfg.get("lat")
+    if lat_step is None:
+        lat_step = 5 if span_lat <= 30 else 10
+    lon_step, lat_step = float(lon_step), float(lat_step)
+    if lon_step <= 0 or lat_step <= 0:
+        raise ValueError("map.graticule step must be positive")
+    return {"lon": lon_step, "lat": lat_step,
+            "pen": str(cfg.get("pen", "0.15p,gray55")),
+            "labels": bool(cfg.get("labels", True)),
+            "font": str(cfg.get("font", "8p,Helvetica,black"))}
 
 
 OBLIQUE_HELP = '''
@@ -462,8 +519,39 @@ OBLIQUE_HELP = '''
 OBLIQUE_PROJ = {proj!r}                 # source projection (Oa...)
 OBLIQUE_GEO_REGION = {geo_region!r}     # geographic sampling region
 OBLIQUE_GEO_BOUNDS = {geo_bounds!r}     # lon0, lon1, lat0, lat1
-OBLIQUE_BBOX = {bbox!r}                 # projected x0,x1,y0,y1 (cm)
+OBLIQUE_BBOX = {bbox!r}                 # display x0,x1,y0,y1 (cm)
+OBLIQUE_FLIP = {flip!r}                 # display = (flip[0]*x, flip[1]*y)
 OBLIQUE_NX = {nx}
+OBLIQUE_GRATICULE = {graticule!r}       # None or lon/lat step + pen + labels
+
+
+def oblique_gmt(args, text=None):
+    """Run gmt non-interactively; return stdout or raise the last error line."""
+    import subprocess
+    r = subprocess.run(["gmt", *args], input=text, text=True,
+                       capture_output=True)
+    if r.returncode:
+        tail = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+        raise RuntimeError("gmt " + args[0] + " failed: " + tail)
+    return r.stdout
+
+
+def oblique_display(x, y):
+    """Projection coordinates -> display coordinates (east right, north up)."""
+    return (OBLIQUE_FLIP[0] * x, OBLIQUE_FLIP[1] * y)
+
+
+def oblique_project(pairs):
+    """lon/lat pairs -> display coordinates (cm) on the oblique map plane."""
+    text = "\\n".join(f"{{lon:.8f}} {{lat:.8f}}" for lon, lat in pairs) + "\\n"
+    out = oblique_gmt(["mapproject", "-J" + OBLIQUE_PROJ,
+                       "-R" + OBLIQUE_GEO_REGION], text)
+    rows = []
+    for line in out.splitlines():
+        cols = line.split()
+        if len(cols) >= 2:
+            rows.append(oblique_display(float(cols[0]), float(cols[1])))
+    return rows
 
 
 def oblique_grid(src, dst):
@@ -474,24 +562,18 @@ def oblique_grid(src, dst):
     geographic region are written as NaN so those corners stay blank instead
     of sampling a source grid that extends beyond the region.
     """
-    import subprocess
     import tempfile
 
     x0, x1, y0, y1 = OBLIQUE_BBOX
+    sx, sy = OBLIQUE_FLIP
     lon0, lon1, lat0, lat1 = OBLIQUE_GEO_BOUNDS
     ny = max(2, int(round(OBLIQUE_NX * (y1 - y0) / (x1 - x0))))
     xs = [x0 + i * (x1 - x0) / (OBLIQUE_NX - 1) for i in range(OBLIQUE_NX)]
     ys = [y0 + j * (y1 - y0) / (ny - 1) for j in range(ny)]
     points = [(x, y) for y in ys for x in xs]
-    xy = "\\n".join(f"{{x:.6f}} {{y:.6f}}" for x, y in points) + "\\n"
-
-    def gmt(args, text=None):
-        r = subprocess.run(["gmt", *args], input=text, text=True,
-                           capture_output=True)
-        if r.returncode:
-            tail = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
-            raise RuntimeError("gmt " + args[0] + " failed: " + tail)
-        return r.stdout
+    # Sample the display rectangle, but ask mapproject for the projection
+    # coordinates it actually understands: display = (sx*x, sy*y).
+    proj_xy = "\\n".join(f"{{sx*x:.6f}} {{sy*y:.6f}}" for x, y in points) + "\\n"
 
     def inside(lon, lat):
         # mapproject may return the region's longitudes as -180..180.
@@ -500,14 +582,14 @@ def oblique_grid(src, dst):
                 return True
         return False
 
-    lonlat = gmt(["mapproject", "-J" + OBLIQUE_PROJ, "-I",
-                  "-R" + OBLIQUE_GEO_REGION], xy)
+    lonlat = oblique_gmt(["mapproject", "-J" + OBLIQUE_PROJ, "-I",
+                          "-R" + OBLIQUE_GEO_REGION], proj_xy)
     ll = lonlat.splitlines()
 
     # mapproject may return a longitude in the other convention (-140 vs 220).
     # Move each longitude into the source grid's x range before grdtrack,
     # otherwise valid points look "outside the grid" and become NaN.
-    info = gmt(["grdinfo", "-C", str(src)]).split()
+    info = oblique_gmt(["grdinfo", "-C", str(src)]).split()
     gx0, gx1 = float(info[1]), float(info[2])
 
     def grid_lon(lon):
@@ -523,8 +605,8 @@ def oblique_grid(src, dst):
                     if len(cols) >= 2 else line)
     # -N keeps one output line per input point (NaN outside the grid);
     # without it grdtrack drops points and the rows misalign.
-    sampled = gmt(["grdtrack", "-N", "-G" + str(src)],
-                  "\\n".join(norm) + "\\n")
+    sampled = oblique_gmt(["grdtrack", "-N", "-G" + str(src)],
+                          "\\n".join(norm) + "\\n")
     zz = sampled.splitlines()
     rows = []
     for i, (x, y) in enumerate(points):
@@ -539,9 +621,175 @@ def oblique_grid(src, dst):
         xyz = pathlib.Path(tmp) / "samples.xyz"
         xyz.write_text("\\n".join(rows) + "\\n")
         region = "-R{{:.6f}}/{{:.6f}}/{{:.6f}}/{{:.6f}}".format(x0, x1, y0, y1)
-        gmt(["xyz2grd", str(xyz), region,
-             "-I{{}}+/{{}}+".format(OBLIQUE_NX, ny), "-G" + str(dst)])
+        oblique_gmt(["xyz2grd", str(xyz), region,
+                     "-I{{}}+/{{}}+".format(OBLIQUE_NX, ny), "-G" + str(dst)])
     return str(dst)
+
+
+def oblique_clip_segment(seg, box):
+    """Liang-Barsky clip of one segment to (xmin, xmax, ymin, ymax)."""
+    x0, y0, x1, y1 = seg
+    xmin, xmax, ymin, ymax = box
+    dx, dy = x1 - x0, y1 - y0
+    p = (-dx, dx, -dy, dy)
+    q = (x0 - xmin, xmax - x0, y0 - ymin, ymax - y0)
+    u1, u2 = 0.0, 1.0
+    for pi, qi in zip(p, q):
+        if pi == 0:
+            if qi < 0:
+                return None
+        else:
+            t = qi / pi
+            if pi < 0:
+                if t > u2:
+                    return None
+                if t > u1:
+                    u1 = t
+            else:
+                if t < u1:
+                    return None
+                if t < u2:
+                    u2 = t
+    return (x0 + u1 * dx, y0 + u1 * dy, x0 + u2 * dx, y0 + u2 * dy)
+
+
+def oblique_clip_polyline(pts, box):
+    """Clip a projected polyline to the frame; return drawable segments."""
+    segs, cur = [], []
+    for a, b in zip(pts[:-1], pts[1:]):
+        c = oblique_clip_segment((a[0], a[1], b[0], b[1]), box)
+        if c is None:
+            if cur:
+                segs.append(cur)
+                cur = []
+            continue
+        start, end = (c[0], c[1]), (c[2], c[3])
+        if cur and abs(cur[-1][0] - start[0]) < 1e-6 \\
+                and abs(cur[-1][1] - start[1]) < 1e-6:
+            cur.append(end)
+        else:
+            if cur:
+                segs.append(cur)
+            cur = [start, end]
+    if cur:
+        segs.append(cur)
+    return segs
+
+
+def oblique_crossings(pts, box, edge):
+    """Where a projected polyline crosses one edge of the frame."""
+    xmin, xmax, ymin, ymax = box
+    hits = []
+    for (xa, ya), (xb, yb) in zip(pts[:-1], pts[1:]):
+        if edge in ("left", "right"):
+            xline = xmin if edge == "left" else xmax
+            if xa != xb and (xa - xline) * (xb - xline) <= 0:
+                t = (xline - xa) / (xb - xa)
+                yy = ya + t * (yb - ya)
+                if ymin - 1e-6 <= yy <= ymax + 1e-6:
+                    hits.append((xline, yy))
+        else:
+            yline = ymin if edge == "bottom" else ymax
+            if ya != yb and (ya - yline) * (yb - yline) <= 0:
+                t = (yline - ya) / (yb - ya)
+                xx = xa + t * (xb - xa)
+                if xmin - 1e-6 <= xx <= xmax + 1e-6:
+                    hits.append((xx, yline))
+    return hits
+
+
+def oblique_lon_label(lon):
+    v = ((lon + 180.0) % 360.0) - 180.0
+    if abs(v) < 1e-9:
+        return "0°"
+    if abs(abs(v) - 180.0) < 1e-9:
+        return "180°"
+    return f"{{abs(v):g}}°{{'E' if v > 0 else 'W'}}"
+
+
+def oblique_lat_label(lat):
+    if abs(lat) < 1e-9:
+        return "0°"
+    return f"{{abs(lat):g}}°{{'N' if lat > 0 else 'S'}}"
+
+
+def oblique_graticule(fig, width, height):
+    """Project and draw the lon/lat graticule; label bottom and left edges.
+
+    Top/right labels are intentionally skipped: they are the ones most likely
+    to collide with a figure title or a right-side colour bar.
+    """
+    spec = OBLIQUE_GRATICULE
+    if not spec:
+        return
+    import math
+
+    lon0, lon1, lat0, lat1 = OBLIQUE_GEO_BOUNDS
+    box = OBLIQUE_BBOX
+    xmin, xmax, ymin, ymax = box
+    # Data-coordinate units are not page cm: convert the 0.14/0.18 cm text
+    # offsets and the 0.55 cm collision radius through the frame scale.
+    px = width / (xmax - xmin)
+    py = height / (ymax - ymin)
+    # Sample well past the geographic region: a meridian must reach the
+    # bottom of the projected frame even when that edge is far south of the
+    # data (at 220E the bottom edge is around 10N).
+    lat_pad = max(2.0 * (lat1 - lat0), 20.0)
+    lon_pad = max(2.0 * (lon1 - lon0), 20.0)
+    la0, la1 = max(-89.0, lat0 - lat_pad), min(89.0, lat1 + lat_pad)
+    lo0, lo1 = lon0 - lon_pad, lon1 + lon_pad
+    labels = []
+
+    def draw(pts):
+        for seg in oblique_clip_polyline(pts, box):
+            if len(seg) >= 2:
+                fig.plot(x=[p[0] for p in seg], y=[p[1] for p in seg],
+                         region=box, projection=f"X{{width}}c/{{height}}c",
+                         pen=spec["pen"], no_clip=False)
+
+    step = float(spec["lon"])
+    v = math.ceil((lon0 - 1e-9) / step) * step
+    while v <= lon1 + 1e-9:
+        pts = oblique_project([(v, la0 + (la1 - la0) * i / 240.0)
+                               for i in range(241)])
+        if abs(v - lon0) > 1e-6 and abs(v - lon1) > 1e-6:
+            draw(pts)  # skip the edge meridian so the frame stays crisp
+        if spec["labels"]:
+            # Bottom edge only: a top fallback would put labels next to the
+            # title, and mixing edges makes the sequence read out of order.
+            hits = oblique_crossings(pts, box, "bottom")
+            if hits:
+                labels.append((hits[0][0], ymin - 0.18 / py,
+                               oblique_lon_label(v), "TC"))
+        v += step
+
+    step = float(spec["lat"])
+    v = math.ceil((lat0 - 1e-9) / step) * step
+    while v <= lat1 + 1e-9:
+        pts = oblique_project([(lo0 + (lo1 - lo0) * i / 240.0, v)
+                               for i in range(241)])
+        if abs(v - lat0) > 1e-6 and abs(v - lat1) > 1e-6:
+            draw(pts)
+        if spec["labels"]:
+            # Left edge only.  A parallel that exits at the bottom (20N in a
+            # Hawaii frame) has no left crossing; leaving it unlabelled is
+            # better than pinning its right-edge y onto the left edge, which
+            # makes the latitude sequence look reversed.
+            hits = oblique_crossings(pts, box, "left")
+            if hits:
+                labels.append((xmin - 0.14 / px, hits[0][1],
+                               oblique_lat_label(v), "MR"))
+        v += step
+
+    clean = []
+    for x, y, text, justify in labels:
+        if all(abs(x - a) * px > 0.55 or abs(y - b) * py > 0.55
+               for a, b, _, _ in clean):
+            clean.append((x, y, text, justify))
+    for x, y, text, justify in clean:
+        fig.text(x=x, y=y, text=text, font=spec["font"], justify=justify,
+                 region=box, projection=f"X{{width}}c/{{height}}c",
+                 no_clip=True)
 '''
 
 
@@ -1318,7 +1566,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
         raise ValueError("oblique Mercator and 3D perspective cannot be "
                          "combined in one plan")
     if is_oblique:
-        bbox = oblique_bbox(region, projection)
+        bbox, flip = oblique_frame(region, projection)
         x0, x1, y0, y1 = bbox
         aspect_h = fw * (y1 - y0) / (x1 - x0)
         if abs(fh - aspect_h) > 0.02 * aspect_h:
@@ -1331,7 +1579,8 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
         geo = _region_4(region)
         oblique = {"region": draw_region, "projection": draw_projection,
                    "geo_region": "/".join(f"{v:g}" for v in geo),
-                   "source_projection": projection, "bbox": bbox,
+                   "source_projection": projection, "bbox": bbox, "flip": flip,
+                   "graticule": oblique_graticule_spec(plan, region),
                    "nx": max(240, int(round(fw * 40)))}
     else:
         draw_region, draw_projection = region, projection
@@ -1414,13 +1663,17 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                            base=plan_path.parent, workdir=outdir,
                            oblique=oblique)
                 # Oblique frames are in projected coordinates, so automatic
-                # lon/lat annotations would be wrong; draw the frame only.
+                # lon/lat annotations would be wrong; draw the frame plain and
+                # add the projected graticule + edge labels ourselves.
                 frame = (["wsne"] if oblique else
                          normalize_frame(plan["map"].get("frame",
                                                          ["af", "WSne"])))
                 body.append(
                     f"fig.basemap(region={inner['region']!r}, "
                     f"projection={inner['projection']!r}, frame={frame!r})")
+                if oblique and oblique["graticule"]:
+                    body.append(
+                        f"oblique_graticule(fig, {fw:g}, {fh:g})")
                 idx += 1
                 body.append(f"snap({idx}, {lid + '_' + pid!r}, 'subplot')")
                 emit_shift(x, y, back=True)
@@ -1467,6 +1720,8 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                                   plan["map"].get("frame", ["af", "WSne"]))},
                        draw_region, draw_projection, body,
                        base=plan_path.parent, oblique=oblique)
+            if oblique and oblique["graticule"]:
+                body.append(f"oblique_graticule(fig, {fw:g}, {fh:g})")
         idx += 1
         body.append(f"snap({idx}, 'frame', 'frame')")
     body += ["", "# ================================================ elements", ""]
@@ -1547,6 +1802,8 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
             geo_region=oblique["geo_region"],
             geo_bounds=tuple(round(v, 4) for v in _region_4(region)),
             bbox=tuple(round(v, 4) for v in oblique["bbox"]),
+            flip=tuple(oblique["flip"]),
+            graticule=oblique["graticule"],
             nx=oblique["nx"])
     init = INIT.format(xshift=f"{sx:.3f}c", yshift=f"{sy:.3f}c")
     return header + init + helpers + "\n".join(body + out_lines)

@@ -89,6 +89,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
 - 50 turns 或预算过半：冻结功能，只修 FAIL、明显的内容错误和不可读文字。
 - 单个审美参数（色标位置、标题偏移、掩膜半径）连续试 3 次仍不满意：先保留当前版本，
   在 `visual_check.md` 记下残留，继续交付；不要为一个参数耗尽预算。
+- 探索/修饰写 `build/proto/`（`--outdir build/proto --script build/proto/plot.py`），
+  不要过早留下 `build/out.pdf`：评测器会在会话被预算截断时复制当时的
+  `build/out.pdf`，之后的修复不会被补送（见 `../SKILL.md` §0.2.1）。
 - 交付前再跑一次 checkpoint + finalize：
 
 ```bash

@@ -71,6 +71,27 @@ description: >
 7. **升级条件**：需求冲突、数据缺失/凭证、两击并路由后仍失败 → 停手问用户，
    带上“已试什么 / 查到什么 / 卡在哪”一起问。
 
+### 0.2.1 交付快照：`build/out.pdf` 一旦存在就可能被送评
+
+评测器在会话结束（包括预算耗尽被截断）时，会直接复制**当时**的
+`build/out.pdf` 作为 `deliverable.pdf`；之后由残留进程写出的新版不会再被补送。
+case 11 就是这么丢掉最后那次“去掉压标题标签”的修复的：交付物是修复前的
+版本，measure 仍是 1 FAIL。
+
+因此：
+
+- **探索/修饰不要写 `build/out.pdf`**：用
+  `render_figure.py plan.json --outdir build/proto --script build/proto/plot.py`，
+  在 `build/proto/` 里看图、试色标。确认要交付了，再对 `build/` 做一次最终渲染。
+- **预算是硬边界**：到 50 turns 或预算一半时，先保证 `build/out.pdf` 是
+  0 FAIL、标题/标签不压字；宁可少一个审美修饰，也不要让 finalize 落在
+  可能被截断的长命令里。
+- **重渲染后立刻 measure + finalize**，放在同一条短命令里；不要在
+  `build/out.pdf` 已知有问题时去做 CPT、方向或版式的长试验。
+- `finalize.py --promote <pdf>` 可把模板/手写/原型 PDF 提升为
+  `build/out.pdf`；结构化路线的最终版仍应在 `build/` 里渲染一次，保证
+  `manifest.json`、`defects.json`、`steps/` 与交付 PDF 同源。
+
 ## 全流程概览
 
 ```

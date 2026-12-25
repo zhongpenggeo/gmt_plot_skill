@@ -72,6 +72,10 @@ UTM（`U`）只在 84°N–80°S 内有定义；圆锥投影（`B/L/D`）的两�
   `"Oa<lon0>/<lat0>/<azimuth>/<width>c"`；渲染器会自动把地理网格重采样到投影矩形；
 - `map.frame_cm` 的 `[w,h]` 要按投影后的长宽比写，不能拿经纬度差估；
   偏差超过 2% 时渲染器会打印 WARN 并可能拉伸图面；
+- 渲染器会探测 `Oa` 投影的 x/y 轴向并翻转成**东在右、北在上**，同时自动画
+  经纬网、标下边经度和左边纬度；不要再用 `plot.py` 里取负坐标或手写
+  `grat_*.txt` 的办法修方向。默认 10°/5°，可用
+  `map.graticule: {"lon": 10, "lat": 5, "labels": true}` 覆盖或设 `false`；
 - 斜轴/极射还必须声明 `northarrow.on = true`（R7 FAIL），且 plan 至少要有
   一个 `grdimage`/`grdview` 图层（R25 会抓“只有色标的空图”）；
 - `map.region` 始终写经纬度框，**不要加 `+r`**：`+r` 是斜坐标平面矩形的

@@ -14,7 +14,8 @@ Checks
   4. build/manifest.json has a non-null plan, a final PDF and all step PDFs;
   5. defects.json exists and has 0 FAIL;
   6. an editable PyGMT script exists (canonical build/plot.py; legacy
-     build/gmt_plot.py / build/gmt_plot_hand.py still accepted);
+     build/gmt_plot.py / build/gmt_plot_hand.py still accepted); WARN when
+     the script is newer than build/out.pdf (the PDF is stale);
   7. build/visual_check.md exists and is non-empty, and every
      acceptance[] item with check.type=="visual" is checked off there by id
      with PASS/通过 (FAIL/未通过 is a blocker);
@@ -339,6 +340,11 @@ def main():
             bad("script", "脚本没有 savefig；它不能独立重跑出图")
         if "crop=False" not in text:
             warn("script", "脚本未见 crop=False；页面坐标可能漂移")
+        out_pdf = build / "out.pdf"
+        if (out_pdf.exists()
+                and out_pdf.stat().st_mtime + 1 < script.stat().st_mtime):
+            warn("script.fresh",
+                 "build/plot.py 比 build/out.pdf 新；交付 PDF 可能是旧版，先重渲染")
 
         if args.rerun:
             print(f"  [run] {script} (clean copy: plan chain removed)")

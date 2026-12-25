@@ -9,7 +9,10 @@ plan 里写 `"projection": "Oa190/25.5/292/16c"`（或 `map.oblique: true`）后
 `render_figure.py` 会自动：
 
 1. 在生成时采样区域边界，用 `gmt mapproject -JOa...` 算出投影平面上的矩形
-   `x0/x1/y0/y1`；
+   `x0/x1/y0/y1`，同时探测投影 x/y 轴相对东/北的符号，得到
+   `OBLIQUE_FLIP=(sx, sy)`；`Oa` 的 x/y 可能指向西/南（例如
+   `Oa190/25.5/292` 的原始网格是 180° 反向），显示坐标统一用
+   `(sx*x, sy*y)`，保证**东在右、北在上**；
 2. 在生成的 `build/plot.py` 里内置 `oblique_grid()`，用
    `mapproject -I`（投影坐标 → 经纬度）+ `grdtrack -N` 采样 + `xyz2grd` 把每个
    `grdimage` 网格重采样到该矩形。`-N` 保证每个输入点都有一行输出（网格外为
@@ -17,16 +20,22 @@ plan 里写 `"projection": "Oa190/25.5/292/16c"`（或 `map.oblique: true`）后
    （在旋转区域之外）也会被显式置为 NaN，`COLOR_NAN='white'` 让它们留白；
 3. 用 `-JX<宽>c/<高>c` 绘制，因此图框是标准矩形，measure G2 能量。
    重采样文件按源网格命名（`topo_oblique.nc`、`geoid_oblique.nc`），上下
-   面板不会互相覆盖。
+   面板不会互相覆盖；
+4. 自动画经纬网并标注**下边经度、左边纬度**（默认 10°/5°，大区域自动放宽）。
+   顶部不标注，避免和标题/色标相撞。`map.graticule` 可覆盖
+   `{"lon": 10, "lat": 5, "pen": "0.15p,gray55", "labels": true,
+   "font": "8p,Helvetica,black"}`，或写 `false` 关闭。
 
 注意：
 - 目前只重采样 `grdimage`；`coast`/`plot`/`text`/`scalebar` 走手写投影坐标
-  （preflight R24 会给 WARN）。先出网格首图，再按下面的手写配方补海岸线/经纬网；
-- 矩形框下 GMT 不会自动标注经纬度，默认 `frame=["wsne"]` 只画框和刻度；
+  （preflight R24 会给 WARN）。先出网格首图，再按下面的手写配方补海岸线；
+- 默认 `frame=["wsne"]` 只画矩形框；经纬网和框外标签由
+  `oblique_graticule()` 负责，不要再手写 `grat_*.txt` 或改 `plot.py` 的
+  坐标符号；
 - `map.frame_cm` 的高宽要接近投影后的长宽比，否则 `-JX` 会把图拉伸
   （渲染器会在偏差 >2% 时打印 WARN，`frame_cm` 应按实际投影范围重算）。
 
-下面的手写配方是渲染器覆盖不到的场景（海岸线、四边经纬网、手工注记）的兜底。
+下面的手写配方是渲染器覆盖不到的场景（海岸线、特殊经纬网样式、手工注记）的兜底。
 
 ## 1. 投影字符串
 
@@ -121,7 +130,11 @@ fwd: X = R * atan2(v·r2, v·r1)
 
 ## 3. 四边经纬网与注记
 
-矩形化之后，经纬网不会自动出现，需要手工画：
+结构化渲染器已经内置 `oblique_graticule()`：它按 `map.graticule` 的间隔
+投影经纬线、裁到图框内，并在下边标经度、左边标纬度。**先检查默认效果**；
+只有要改间隔/线型/特殊注记时才用下面的手写配方。
+
+手写配方（兜底）如下。矩形化之后，经纬网不会自动出现，需要手工画：
 
 ```python
 for lon in range(160, 221, 10):
