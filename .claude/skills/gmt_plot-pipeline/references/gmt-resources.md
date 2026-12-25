@@ -77,20 +77,25 @@ GMT 6.7 不自动支持中文。只把 `FONT_TITLE`/`FONT_LABEL` 指到中文字
 `Droid Sans Fallback`）仍然会在 PDF 里得到 `ä¸­...` 乱码；即使设置
 `PS_CHAR_ENCODING` 也不够。完整链路至少包括：
 
-1. 在 `~/.gmt/PSL_custom_fonts.txt` 注册可用的 CJK 字体；
+1. 在 `~/.gmt/PSL_custom_fonts.txt` 注册可用的 CJK 字体（名字带 `--UniGB-UTF8-H`
+   或 `-V` 后缀，最后一列写 1）；
 2. 给 Ghostscript 配 `cidfmap`（把 PostScript 的 CID 字体名映射到本机字体文件）；
-3. 设置 `PS_CHAR_ENCODING=Standard+`（或按 GMT 中文社区文档处理编码）。
+3. 让 psconvert 把 `cidfmap` 所在目录传给 Ghostscript（`-C-I<目录>`；PyGMT 用
+   `savefig(gs_option="-I<目录>")`），否则字体注册了也仍是乱码；
+4. 设置 `PS_CHAR_ENCODING=Standard+`（绕过 GMT 6.x 的 `psl_fix_utf8` 乱码 bug）。
 
-这不是本流水线会自动改的用户环境。因此 preflight 的 R16 要求：plan 里出现图上中文
-（title/label/frame/text）时，必须写
+这不是本流水线会自动改的用户环境：由用户自己或用户指挥的 agent 按
+<https://docs.gmt-china.org/latest/chinese/> 配置，技能不代配。因此 preflight 的 R16
+要求：plan 里出现图上中文（title/label/frame/text）时，必须写
 
 ```json
-"figure": {"cjk_ready": true, "cjk_font": "Noto Sans CJK SC"}
+"figure": {"cjk_ready": true, "cjk_font": "STSong-Light--UniGB-UTF8-H"}
 ```
 
-否则直接 FAIL，提示要么先配环境，要么改用英文标签。内置范例一律用英文，
-避免乱码图被当成成功。配置方法以 GMT 中文社区文档为准：
-<https://docs.gmt-china.org/latest/>。
+`cjk_font` 必须是 `PSL_custom_fonts.txt` 里注册的 `*-UniGB-UTF8-H` 名字，不是
+`Noto Sans CJK SC` 这类系统字体族名（GMT 会按空格把它拆成字体 `Noto` 和颜色
+`Sans`）。否则直接 FAIL，提示要么先配环境，要么改用英文标签。内置范例一律用英文，
+避免乱码图被当成成功。
 
 ## 获取最新文档
 

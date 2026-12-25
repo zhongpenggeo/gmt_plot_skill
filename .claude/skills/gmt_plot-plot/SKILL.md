@@ -313,14 +313,19 @@ GMT 6.7 **不会**因为 `FONT_TITLE` 指到中文字体就正确输出中文；
 `cidfmap`，并设置 `PS_CHAR_ENCODING=Standard+`（见
 `../gmt_plot-pipeline/references/gmt-resources.md` 的“中文文本”一节）。
 
-本流水线不自动改用户环境，因此 preflight 用 R16 把这件事变成显式契约：
+本流水线不自动改用户环境：环境由用户自己或用户指挥的 agent 按
+<https://docs.gmt-china.org/latest/chinese/> 配置，技能不代配。preflight 用 R16 把这件事
+变成显式契约：
 
 - plan 里出现图上中文（title/label/frame/text）时，必须写
-  `"figure": {"cjk_ready": true, "cjk_font": "Noto Sans CJK SC"}`；
-- 没有 `cjk_ready` 就 FAIL，提示改英文或先配置环境；
+  `"figure": {"cjk_ready": true, "cjk_font": "STSong-Light--UniGB-UTF8-H"}`；
+- `cjk_font` 必须是 `PSL_custom_fonts.txt` 里注册的 `*-UniGB-UTF8-H` 名字，不是
+  `Noto Sans CJK SC` 这类系统字体族名（GMT 会按空格拆成字体 `Noto` + 颜色 `Sans`）；
+- 没有 `cjk_ready` 就 FAIL，提示改英文或先按上面的链接配置环境；
 - 内置范例一律用英文标签，避免把乱码图当成功。
 
-`cjk_font` 会被渲染器写进 `FONT_*`；它只负责选字体，不负责装字体/编码链。
+`cjk_font` 会被渲染器写进 `FONT_*`；它只负责选字体，不负责装字体/编码链，也不负责
+给 psconvert 传 `-I<cidfmap目录>`——这些都属于用户环境。
 
 ## 已知缺口与模板路线
 

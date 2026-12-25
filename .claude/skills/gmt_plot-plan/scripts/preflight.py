@@ -959,12 +959,13 @@ def run(plan):
         if not fig.get("cjk_ready"):
             r.add("FAIL", "R16", None,
                   "plan 含中文图上文字，但未声明 figure.cjk_ready=true；"
-                  "本机默认不会配置 GMT 的 CJK 字体/编码链",
+                  "GMT 默认不会配置 CJK 字体/编码链，需用户按 "
+                  "https://docs.gmt-china.org/latest/chinese/ 自行配置，技能不代配",
                   "figure.cjk_ready=true + cjk_font（或改用英文标签）",
                   f"{len(cjk)} 条中文文本，例：{cjk[0]!r}")
         elif not fig.get("cjk_font"):
             r.add("FAIL", "R16", None, "figure.cjk_ready=true 但缺少 figure.cjk_font",
-                  "字体族名，如 'Noto Sans CJK SC'", None)
+                  "PSL_custom_fonts.txt 注册名，如 'STSong-Light--UniGB-UTF8-H'", None)
 
     # ---- R17 raw layers --------------------------------------------------
     # A raw layer is a controlled escape hatch: the code is emitted verbatim

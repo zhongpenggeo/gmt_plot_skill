@@ -76,6 +76,27 @@ claude
 环境要求：GMT 6.5+、PyGMT、PyMuPDF、Python 3.10+；`pdftoppm`（Poppler）或 Ghostscript
 用于 PDF 转 PNG 目视。视觉模型 API Key 只有 `compare` 的外部 API 备选路径才需要。
 
+### 中文图上文字（可选）
+
+GMT 6.0–6.7 没有原生中文支持；图上要写中文，需要先配好 Ghostscript 的 CID 字体链。
+**这是用户环境，技能不代配、也不会自动改 `~/.gmt`**，由用户自己或让 agent 按社区文档配置
+（后者属于用户环境改动，需你确认）。配置方法与版本注意事项以 GMT 中文社区为准：
+
+- <https://docs.gmt-china.org/latest/chinese/>（总览）
+- <https://docs.gmt-china.org/latest/chinese/unix/>（Linux/macOS）
+
+配好后在 plan 里声明 `figure.cjk_ready=true` + `figure.cjk_font`。字体名必须是
+`~/.gmt/PSL_custom_fonts.txt` 里注册的 `*-UniGB-UTF8-H`（如
+`STSong-Light--UniGB-UTF8-H`），不是系统字体族名——GMT 会把 `Noto Sans CJK SC`
+按空格拆成字体 `Noto` 和颜色 `Sans`。不想配置就把图上标签改成英文，内置范例全部是英文。
+
+自查是否已配好：
+
+- `gmt text -L` 能看到 `*-UniGB-UTF8-H` 字体；
+- `~/.gmt/cidfmap` 与 `~/.gmt/PSL_custom_fonts.txt` 存在，且字体文件路径有效；
+- Ghostscript 可用（`gs --version`）；
+- 出一张中文测试 PDF，文字能正常显示且可选中复制（PNG 正常不代表 PDF 正常）。
+
 ## 目录结构
 
 ```

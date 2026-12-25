@@ -279,8 +279,10 @@ EOF
   - `width_cm` 是**设计画幅宽**，只用于 R10 的字号/图宽比和排版推算；实际页面由 `media` 与 `map.frame_cm` 决定
   - `media` 默认 `"auto"`：页面 = 图框/元素包围盒 + 每边 `page_margin_cm`（默认 1.5），
     不要把 `"A4"` 当默认值；只有用户明确要求固定纸张时才写 `"A4"`/`"letter"`，渲染器会把内容居中
-  - 图上文字用中文时，必须同时写 `"cjk_ready": true` 和 `"cjk_font": "<字体族>"`；
-    否则 preflight R16 直接 FAIL（GMT 6.7 需要额外的字体/编码配置，见 plot 技能）
+  - 图上文字用中文时，必须同时写 `"cjk_ready": true` 和
+    `"cjk_font": "STSong-Light--UniGB-UTF8-H"`（`PSL_custom_fonts.txt` 里的注册名，
+    不是系统字体族名），否则 preflight R16 直接 FAIL。环境由用户按
+    <https://docs.gmt-china.org/latest/chinese/> 自行配置，技能不代配
 - `map`：`region`、`projection`、**`frame_cm`（主图框宽高，二维图必须显式声明）**、`span_km`、`oblique`、`color_layers`、`projection_note`
   - 选投影先查 `references/projection-guide.md`（范围/纬度 → 投影族）；`oblique: true` 必须配 `-JO`
   - `projection_note`（可选字符串）用于声明**有意偏离**决策表的理由（期刊惯例、区域官方投影）；
