@@ -1,4 +1,9 @@
 {
+  "route": {
+    "pattern": "profile_single",
+    "reference": "gmt_plot-plan/references/plan-examples/profile_section.json",
+    "fallbacks": []
+  },
   "figure": {
     "width_cm": 14.0,
     "media": "auto",
@@ -43,6 +48,5 @@
       "justify": "CB"
     }
   ],
-  "_demo": "非地图投影 X12c/6c 的剖面线；frame 用 x/y 两个轴项分别写标签。",
-  "_source": "test/profile_section/plan.json"
+  "_demo": "非地图投影 X12c/6c 的剖面线；frame 用 x/y 两个轴项分别写标签。"
 }

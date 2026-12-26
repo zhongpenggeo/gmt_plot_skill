@@ -14,16 +14,18 @@ grdview，所以这类图走“模板路线”：复制本文件、改 CONFIG、
     plan.json          流程必需；render_mode="template"，用 map.perspective 代替
                        map.frame_cm（3D 坐标轴不是矩形，measure 会跳过 G2/D1）。
                        视角/遮挡这类要求写 acceptance check.type="visual"，
-                       在 build/visual_check.md 里销号。
+                       在 build/visual_check.json 里逐项 PASS + evidence 销号。
                        注意：本脚本是交付物，运行时**不读** plan.json；下面的
                        CONFIG 必须与 plan 对齐，finalize --rerun 会删掉 plan 后
                        重跑本脚本
-    build/steps/*.pdf  每个逻辑层一张累积快照
+    build/steps/*.pdf  数据基线和色标的累积测量检查点
     build/manifest.json / build/out.pdf（crop=False，页面坐标绝对）
 """
 import json
+import math
 import os
 import pathlib
+import subprocess
 import sys
 
 import pygmt
@@ -31,11 +33,18 @@ import pygmt
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE                                  # 本文件放在 build/ 下
 # 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
-ROOT = OUT.parent
+if OUT.name == "build":
+    ROOT = OUT.parent
+elif OUT.name == "proto" and OUT.parent.name == "build":
+    ROOT = OUT.parent.parent
+else:
+    ROOT = OUT
 os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
+for _stale in STEPS.glob("*.pdf"):
+    _stale.unlink()
+PLAN = ROOT / "plan.json"                   # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
 # 每个参数都可直接改；改完重跑脚本即可，不需要动下面的渲染代码。
@@ -43,6 +52,8 @@ PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行�
 GRID = "relief.nc"          # 地形/曲面网格（NetCDF 或 GMT 可读栅格）
 DRAPE = None                # 贴图网格（drape）；None = 只按高程着色。
                             # 给路径时，曲面颜色来自该网格（如坡度、重力、影像）
+RESAMPLE_MAX_CELLS = 120000 # GRID/DRAPE 各自超过该节点数时自动降采样；0 = 禁用。
+                            # 高分辨率贴图最容易让 grdview 单次保存超过 2 分钟。
 CPT = "geo"                 # 高程色标：内置名（geo/turbo/...）或 .cpt 路径
 REGION = None               # [xmin,xmax,ymin,ymax,zmin,zmax]；None = 用网格范围
                             # z 范围要覆盖真实高程，否则曲面会被裁掉
@@ -65,12 +76,53 @@ TITLE_PT = 10               # 标题字号（pt）；同时写进 figure.font_si
 
 PT_CM = 72 / 2.54
 manifest = []
+WORK = OUT / "work"
+
+
+def _grid_info(path):
+    """Return (xmin,xmax,ymin,ymax,incx,incy,ncols,nrows) via grdinfo -Cn."""
+    r = subprocess.run(["gmt", "grdinfo", "-Cn", str(path)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"grdinfo failed for {path}: {r.stderr.strip()}")
+    fields = r.stdout.split()
+    return (*(float(v) for v in fields[:4]),
+            float(fields[6]), float(fields[7]),
+            int(fields[8]), int(fields[9]))
+
+
+def limit_grid(path, max_cells):
+    """Downsample a grid before grdview when it would emit too many 3D tiles."""
+    if not path or max_cells <= 0:
+        return path
+    xmin, xmax, ymin, ymax, incx, incy, ncols, nrows = _grid_info(path)
+    if ncols * nrows <= max_cells:
+        return path
+    scale = math.sqrt((ncols * nrows) / max_cells)
+    out_cols = max(2, int(ncols / scale))
+    out_rows = max(2, int(nrows / scale))
+    WORK.mkdir(parents=True, exist_ok=True)
+    out = WORK / f"{pathlib.Path(path).stem}_{out_cols}x{out_rows}.nc"
+    if not out.exists():
+        region = REGION[:4] if REGION else (xmin, xmax, ymin, ymax)
+        r = subprocess.run([
+            "gmt", "grdsample", str(path),
+            f"-R{region[0]}/{region[1]}/{region[2]}/{region[3]}",
+            f"-I{incx * scale:.10g}/{incy * scale:.10g}",
+            f"-G{out}",
+        ], capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"WARNING: grdsample failed for {path}: {r.stderr.strip()}",
+                  file=sys.stderr)
+            return path
+    print(f"resampled {path}: {ncols}x{nrows} -> {out_cols}x{out_rows} ({out})")
+    return str(out)
 
 
 def compose(extra_shift=(0.0, 0.0), record=False, title=True):
     """画一遍整图，返回 Figure。
 
-    extra_shift 是自动居中算出的额外位移（cm）。record=True 时写逐步快照；
+    extra_shift 是自动居中算出的额外位移（cm）。record=True 时写测量检查点；
     第一遍草稿只用来量内容包围盒，不写 steps、也不画标题（标题贴页顶，
     会把包围盒钉在顶部，干扰居中）。
     """
@@ -94,7 +146,7 @@ def compose(extra_shift=(0.0, 0.0), record=False, title=True):
     fig.shift_origin(xshift=f"{ox:g}c", yshift=f"{oy:g}c")
 
     def snap(idx, sid, kind):
-        """累积快照：step k 减去 k-1 就是该层新画的内容。"""
+        """累积检查点：step k 减去 k-1 就是该检查点新画的内容。"""
         if not record:
             return
         name = f"{idx:02d}_{sid}.pdf"
@@ -154,6 +206,10 @@ def fit_shift(pdf):
 
 
 # 3D 投影的包围盒随视角变化，先画一张草稿量出来，再整体居中重画。
+# 草稿和正式图都会执行 grdview；先把 GRID/DRAPE 压到可控规模，避免高分辨率
+# 贴图让每次 savefig 都超时。若用户只关心视觉验收，可继续调低该阈值。
+GRID = limit_grid(GRID, RESAMPLE_MAX_CELLS)
+DRAPE = limit_grid(DRAPE, RESAMPLE_MAX_CELLS)
 _draft = OUT / ".draft.pdf"
 compose(title=False).savefig(_draft, crop=False)
 extra, size = fit_shift(_draft)
@@ -173,6 +229,7 @@ fig.savefig(OUT / "out.pdf", crop=False)
     "plan": str(PLAN.resolve()),
     "final": str(OUT / "out.pdf"),
     "page_cm": [PAGE_W, PAGE_H],
+    "steps_mode": "compact",
     "steps": manifest,
 }, ensure_ascii=False, indent=2))
 print("rendered", len(manifest), "steps ->", OUT / "out.pdf")

@@ -1,0 +1,98 @@
+{
+  "route": {
+    "pattern": "panels_1x2",
+    "reference": "gmt_plot-plan/references/plan-examples/panels_1x2.json",
+    "fallbacks": []
+  },
+  "_demo": "结构化 1x2 双图：layout.panels 定义列间距，subplot 行优先放置面板，panel_label 用 anchor/offset 定位；标题横跨整个面板组。",
+  "figure": {
+    "width_cm": 17.5,
+    "media": "auto",
+    "dpi": 300,
+    "base_font_pt": 8,
+    "title": "Side-by-side regional maps",
+    "subtitle": "structured 1x2 layout",
+    "title_gap_cm": 0.35,
+    "panel_label_pt": 10.4
+  },
+  "map": {
+    "region": [
+      105,
+      120,
+      3,
+      15
+    ],
+    "projection": "M7c",
+    "frame_cm": [
+      7.0,
+      5.64
+    ],
+    "color_layers": 0,
+    "frame": [
+      "af",
+      "WSne"
+    ]
+  },
+  "layout": {
+    "panels": {
+      "rows": 1,
+      "cols": 2,
+      "gap_cm": [
+        1.0,
+        0.0
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "panels",
+      "type": "subplot",
+      "nrows": 1,
+      "ncols": 2,
+      "panels": [
+        {
+          "id": "a",
+          "layer": {
+            "type": "coast",
+            "shorelines": "0.4p,black",
+            "water": "lightblue",
+            "land": "lightgray"
+          }
+        },
+        {
+          "id": "b",
+          "layer": {
+            "type": "coast",
+            "shorelines": "0.4p,black",
+            "water": "white",
+            "land": "gray"
+          }
+        }
+      ]
+    }
+  ],
+  "elements": [
+    {
+      "id": "tag_a",
+      "type": "panel_label",
+      "panel": 1,
+      "text": "(a)",
+      "anchor": "TL",
+      "offset_cm": [
+        0.3,
+        -0.3
+      ]
+    },
+    {
+      "id": "tag_b",
+      "type": "panel_label",
+      "panel": 2,
+      "text": "(b)",
+      "anchor": "TL",
+      "offset_cm": [
+        0.3,
+        -0.3
+      ]
+    }
+  ]
+}

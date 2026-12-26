@@ -165,12 +165,13 @@ fig.grdimage(grid="HI_topo_02.nc", region=region, projection=projection)
 图框高度由区域 + 方位角决定。渲染器会在 plan 方位角 ±10° 内微调，使
 `map.frame_cm[1]` 匹配；生成的脚本里能看到实际方位角（通常与 plan 差 1–3°）。
 
-只有原生框无法匹配尺寸时才用重采样兜底（`map.oblique_mode: "resample"`）：
+只有原生框无法匹配尺寸时才自动回退到重采样：
 `mapproject -I -R<地理框>` + `grdtrack -N` + `xyz2grd` + `-JX`。这条路径只
-采样 `map.region` 内的点，四角会是 NaN/白色；正常交付不要走它。
+采样 `map.region` 内的点，四角会是 NaN/白色；正常交付不要走它。显式写
+`map.oblique_mode: "resample"` 不能强制裁白：native 能匹配时会被忽略。
 
 不要再用 `gmt psbasemap` 盲试图框；同一个选项失败两次就查
-`../oblique-mercator.md` §1.1 或 `gmt psbasemap -?` 的 `-R` 段。
+`oblique-mercator.md` §1.1 或 `gmt psbasemap -?` 的 `-R` 段。
 
 ## 6. 图案、透明与字体
 
@@ -200,5 +201,6 @@ fig.grdimage(grid="HI_topo_02.nc", region=region, projection=projection)
 1. 页面标题/图例/色标是否在页内，且没有压住轴注记（T2）？
 2. 色标实际字号是否被 GMT 6.5+ 缩放（T1）？
 3. 面板图框尺寸、行列间距是否等于 plan（G2）？
-4. 每个逻辑层是否有 `snap()`，manifest 的 `plan` 只写路径？
+4. 是否有最终数据/图框检查点和必要的元素 `snap()`，且没有逐行/逐文字重复导出？
+   manifest 的 `plan` 是否只写路径？
 5. 删掉 `plan.json` 后脚本是否还能重跑（`finalize.py --rerun`）？

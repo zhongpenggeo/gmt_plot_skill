@@ -17,7 +17,10 @@ head -5 data/<第一个数据文件>
 
 同时做三件事：
 
-1. 写 `plan.json` 初版。字段可以粗，但必须包含：
+1. 先跑 `../gmt_plot-plan/scripts/route.py --list`（必要时 `--show <pattern>`），
+   直接复制输出里的 `plan_skeleton` 作为 `plan.json` 初版，再按 `pitfalls` 改。
+   字段可以粗，但必须包含：
+   - `route.pattern` / `route.reference` / `route.fallbacks`（非 structured 路线逐项解释）
    - `render_mode`: `structured` / `handwritten` / `template`
    - `figure.width_cm`（structured）/ `figure.page_cm`（手写、模板）、`figure.base_font_pt`
    - 共享标题写 `figure.title`/`subtitle`（structured 直接支持多面板/斜轴，不需要 raw）
@@ -25,12 +28,18 @@ head -5 data/<第一个数据文件>
    - `layout.panels`（多面板）
    - `elements`（色标/图例/比例尺/面板标签；多面板元素写 `panel`，跨面板色标写 `shared`）
    - `acceptance`（至少 1 条 `visual`）
-2. 渲染人读版并跑 preflight（`plan.md` 是 finalize 的必检产物）：
+2. 跑 preflight，再生成完整确认稿（`plan.md` 是 finalize 的必检产物）：
 
 ```bash
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json --domain
 python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/render_plan.py plan.json --output plan.md
-python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/plan_review.py show plan.json
 ```
+
+`show` 会完整展示 `plan.md`：中文说明 + GMT/PyGMT 参数，不是 JSON 摘要。用户回复
+“同意/确认”后执行 `plan_review.py record plan.json --decision confirmed --note "<意见>"`；
+提出修改时改 `plan.json`、重跑 preflight、重新生成并再次完整展示。人工测试在确认后用
+`preflight.py plan.json --require-review` 作为进入渲染的门禁；自动评测不加。
 
 3. 跑一次 checkpoint：
 
@@ -44,20 +53,28 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage plan
 
 按图型选起点，不要先手算版式。**图型 → 模板的对应表只在
 `../../gmt_plot-plot/references/templates/README.md` 维护**；二维地图/剖面/色标/图例直接用
-`render_figure.py plan.json`，模板都不覆盖时用 `references/handwritten_skeleton.py`。
+`render_figure.py plan.json`，模板都不覆盖时用
+`../../gmt_plot-plot/references/handwritten_skeleton.py`。
 
 要求：
 
 - 第一版必须**所有面板都在**，允许丑；先验证页面、面板、色标、标题的位置。
 - 任何在 `/tmp` 里的原型，下一次工具调用必须复制进 `build/` 或丢弃。只存在于 `/tmp`
   的成果等于没做。
-- 每个逻辑层后调用 `snap()`；manifest 的 `steps` 是后面 measure 归因的依据。
+- 只保留最终数据/图框检查点，再为需要单独测量的元素调用 `snap()`；manifest 的 `steps`
+  是 measure 归因的依据。不要为每个普通文字/每行命令导出全图；完整演进用
+  `render_figure.py --steps full`。
 - 色标用 `H=True` 关掉 GMT 的字号缩放；页面坐标文字先回到页面原点，再用
   `region=[0,W,0,H]` + `projection=f"X{W}c/{H}c"`（两条坑位见
   `../../gmt_plot-plot/references/pygmt-gotchas.md` §1、§3.1）。
 
 ```bash
-python build/plot.py     # 或 render_figure.py（它会自动跑 measure + 低分辨率预览）
+# 结构化图：preflight/渲染/measure/inspect/finalize 一次做完
+python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir . --render-plan plan.json
+
+# 手写/模板：用包装器捕获 GMT_VERBOSE=d 的 stderr，再统一收尾
+python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir . --run-script build/plot.py
+
 python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage render
 ```
 
@@ -70,14 +87,29 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
     --manifest build/manifest.json --plan plan.json --out build/defects.json
 ```
 
-先看 `build/preview/lowres/final.png`（30 dpi）判版式/配色/出界；
-文字可读性再看 110 dpi 的 step/diff 或 60–80 dpi 局部裁剪。
-把逐项结论写进 `build/visual_check.md`：每个 visual acceptance 一行、带 id 和
-`PASS`/`FAIL`（必做，不是可选）。
+先读 `build/defects.json` 顶层 `pdf_probe`、`log_audit`、`data_domain` 和
+`semantic_audit`：
+L2 是渲染期 error，L1/L3 覆盖 GMT/psconvert warning，L4 是实际命令与 plan 不一致，
+G8 覆盖本地文件/范围/NaN/CPT 饱和，G9–G12 覆盖投影/色标内容/legend 文字/比例尺命令。
+完整证据在 `build/semantic_audit.json`。再跑一次统一检查包：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/visual_inspect.py --workdir . \
+    --plan plan.json --manifest build/manifest.json --write-visual-scaffold
+```
+
+打开 `build/inspect/summary.md`，先看 30 dpi `overview.png` 判版式/配色/出界；
+文字可读性只在缺陷指向时看 90 dpi `crop_<id>.png` 或 110 dpi `diff_NN_<id>.png`。
+step PDF 不是日常视觉材料，只有 `defects.json` 指向某步时才打开对应图。
+summary 顶部的 `priority` 是处理顺序；contact sheet 只作索引，相同 bbox 的 crop 已去重。
+把逐项结论从 `build/visual_check.pending.json` 编辑进 `build/visual_check.json`：每个
+visual acceptance/覆盖盲区项一个 `status=PASS`、具体 `evidence`、非空
+`reviewed_artifacts`（实际打开过的 crop/overview/PDF）、必要 `artifact`；
+`build/visual_check.md` 只作摘要（必做，不是可选）。
 然后跑一次 finalize：
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
+python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --ensure --rerun
 ```
 
 这一步会同时检查 plan/preflight/defects/visual_check/PDF/脚本独立重跑。**不要把它留到
@@ -89,7 +121,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
 
 - 50 turns 或预算过半：冻结功能，只修 FAIL、明显的内容错误和不可读文字。
 - 单个审美参数（色标位置、标题偏移、掩膜半径）连续试 3 次仍不满意：先保留当前版本，
-  在 `visual_check.md` 记下残留，继续交付；不要为一个参数耗尽预算。
+  在视觉 JSON/MD 的 evidence 里记下残留，继续交付；不要为一个参数耗尽预算。
 - 探索/修饰写 `build/proto/`（`--outdir build/proto --script build/proto/plot.py`），
   不要过早留下 `build/out.pdf`：评测器会在会话被预算截断时复制当时的
   `build/out.pdf`，之后的修复不会被补送（见 `../SKILL.md` §0.2.1）。
@@ -97,7 +129,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
 
 ```bash
 python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage verify
-python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
+python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --ensure --rerun
 ```
 
 ## 4. 最常见的四类返工
@@ -108,4 +140,4 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --rerun
 | 色标文字明显偏小 | 是否用了 `H=True`（原理见 `pygmt-gotchas.md` §3.1） |
 | 多面板色标被量到页外/另一个面板 | plan 元素写 `panel: N`；跨面板写 `shared: true` |
 | 手写脚本 clean-copy 重跑失败 | 脚本是否读了 `plan.json`；把页面/图框/字号抄进 CONFIG |
-| GMT 参数不确定/报错 | 按 `help-lookup.md`：`gmt <module> -?` 落盘后读整节，再查 PyGMT `__doc__`；不要跑参数矩阵 |
+| GMT/PyGMT 参数不确定/报错 | 按 `help-lookup.md`：先跑 `scripts/api_doc.py pygmt.Figure.<method>` 看 docstring，再用 `gmt <module> -?` 读整节；不要先读源码，也不要跑参数矩阵 |

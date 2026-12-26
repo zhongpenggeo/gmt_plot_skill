@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""多面板/组合图模板：按绝对网格逐面板绘制 + 每面板一张快照。
+"""多面板/组合图模板：按绝对网格逐面板绘制 + 一个紧凑 layout 检查点。
 
 适用：同行多子图、2x2 对比、剖面+平面组合、每格内容不同的网格变体等
 结构化渲染器未覆盖的版式。面板几何由 CONFIG 决定，并必须与 plan.json 的
@@ -31,11 +31,18 @@ from pygmt.params import Position
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 # 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
-ROOT = OUT.parent
+if OUT.name == "build":
+    ROOT = OUT.parent
+elif OUT.name == "proto" and OUT.parent.name == "build":
+    ROOT = OUT.parent.parent
+else:
+    ROOT = OUT
 os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
+for _stale in STEPS.glob("*.pdf"):
+    _stale.unlink()
+PLAN = ROOT / "plan.json"                   # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
 # 这些值与 plan.json 必须一致：脚本本身不读 plan。
@@ -142,7 +149,6 @@ if MAIN_TITLE:
              projection=f"X{PAGE_W:g}c/{PAGE_H:g}c",
              font=f"{MAIN_TITLE_PT}p,Helvetica-Bold,black",
              justify="CT", no_clip=True)
-    snap(len(manifest) + 1, "title", "text")
 
 for cb in SHARED_COLORBARS:
     pos = Position((cb["x"], cb["y"]), cstype="plotcoords",
@@ -193,13 +199,14 @@ for n, (r, c) in enumerate(order):
                  fill="white", pen="0.6p,black",
                  clearance="0.14c/0.07c", no_clip=True)
 
-    snap(len(manifest) + 1, f"panel_{r * COLS + c + 1}", "panel")
+snap(len(manifest) + 1, "layout", "frame")
 
 fig.savefig(OUT / "out.pdf", crop=False)
 (OUT / "manifest.json").write_text(json.dumps({
     "plan": str(PLAN.resolve()),
     "final": str(OUT / "out.pdf"),
     "page_cm": [PAGE_W, PAGE_H],
+    "steps_mode": "compact",
     "steps": manifest,
 }, ensure_ascii=False, indent=2))
 print("rendered", len(manifest), "steps ->", OUT / "out.pdf")

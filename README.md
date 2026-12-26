@@ -5,7 +5,7 @@
 
 **English abstract.** `gmt-plot` turns a plotting request into a numeric `plan.json`
 (element anchors, offsets, sizes, fonts), checks it with rule-based preflight, renders it
-with PyGMT into `build/gmt_plot.py` plus per-module PDF snapshots, and measures the output
+with PyGMT into `build/plot.py` plus compact PDF measurement checkpoints, and measures the output
 PDF with PyMuPDF (page/frame size, colorbar bbox, anchor corners, declared element
 relations, legend internals, font sizes, text overlap, text-over-data density). Repairs edit
 `plan.json` numbers, never pixels. The generated script is a standalone deliverable; it does
@@ -18,34 +18,34 @@ not read `plan.json` at runtime. Implementation details: `.claude/skills/gmt_plo
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/full_20261224/00_geological_map/result.png" width="480" alt="00_geological_map 技能生成图">
+      <img src="assets/full_20261225_j5/00_geological_map/result.png" width="480" alt="00_geological_map 技能生成图">
       <br><sub><b>技能生成</b></sub>
     </td>
     <td width="50%" align="center">
-      <img src="assets/full_20261224/00_geological_map/reference.png" width="480" alt="00_geological_map 参考图">
+      <img src="assets/full_20261225_j5/00_geological_map/reference.png" width="480" alt="00_geological_map 参考图">
       <br><sub><b>参考图</b></sub>
     </td>
   </tr>
 </table>
 
-[查看全部 19 个案例的对比 →](docs/eval_full_20261224.md)
+[查看全部 19 个案例的对比（full_20261225_j5）→](docs/eval_full_20261225_j5.md)
 
 ---
 
 ## 概述
 
 `gmt_plot` 把绘图需求变成可测量的数字：需求 → `plan.json`（每个元素的锚点、偏移、尺寸、字号）→
-规则化 preflight → PyGMT 渲染（逐模块快照）→ 对输出 PDF 做几何测量。修改落在 plan.json 的
+规则化 preflight → PyGMT 渲染（默认紧凑检查点）→ 对输出 PDF 做几何测量。修改落在 plan.json 的
 数值上，而不是在图上挪像素。分类多边形（OGR/GMT）有独立的审计图层类型。
 
 ## 技能
 
 | 技能（目录名 = 调用名） | 功能 |
 |------|------|
-| `gmt_plot-pipeline` | 全流程编排器；从这里开始 |
-| `gmt_plot-plan` | 需求分析 → `plan.json` + `plan.md`，本地范例优先 |
+| `gmt_plot-pipeline` | 唯一总入口：路线选择、流水线编排、视觉销号与 finalize 收尾 |
+| `gmt_plot-plan` | 需求分析 → `plan.json` + 完整 `plan.md` 确认稿，本地范例优先 |
 | `gmt_plot-download` | 数据获取（GMT 远程、中国数据集、本地） |
-| `gmt_plot-plot` | `render_figure.py` PyGMT 渲染 + 逐模块 PDF 快照 |
+| `gmt_plot-plot` | `render_figure.py` PyGMT 渲染 + 紧凑测量检查点 |
 | `gmt_plot-verify` | `measure.py` PDF 几何测量 → `defects.json` |
 | `gmt_plot-polish` | 反馈 → 改 `plan.json` → 重渲染 → 重测量 |
 | `gmt_plot-compare` | *可选*。fresh context 独立复核，不是主流程必需 |
@@ -53,20 +53,26 @@ not read `plan.json` at runtime. Implementation details: `.claude/skills/gmt_plo
 流程与各阶段的进入条件只在 `gmt_plot-pipeline/SKILL.md`；各技能自己的能力边界在自己的
 SKILL.md，不在这里重复。
 
+常用版式（单图、双图、多图、图中图、XY、投影、3D、掩膜/纹理）先用
+`python3 .claude/skills/gmt_plot-plan/scripts/route.py --list` 查询机器注册表，
+再用 `route.py --show <pattern>` 取可复制 `plan_skeleton` / `pitfalls`，再读
+[图型与版式目录](.claude/skills/gmt_plot-plan/references/pattern-catalog.md)选路线，
+再到同目录下的 `plan-examples/` 抄已验证结构；目录只做索引，投影/CPT/布局参数仍查各自指南。
+
 ## 快速开始
 
 ```bash
-# 1. 环境（GMT >= 6.5、PyGMT、PyMuPDF）
-conda create -n gmt -c conda-forge gmt pygmt pymupdf python=3.12
+# 1. 环境（GMT >= 6.5、PyGMT、PyMuPDF、Ghostscript、Pillow）
+conda env create -f environment.yml
 conda activate gmt
 
-# 2. 渲染 + 测量
-python3 .claude/skills/gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
-python3 .claude/skills/gmt_plot-verify/scripts/measure.py \
-    --manifest build/manifest.json --plan plan.json --out defects.json
+# 2. 一条命令：preflight + 渲染 + measure + inspect + finalize
+python3 .claude/skills/gmt_plot-pipeline/scripts/closeout.py \
+    --workdir . --render-plan plan.json
 
-# 3. 回归测试
-python3 test/run_all.py
+# 3. 看 build/inspect/summary.md，逐项填 build/visual_check.pending.json
+#    再复制为 build/visual_check.json，最后跑最终门禁
+python3 .claude/skills/gmt_plot-pipeline/scripts/finalize.py --workdir . --ensure --rerun
 
 # 4. 在 Claude Code 中开始绘图
 claude
@@ -74,7 +80,8 @@ claude
 ```
 
 环境要求：GMT 6.5+、PyGMT、PyMuPDF、Python 3.10+；`pdftoppm`（Poppler）或 Ghostscript
-用于 PDF 转 PNG 目视。视觉模型 API Key 只有 `compare` 的外部 API 备选路径才需要。
+用于 PDF 转 PNG 目视。`environment.yml` 是完整依赖真源；视觉模型 API Key（`VISION_*`）
+只在可选的参考图风格提取和 `compare` 外部 API 路径需要。
 
 ### 中文图上文字（可选）
 
@@ -102,66 +109,78 @@ GMT 6.0–6.7 没有原生中文支持；图上要写中文，需要先配好 Gh
 ```
 gmt_plot_skill/
 ├── .claude/skills/                  # ← 自包含：agent 运行时要读的东西都在这里
-│   ├── gmt_plot-pipeline/
-│   │   ├── references/{quickstart.md, design.md, walkthrough-scs.md, gmt-resources.md}
-│   │   └── scripts/{checkpoint.py, finalize.py, preview.py}
-│   ├── gmt_plot-plan/
-│   │   ├── scripts/{preflight.py, render_plan.py, extract_style.py}
-│   │   └── references/{layout-guide.md, projection-guide.md, cpt-guide.md,
-│   │                   xy-axes-guide.md, plan.example.json, plan-examples/}
-│   ├── gmt_plot-download/references/datasets.md
-│   ├── gmt_plot-plot/
-│   │   ├── scripts/{render_figure.py, ogr_gmt.py}
-│   │   └── references/{pygmt-gotchas.md, templates/, handwritten_skeleton.py, ...}
-│   ├── gmt_plot-verify/scripts/measure.py       # PDF → defects.json
-│   ├── gmt_plot-polish/agents/gmt-diagnose.md
-│   └── gmt_plot-compare/{scripts,agents}/       # 可选复核
-├── cases/                           # 仅开发期：必须能失败的回归用例
-├── test/                            # 仅开发期：端到端场景 + 契约/先验/文档一致性测试
-├── GMT_demo/                        # 旧参考（已被走查文档取代）
+│   ├── gmt_plot-pipeline/{SKILL.md,references/,scripts/}
+│   ├── gmt_plot-plan/{SKILL.md,references/,scripts/}
+│   ├── gmt_plot-download/{SKILL.md,references/}
+│   ├── gmt_plot-plot/{SKILL.md,references/,scripts/}
+│   ├── gmt_plot-verify/{SKILL.md,scripts/}
+│   ├── gmt_plot-polish/{SKILL.md,agents/}
+│   └── gmt_plot-compare/{SKILL.md,scripts/,agents/}
+├── assets/                          # 评测生成图与参考图
+├── docs/                            # 评测对比等公开文档
+├── environment.yml                  # 依赖真源
 └── README.md
 ```
+
+维护者的完整开发检出另含 `test/`、`cases/`、`GMT_demo/`；这些目录**不随技能包分发**，
+发布用户不需要运行内部回归。测试真源只在维护者工作区，技能运行时不依赖它们。
 
 **分发约定。** 技能是项目级、按目录分发的：把 `.claude/skills/` 单独拷走也必须能用。
 SKILL.md 里的路径都以**该技能自己的目录**为基准，命令统一写 `${CLAUDE_SKILL_DIR}`
 （Claude Code 加载时替换成绝对路径），相邻技能写成
 `${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/...`。plan 阶段运行时引用的范例放在
-`gmt_plot-plan/references/plan-examples/`，不放 `test/`；`cases/`、`test/`、`GMT_demo/`
-是开发期产物，任何技能都不依赖它们。
+`gmt_plot-plan/references/plan-examples/`：同技能裸 `scripts/`、`references/`、`agents/`
+按技能根解析，带 `./` 或 `../` 的路径按当前文档所在目录解析。发布技能不得引用
+`cases/`、`test/`、`GMT_demo/`。
 
 ## 中间产物
 
 | 文件 | 阶段 | 说明 |
 |------|------|------|
 | `plan.json` | plan | 机器可读计划（位置 cm，字号 pt） |
-| `plan.md` | plan | 由 `render_plan.py` 渲染的人读版，不要手改 |
+| `plan.md` | plan | 由 `render_plan.py` 渲染的完整确认稿：中文说明 + GMT/PyGMT 参数，不要手改 |
 | `preflight.json` | plan | 规则报告（FAIL 阻断渲染） |
-| `build/gmt_plot.py` | plot | **生成的 PyGMT 源码，交付物，用户手改的就是它** |
+| `plan_review.json` | plan | *可选*。人工确认记录（风险签名、确认人、时间、备注） |
+| `build/plot.py` | plot | **生成的 PyGMT 源码，交付物，用户手改的就是它** |
 | `build/out.pdf` | plot | 最终图（未裁边）。`media:"auto"` 页面=内容+边距；固定纸张居中 |
-| `build/steps/NN_*.pdf` | plot | 逐模块快照，用于缺陷归因 |
-| `build/preview/` | plot | 接触表 `contact.png` + 单层差分 `diff_NN_*.png` |
+| `build/steps/NN_*.pdf` | plot | compact 检查点（frame/layout + raw + 元素），用于缺陷归因 |
+| `build/preview/` | plot | 接触表 `contact.png` + 缺陷差分 `diff_NN_*.png` + `lowres/final.png` |
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
+| `build/render.log` | plot | `GMT_VERBOSE=d` 的 stderr；辅助证据，缺失不阻断准确性门禁 |
+| `build/log_audit.json` | verify | 渲染日志中的 GMT/psconvert warning、error 和命令偏差 |
+| `build/semantic_audit.json` | verify | G9–G12：投影命令/独立探针、色标 CPT、legend 文字、比例尺命令 |
+| `build/inspect/` | verify | 30 dpi 总览、接触表、缺陷 diff、局部裁剪与 `summary.md` |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
-| `build/visual_check.md` | verify | 执行 Agent 自己看 `out.png` 后的视觉自检 |
+| `build/visual_check.pending.json` | verify | 优先队列 + 去重 crop + 必看项；不会自动写 PASS |
+| `build/visual_check.json` | verify | 结构化销号（PASS/evidence/reviewed_artifacts/PDF 指纹） |
+| `build/visual_check.md` | verify | 人读摘要，不参与机器判定 |
 | `build/finalize.json` | finalize | 交付门结果；READY 表示契约产物齐全 |
+| `build/closeout.json` | finalize | 一键收尾状态：READY / VISUAL_PENDING / NOT_READY |
 | `build/review/*` | 可选 | 独立复核的审查包、模型 JSON 与归一化反馈 |
+
+人工测试时先运行 `plan_review.py show plan.json` 完整展示 `plan.md`，用户确认后记录
+`plan_review.json`，再用 `preflight.py plan.json --require-review` 作为门禁。自动评测
+不要求确认记录；完整流程见 `gmt_plot-plan/references/plan-review.md`。
 
 ## 契约与原理
 
 - **HARD 约束**：布局在 plan.json 里是数字，画出来也必须是可测的数字。检查项、容差、
   测试策略和已知局限见 `.claude/skills/gmt_plot-pipeline/references/design.md`。
 - **FAIL/WARN 边界**：FAIL 只留给“画不出来/用不了/违反已声明契约”；版式风格一律 WARN，
-  用户明确要求时照写，不要为消 WARN 改小（`gmt-plot-plan` SKILL 第九步）。
+  用户明确要求时照写，不要为消 WARN 改小（`gmt_plot-plan` SKILL 第九步）。
 - **交付脚本不读 plan.json**：不变量只在 `gmt_plot-pipeline/SKILL.md`「重要原则」7 定义，
   `finalize.py --rerun` 会在删掉 plan 链的副本里重跑脚本验证。
-- **视觉自检必做**：measure 只判几何；执行 Agent 自己读 `build/out.png` 并把结论写进
-  `build/visual_check.md`。独立复核（compare）默认关闭，结论只作建议。
+- **视觉自检必做**：measure 只判几何；`visual_inspect.py` 生成统一的 30 dpi 总览、
+  去重局部裁剪、优先队列和 pending 清单，执行 Agent 看图后把结论写进
+  `build/visual_check.json`，并列出实际打开过的 `reviewed_artifacts`
+  （覆盖盲区还要有 artifact）。独立复核（compare）默认关闭，
+  结论只作建议。
 
 ## 手改脚本 / plan 表达不了时
 
-`render_figure.py` 生成 `build/gmt_plot.py` 再执行它；该脚本可 `python build/gmt_plot.py`
+`render_figure.py` 生成 `build/plot.py` 再执行它；该脚本可 `python build/plot.py`
 独立重跑。自动排版不可能一次到位，交付物必须带这份脚本：每个图层/元素一段注释，用户复制成
-`gmt_plot_hand.py` 后直接改。重跑 renderer 会覆盖它，要保留的改动回填 plan 或补渲染器分支。
+`build/proto/plot_<tag>.py` 后直接改。重跑 renderer 会覆盖它，要保留的改动回填 plan 或补渲染器分支。
 
 渲染器不支持的版式：单项参数缺失写 `raw` 图层；3D/多面板/掩膜/纹理走
 `gmt_plot-plot/references/templates/`；整图走 `handwritten_skeleton.py`。能力边界与模板清单
@@ -174,20 +193,18 @@ SKILL.md 里的路径都以**该技能自己的目录**为基准，命令统一�
   GADM、WSM_2025
 - **其他**：详见 `gmt_plot-download/references/datasets.md`
 
-## 开发与测试
+## 维护者说明
 
-```bash
-python3 test/run_all.py        # 端到端案例 + 契约测试 + 先验/文档一致性
-python3 test/check_contract.py # 渲染/测量契约
-python3 test/check_prior.py    # 投影/CPT/对数轴先验与 guide 一致
-python3 test/check_docs.py     # layout-guide 与 preflight 阈值一致
-```
+端到端案例、契约、路径和安全检查只存在于内部开发检出，不随发布包分发；发布用户不需要
+这些目录或命令。维护者工作区通过 `test/run_all.py` 统一运行全部内部检查。
 
 ## 评测对比
 
-评测在 Claude Code 中使用 `DeepSeek-V4.1-Flash`（INT8 量化）完成，模型需要具备视觉能力以执行渲染结果自检。
-`full_20261224_j5` 批次的技能生成图与参考图逐案例对比见
-[`docs/eval_full_20261224.md`](docs/eval_full_20261224.md)。
+评测在 Claude Code 中使用 `DeepSeek-V4.1-Flash` 完成，模型需要具备视觉能力以执行渲染结果自检。
+最新 `full_20261225_j5` 批次（19 个案例、并发 5）流程完成 **15/19**、可交付 **15/19**；
+失败集中在 3D（`06`、`07`）、图案拼版（`08`）和谱分析（`12`）。逐案例成图、参考图与
+失败原因见 [`docs/eval_full_20261225_j5.md`](docs/eval_full_20261225_j5.md)。
+上一批次 `full_20261224_j5` 保留在 [`docs/eval_full_20261224.md`](docs/eval_full_20261224.md)。
 
 ## version
 

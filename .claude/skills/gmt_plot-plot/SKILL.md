@@ -1,9 +1,9 @@
 ---
 name: gmt-plot-plot
 description: >
-  GMT 绘图执行技能。根据 plan.json 用 PyGMT 渲染图件（scripts/render_figure.py），
-  逐模块保存快照供校验阶段归因。必要时也可手写 PyGMT 或 Bash GMT 代码。
-  触发场景：绘图计划已制定并通过 preflight、数据已准备好、需要渲染图件。
+  GMT 绘图流水线的渲染阶段。根据已通过 preflight 的 plan.json 用 PyGMT/模板/手写骨架
+  渲染，保存紧凑测量检查点供校验归因。通常在 gmt-plot-pipeline 内运行；只有用户明确要求
+  “只改渲染脚本/只重渲染/排查 PyGMT 画法”时才单独使用。
 ---
 
 # GMT 绘图技能
@@ -39,15 +39,21 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --check [--strict
 `--list-support` 打印每种 layer/element 接受的键；`--check` 只生成脚本、不执行 GMT。
 plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出码 1），
 **不再静默丢弃**。`unsupported type` 同样在 `--check` 阶段就暴露。
+渲染器正式执行前还会自动跑 `scripts/check_script.py`：先做 AST 静态检查
+（不存在的 PyGMT API、裸 frame 标题、缺失本地 CPT、`no_clip` 重复转发等），
+FAIL 直接停止；需要真实 GMT 语法探针时加 `--smoke`。
 
 **交付物里必须有这个脚本。** 完美的自动出图不存在，用户一定会手改：
 `build/plot.py` 是可直接编辑、可脱离本工具单独运行的 PyGMT 源码，
 渲染器把「计划 → 代码」机械化，脚本就是唯一的渲染路径（生成后立刻执行它，
 不是另有一份等价逻辑）。
 
-- plan.json → **PyGMT**；**每画完一个模块就存一版 `build/steps/NN_<id>.pdf`**，供 verify 阶段做元素归因（第 k 步减第 k-1 步 = 第 k 个模块画的东西）
-- 渲染后自动跑 `preview.py`：`build/preview/contact.png` 是全部快照的接触表，`diff_NN_<id>.png` 把上一步压成浅灰、本步新增墨迹标红——**调图时先看这一张差分图，而不是对比 N 张 PDF**。同时生成 `preview/lowres/final.png`（30 dpi）用于第一次版式/配色自检：30 dpi 足够看整体与出界，**不足以判文字和细线**，后者看 110 dpi 的 step/diff 或 60–80 dpi 局部
+- plan.json → **PyGMT**；默认 `--steps compact` 只保留**最终数据/图框检查点、raw 图层和每个 plan 元素**的 `build/steps/NN_<id>.pdf`。累计差分（第 k 步减第 k-1 步）仍能精确归因元素，但不为每个数据层/子图面板/标题重复导出全图；调试完整演进时显式加 `--steps full`
+- step PDF 是**测量与缺陷归因**的中间产物，不是视觉审阅材料。先看 `preview/lowres/final.png`（30 dpi）；只有 `defects.json` 给出 `step`/`diff` 时才打开对应 `preview/diff_NN_<id>.png`。`contact.png` 是简短检查点索引，不是必须逐张翻看的动画
 - 渲染后**自动跑 measure.py** 写 `build/defects.json`（`--no-measure` 可关）。第一次完整渲染就形成 measure→视觉→finalize 的闭环，不要把测量拖到最后
+- `GMT_VERBOSE=d` 的 stderr 全量写入 `build/render.log`；`build/log_audit.json`
+  汇总 L1–L4，`build/domain_audit.json` 汇总 G8 数据域/NaN/CPT 饱和检查。
+  先读这三份结构化证据，再看低分辨率总览
 - 快照强制 `crop=False`：裁边会改变页面原点，测量就失去绝对坐标。唯一例外是 auto 页面的 3D 最终 PDF：它没有矩形框可测，最后按 ink 裁边以免交付一张 40% 空白的图
 - 页面由 `figure.media` 决定：`"auto"`（默认）= 图框与元素包围盒 + `page_margin_cm`（默认 1.5）每边；`"A4"`/`"letter"` = 固定纸张但把内容**居中**。渲染器用 `fig.shift_origin` 抵消 GMT 默认的一英寸页边距，页面原点仍是已知的绝对坐标（原理与手写注意点见 `references/pygmt-gotchas.md` §1）
 - 必须 `pygmt.config(MAP_FRAME_TYPE="plain")`。GMT 6.7 的默认值是 `fancy`，在 Mercator/线性投影 + `frame=["af","WSne"]` 下会画出黑白棋盘格边框（案例 04 的实测缺陷）
@@ -69,8 +75,9 @@ plan 里的未知字段会打印 `WARN ... unknown key`（`--strict` 时退出�
   结构化渲染器默认发 `-Rwest/south/east/north+r` + `Oa`，由 GMT 直接铺满
   矩形框并自动注记经纬度；四角显示名义区域外数据是正确行为。只有原生框
   高度匹配不了 `map.frame_cm` 时才回退到 `mapproject -I` + `grdtrack` +
-  `xyz2grd` + `-JX` 重采样（`map.oblique_mode: "resample"`），该兜底只支持
-  `grdimage`/`frame`/`raw`，四角会留白。细节见
+  `xyz2grd` + `-JX` 重采样，该兜底只支持 `grdimage`/`frame`/`raw`，四角会留白。
+  显式 `map.oblique_mode: "resample"` 不能强制裁白：native 能匹配时会被忽略。
+  细节见
   `references/oblique-mercator.md`
 - **页面级共享标题**写 `figure.title`/`subtitle`（可选 `title_gap_cm`）：渲染器在页面归零后、
   面板之前把它画在整组面板上方，并计入 `media="auto"` 的页高；斜轴/多面板都不需要
@@ -132,7 +139,8 @@ PyGMT 是 libgmt 的 ctypes 封装，**渲染结果与 bash 命令逐元素等�
 5. 挪元素优先改脚本里的 `Position(refpoint=(x, y))` 或回 plan 改 `offset_cm` 重新生成；
    不要在脚本里手写 `-Dj...+o` 或 `-X/-Y` 累计位移。
 
-原型/实验脚本用 `--script build/proto/<name>.py`，交付名 `build/plot.py` 只保留一版；
+原型/实验脚本用 `--script build/proto/<name>.py`，交付名 `build/plot.py` 只保留一版。
+复制回 `build/plot.py` 时保留骨架里的 `ROOT` 判定块，不要手写只适用于 proto 的 `OUT.parent.parent`；
 脚本不在 outdir 下时 `OUT` 会写成绝对路径。`--final` 控制最终 PDF 文件名。
 
 ## 单个图层不支持：raw 图层
@@ -189,7 +197,7 @@ OGR/GMT 文件（`>` 分段 + `# @D` 属性，例如 geo3al）用 `categorical` 
 cp ${CLAUDE_SKILL_DIR}/references/handwritten_skeleton.py build/plot.py
 ```
 
-骨架已经写好 `OUT/STEPS`、`snap()`、`manifest.json`、`page_cm`、`crop=False` 和
+骨架已经写好 `OUT/STEPS`、`snap()`、`manifest.json`、`page_cm`、`steps_mode`、`crop=False` 和
 `shift_origin`，你只替换中间绘图段。**流程仍然要求 plan.json**（preflight 校验、
 measure 用它做 G2–G6、finalize 检查 manifest 登记），但**骨架运行时不再读取它**：
 把 plan 的 `page_cm`、`map.frame_cm`（3D 用 `map.perspective`）、`base_font_pt` 抄进顶部
@@ -220,7 +228,7 @@ fig.savefig("build/steps/02_colorbar.pdf", crop=False)
 ### 编写原则
 
 1. 严格按照 plan.json 中的数值（region、projection、frame_cm、字号、颜色）
-2. 每次 `savefig(..., crop=False)`；页面用自定义 `PS_MEDIA`（内容+边距）或固定纸张，并按 `references/pygmt-gotchas.md` §1 处理页面原点，否则测量失效
+2. 每个 `savefig(..., crop=False)` 都是全图累计导出，成本远高于一次普通 GMT 命令。只保留一个最终数据/图框检查点，再为需要单独测量的元素调用 `snap()`；不要按 shell 命令、每一行 GMT 调用或每个普通文字逐张导出
 3. 投影与 `-R` 保持一致；`-B` 用列表写（`frame=["af", "WSen", "+t标题"]`）
 4. CPT 与数据类型匹配：内置名只适合定名 CPT；有明确数据范围时用 `{"base","range"}` 生成
 5. 地形图加 `shading="+d"`（或按 plan 的 `-I` 参数）
@@ -230,9 +238,13 @@ fig.savefig("build/steps/02_colorbar.pdf", crop=False)
 
 ### 查询 GMT / PyGMT 用法
 
-1. 优先 Context7 查 PyGMT 文档（参数名已是 Python 风格）
-2. 其次查 GMT 官方文档：PyGMT 的关键字参数与 GMT 短选项一一对应，`frame` 字符串与 `-B` 完全同语法；`-Dx...` 这类位置串在 PyGMT 里就是 `position="x..."`
-3. 拿不准时用 `verbose="d"` 打出实际命令，与文档对照
+1. 离线优先跑 `../gmt_plot-pipeline/scripts/api_doc.py pygmt.Figure.<method>`，读取
+   `signature` + docstring；不要先打开 `site-packages/pygmt/src/*.py`。
+2. GMT 底层选项用 `gmt <module> -?` 落盘后按节读；PyGMT 的关键字参数与 GMT 短选项
+   一一对应，`frame` 字符串与 `-B` 完全同语法，`-Dx...` 对应 `position="x..."`。
+3. 只有 docstring 缺失且已有实际报错时，才按函数名 grep 源码，并在
+   `build/proto/help_notes.md` 记录 docstring 不足的具体原因。
+4. 拿不准时用 `verbose="d"` 打出实际命令，与文档和 `build/plot.py` 对照。
 
 ### 常用参数参考
 
@@ -259,13 +271,11 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 ### 2. 检查产物
 
 - `build/out.pdf` 与 `build/manifest.json` 存在且非空
-- `build/steps/` 的 PDF 数量 = manifest 条目数 = plan 中图层数 + 元素数（快照完整才能归因）
+- `build/steps/` 的 PDF 数量 = manifest 条目数；compact 通常是 `1 + raw 图层数 + 元素数`，不是 plan 图层数 + 元素数
 - `build/preview/lowres/final.png` 先整体扫一眼（30 dpi 看版式/配色/出界）；
-  `build/preview/contact.png` 看演进；需要定位单层时看 `diff_NN_<id>.png`
-- 最终外观仍转一张 PNG 目视（差分图会淡化其他层，不适合整体审美）：
-  ```bash
-  pdftoppm -png -r 150 -singlefile build/out.pdf build/out
-  ```
+  `build/preview/contact.png` 只是检查点索引；缺陷指向某步时才看 `diff_NN_<id>.png`
+- 最终外观仍看 `build/preview/lowres/final.png`（差分图会淡化其他层，不适合整体审美）；
+  只有缺陷指向文字/细线时才做局部裁剪放大，不默认整页 150 dpi
 
 ### 3. 错误处理
 
@@ -293,9 +303,10 @@ PyGMT 的 traceback 会带出底层 GMT 的 `ERROR` 行：
 - **生成脚本: build/plot.py（交付物，可独立运行、可手改）**
 - 主图件: build/out.pdf（+ build/out.png 预览）
 - 清单: build/manifest.json
-- 逐模块快照: build/steps/（N 个）
+- 测量检查点: build/steps/（compact，通常 1 + raw + 元素）
 - 预览: build/preview/contact.png + diff_NN_<id>.png + lowres/final.png
 - 即时测量: build/defects.json（渲染后自动生成）
+- 渲染日志: build/render.log；审计: build/log_audit.json + build/domain_audit.json
 - 数据准备: build/cpt/, build/data/（如有）
 
 ### 使用的图层/元素

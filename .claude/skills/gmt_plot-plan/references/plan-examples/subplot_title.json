@@ -1,4 +1,9 @@
 {
+  "route": {
+    "pattern": "panels_grid",
+    "reference": "gmt_plot-plan/references/plan-examples/subplot_title.json",
+    "fallbacks": []
+  },
   "figure": {
     "width_cm": 17.5,
     "media": "auto",
@@ -83,6 +88,5 @@
     }
   ],
   "elements": [],
-  "_demo": "结构化多面板 + 页面级共享标题：figure.title/subtitle 画在整组面板上方，figure.gmt_config 覆盖 GMT 参数，measure 0 FAIL。",
-  "_source": "test/subplot_title/plan.json"
+  "_demo": "结构化多面板 + 页面级共享标题：figure.title/subtitle 画在整组面板上方，figure.gmt_config 覆盖 GMT 参数，measure 0 FAIL。"
 }

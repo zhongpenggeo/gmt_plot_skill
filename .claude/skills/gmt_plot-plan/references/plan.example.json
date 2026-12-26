@@ -1,5 +1,10 @@
 {
   "case": "south_china_sea_relief",
+  "route": {
+    "pattern": "map_relief",
+    "reference": "gmt_plot-plan/references/plan-examples/scs_relief.json",
+    "fallbacks": []
+  },
   "note": "示例：南海地形图，右侧竖直色标、右上图例、左下比例尺、左上指北针。用于 preflight.py 的基准输入。",
   "figure": {
     "width_cm": 17.5,
@@ -7,9 +12,15 @@
     "page_margin_cm": 1.5,
     "dpi": 600,
     "base_font_pt": 8.0,
+    "title": "South China Sea and Adjacent Topography",
+    "subtitle": "Bathymetry and epicenters",
     "title_pt": 10.0,
+    "title_gap_cm": 0.35,
     "panel_label_pt": 10.4,
-    "panel_label_bold": true
+    "panel_label_bold": true,
+    "gmt_config": {
+      "MAP_FRAME_TYPE": "plain"
+    }
   },
   "map": {
     "region": [

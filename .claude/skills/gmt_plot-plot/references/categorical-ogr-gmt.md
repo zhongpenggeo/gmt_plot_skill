@@ -139,4 +139,4 @@ x y
 
 - 解析/审计/转换：`scripts/ogr_gmt.py`（无第三方依赖，可单独运行）
 - plan 字段支持表：`render_figure.py --list-support`
-- 分类图层与图例的契约测试：`test/check_contract.py` 的 `categorical` 项
+- 分类图层与图例的契约由维护者内部回归的 `categorical` 项覆盖（不随包分发）

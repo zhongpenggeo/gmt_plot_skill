@@ -104,11 +104,12 @@ frame: 14.00 x 17.71 cm
 ## 6. 目视与交付
 
 ```bash
-pdftoppm -png -r 150 -singlefile build/out.pdf build/out
+python3 -c "import json; d=json.load(open('build/defects.json')); print(d['pdf_probe'], d['log_audit'], d['data_domain'])"
 ```
 
-到这里机器能保证的只有：图框尺寸对、元素位置对、字号对、文字不重叠、文字不压密集区。
-数据对不对、配色好不好看，仍要人看 `build/out.png`。
+先读结构化证据，再看 `build/preview/lowres/final.png`；只有缺陷指向时才看局部裁剪。
+到这里机器能保证的只有：图框尺寸对、元素位置对、字号对、文字不重叠、文字不压密集区，
+以及数据域/NaN/CPT 饱和告警已经进入 `defects.json`。内容语义和审美仍要人看图判断。
 
 ## 7. 迭代
 

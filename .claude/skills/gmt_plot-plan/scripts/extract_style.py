@@ -30,10 +30,15 @@ import sys
 import json
 import base64
 import argparse
+import subprocess
 from pathlib import Path
 from datetime import datetime
-from dotenv import load_dotenv
-load_dotenv()
+
+try:                      # optional: the core planning path does not need dotenv
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -66,15 +71,19 @@ def resolve_timeout() -> int:
 
 def convert_pdf_to_jpg(pdf_path: str, output_dir: Path) -> str:
     jpg_path = str(output_dir / "_style_temp.jpg")
-    ret = os.system(
-        f"gs -dNOPAUSE -dBATCH -sDEVICE=png16m -r150 "
-        f"-sOutputFile={jpg_path} {pdf_path} > /dev/null 2>&1"
-    )
-    if ret == 0 and os.path.exists(jpg_path):
-        return jpg_path
-    ret = os.system(f"convert -density 50 {pdf_path} {jpg_path} > /dev/null 2>&1")
-    if ret == 0 and os.path.exists(jpg_path):
-        return jpg_path
+    commands = [
+        ["gs", "-dNOPAUSE", "-dBATCH", "-sDEVICE=png16m", "-r150",
+         f"-sOutputFile={jpg_path}", pdf_path],
+        ["convert", "-density", "50", pdf_path, jpg_path],
+    ]
+    for command in commands:
+        try:
+            ret = subprocess.run(command, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL).returncode
+        except OSError:
+            ret = 1
+        if ret == 0 and os.path.exists(jpg_path):
+            return jpg_path
     print("Warning: cannot convert PDF to jpg, sending PDF directly (may not be supported)")
     return pdf_path
 

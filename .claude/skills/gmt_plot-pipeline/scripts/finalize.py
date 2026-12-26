@@ -6,22 +6,38 @@ reviewable and reproducible* exist and agree with each other.  It does not
 judge aesthetics and it does not re-run GMT unless asked.
 
     python finalize.py [--workdir .] [--promote build/proto.pdf] [--rerun]
+                       [--ensure] [--force-measure]
 
 Checks
   1. plan.json exists and is the plan named by manifest.json;
   2. plan.md exists (the human-readable view rendered from plan.json);
   3. preflight.json exists and has 0 FAIL (preflight.py writes it by default);
   4. build/manifest.json has a non-null plan, a final PDF and all step PDFs;
-  5. defects.json exists and has 0 FAIL;
-  6. an editable PyGMT script exists (canonical build/plot.py; legacy
-     build/gmt_plot.py / build/gmt_plot_hand.py still accepted); WARN when
+  5. plan.route records pattern/reference/fallbacks (including raw_layer
+     escape hatches); defects.json has 0 FAIL
+     and its fingerprints match the current plan/manifest/final PDF;
+  6. build/semantic_audit.json is current and merged into defects.json; the
+     render log and log_audit.json are advisory evidence (missing commands or a
+     missing log is WARN, not NOT_READY).  A GMT error that is actually present
+     in the log remains FAIL;
+  7. an editable PyGMT script exists (canonical build/plot.py; legacy names
+     are still accepted); WARN when
      the script is newer than build/out.pdf (the PDF is stale);
-  7. build/visual_check.md exists and is non-empty, and every
-     acceptance[] item with check.type=="visual" is checked off there by id
-     with PASS/通过 (FAIL/未通过 is a blocker);
-  8. the final PDF opens and has at least one page;
-  9. build/out.pdf is the canonical deliverable (WARN if final uses another
+  8. every acceptance[] visual item and every unverified coverage item has a
+     structured PASS in build/visual_check.json with evidence, at least one
+     existing reviewed_artifacts path, the current pdf_sha256, and (for
+     coverage) a real artifact; visual_check.md is only a human-readable summary;
+  9. the final PDF opens and has at least one page;
+ 10. build/out.pdf is the canonical deliverable (FAIL if final uses another
      name; use --promote to make an existing PDF canonical).
+
+``--ensure`` refreshes only derived verification artifacts: plan.md,
+preflight.json, and defects.json.  Measurement is reused when the plan,
+manifest, and final-PDF fingerprints in defects.json still match; use
+``--force-measure`` after changing checker code.  It never creates a plan,
+renders a new figure, or promotes a prototype.  A missing plan or manifest
+remains a hard NOT_READY result.  The evaluation harness runs ``--ensure``
+automatically after every agent turn, including timeout/budget stop.
 
 `--rerun` verifies the deliverable property, not just "it ran once": the
 workspace is copied to a scratch directory, the plan chain (plan.json,
@@ -31,13 +47,15 @@ that reads plan.json at runtime therefore fails delivery, matching the
 evaluator's "standalone editable script" rule.
 
 `--promote PDF` copies a chosen intermediate (for example the best prototype)
-to build/out.pdf and updates manifest.json.  This is the generic escape hatch
-for the case where exploration produced a good figure under a test name but
-the last command produced an empty experiment.
+to build/out.pdf, updates manifest.json, and immediately remeasures so the
+provenance hashes stay coherent.  This is the generic escape hatch for the
+case where exploration produced a good figure under a test name but the last
+command produced an empty experiment.
 
 Exit code: 0 = ready to deliver, 1 = contract errors, 2 = bad invocation.
 """
 import argparse
+import hashlib
 import json
 import pathlib
 import re
@@ -45,6 +63,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+SKILLS_ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from visual_contract import build_contract  # noqa: E402
 
 # Visual acceptance is a written checkoff, one line per plan.acceptance id.
 # Keep the vocabulary small and bilingual; free-form prose is not a verdict.
@@ -54,6 +79,10 @@ VISUAL_FAIL = re.compile(r"\bFAIL\b|未通过|✗|❌", re.IGNORECASE)
 
 def load_json(path):
     return json.loads(path.read_text())
+
+
+def sha256_file(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
 # Same exclusions as the evaluator's clean copy: no skill code, no run history.
@@ -69,6 +98,74 @@ def _pdf_pages(path):
         return len(pymupdf.open(str(path)))
     except Exception:  # noqa: BLE001 - fall back to a size check
         return None
+
+
+def defects_current(defect_path, plan_path, manifest_path, wd):
+    """Return (is_current, detail) without running measure.py.
+
+    defects.json already stores provenance hashes.  Re-measuring identical
+    inputs is one of the main duplicate calls in long traces; reuse is safe
+    only when all three inputs still match.
+    """
+    paths = [pathlib.Path(defect_path), pathlib.Path(plan_path),
+             pathlib.Path(manifest_path)]
+    if not all(path.exists() for path in paths):
+        missing = [str(path) for path in paths if not path.exists()]
+        return False, "missing " + ", ".join(missing)
+    try:
+        defects = load_json(paths[0])
+        manifest = load_json(paths[2])
+    except Exception as exc:  # noqa: BLE001 - stale/corrupt means remeasure
+        return False, f"unreadable provenance: {exc}"
+    if not defects.get("generated_at"):
+        return False, "defects missing generated_at"
+    if defects.get("plan_sha256") != sha256_file(paths[1]):
+        return False, "plan changed"
+    if defects.get("manifest_sha256") != sha256_file(paths[2]):
+        return False, "manifest changed"
+    final_value = manifest.get("final")
+    if not final_value:
+        return False, "manifest.final missing"
+    final_path = pathlib.Path(final_value)
+    if not final_path.is_absolute():
+        candidates = [pathlib.Path(manifest_path).parent / final_path,
+                      pathlib.Path(wd) / final_path]
+        final_path = next((path for path in candidates if path.exists()),
+                          candidates[-1])
+    if not final_path.exists():
+        return False, f"final PDF missing: {final_path}"
+    if defects.get("final_pdf_sha256") != sha256_file(final_path):
+        return False, "final PDF changed"
+    render_log = pathlib.Path(manifest_path).parent / "render.log"
+    if render_log.exists():
+        if defects.get("render_log_sha256") != sha256_file(render_log):
+            return False, "render log changed or defects lack its fingerprint"
+    for key, name in (("log_audit_sha256", "log_audit.json"),
+                      ("semantic_audit_sha256", "semantic_audit.json")):
+        artifact = pathlib.Path(manifest_path).parent / name
+        if not artifact.exists():
+            return False, f"{name} missing"
+        if defects.get(key) != sha256_file(artifact):
+            return False, f"{name} changed or defects lack its fingerprint"
+    return True, "plan/manifest/final PDF fingerprints match"
+
+
+def audit_artifact_errors(path, plan_path, render_log=None, manifest_path=None):
+    """Return provenance errors for one independent audit artifact."""
+    try:
+        data = load_json(path)
+    except Exception as exc:  # noqa: BLE001 - stale/corrupt audit evidence
+        return [f"无法解析 {path}: {exc}"]
+    errors = []
+    if plan_path.exists() and data.get("plan_sha256") != sha256_file(plan_path):
+        errors.append("plan_sha256 与当前 plan 不一致")
+    if render_log is not None and render_log.exists():
+        if data.get("render_log_sha256") != sha256_file(render_log):
+            errors.append("render_log_sha256 与当前 render.log 不一致")
+    if manifest_path is not None and manifest_path.exists():
+        if data.get("manifest_sha256") != sha256_file(manifest_path):
+            errors.append("manifest_sha256 与当前 manifest 不一致")
+    return errors
 
 
 def clean_copy_rerun(wd, script, timeout=300):
@@ -133,6 +230,34 @@ def clean_copy_rerun(wd, script, timeout=300):
         return False, "；".join(attempts) or "干净副本重跑失败"
 
 
+def run_skill_tool(wd, label, argv, timeout):
+    """Run a sibling skill script and return an audit record."""
+    script = SKILLS_ROOT / argv[0]
+    cmd = [sys.executable, str(script)] + [str(arg) for arg in argv[1:]]
+    started = pathlib.Path(wd)
+    try:
+        proc = subprocess.run(
+            cmd, cwd=str(started), capture_output=True, text=True,
+            timeout=timeout,
+        )
+        return {
+            "action": label,
+            "command": cmd,
+            "exit": proc.returncode,
+            "stdout": proc.stdout[-2000:],
+            "stderr": proc.stderr[-2000:],
+        }
+    except subprocess.TimeoutExpired as exc:
+        return {
+            "action": label,
+            "command": cmd,
+            "exit": None,
+            "error": f"timeout {timeout}s",
+            "stdout": (exc.stdout or "")[-2000:] if isinstance(exc.stdout, str) else "",
+            "stderr": (exc.stderr or "")[-2000:] if isinstance(exc.stderr, str) else "",
+        }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--workdir", default=".")
@@ -143,13 +268,17 @@ def main():
     ap.add_argument("--defects", default=None,
                     help="default: build/defects.json, then defects.json")
     ap.add_argument("--visual-check", default="build/visual_check.md")
+    ap.add_argument("--visual-json", default="build/visual_check.json")
     ap.add_argument("--script", default=None,
-                    help="default: build/plot.py, then build/gmt_plot.py, "
-                         "then build/gmt_plot_hand.py")
+                    help="default: build/plot.py (legacy fallback names accepted)")
     ap.add_argument("--promote", default=None,
                     help="copy this PDF to build/out.pdf and update manifest")
     ap.add_argument("--rerun", action="store_true",
                     help="execute the editable script once and require exit 0")
+    ap.add_argument("--ensure", action="store_true",
+                    help="refresh plan.md/preflight.json/defects.json from existing inputs")
+    ap.add_argument("--force-measure", action="store_true",
+                    help="re-run measure even when defects fingerprints match")
     ap.add_argument("--json", dest="json_out", default="build/finalize.json")
     args = ap.parse_args()
 
@@ -176,12 +305,41 @@ def main():
         return path if path.is_absolute() else wd / path
 
     plan_path = p(args.plan)
+    plan_md = plan_path.with_name("plan.md")
     build = p("build")
     manifest_path = p(args.manifest)
     preflight_path = (p(args.preflight) if args.preflight
                       else plan_path.with_name("preflight.json"))
+    defect_path = (p(args.defects) if args.defects
+                   else build / "defects.json")
+    legacy_defects = p("defects.json")
+    if (not defect_path.exists() and not args.defects
+            and legacy_defects.exists()):
+        defect_path = legacy_defects
+    visual_json = p(args.visual_json)
+    ensure_actions = []
+    measured_after_promote = False
 
     print(f"finalize: {wd}")
+
+    if args.ensure:
+        if not plan_path.exists():
+            print("  [skip] --ensure: plan.json missing; cannot refresh derived artifacts")
+        else:
+            stale_md = (not plan_md.exists()
+                        or plan_md.stat().st_mtime + 1 < plan_path.stat().st_mtime)
+            if stale_md:
+                action = run_skill_tool(
+                    wd, "render_plan",
+                    ["gmt_plot-plan/scripts/render_plan.py", str(plan_path)], 120)
+                ensure_actions.append(action)
+                print(f"  [ensure] render_plan exit={action.get('exit')}")
+            action = run_skill_tool(
+                wd, "preflight",
+                ["gmt_plot-plan/scripts/preflight.py", str(plan_path),
+                 "--json", str(preflight_path)], 120)
+            ensure_actions.append(action)
+            print(f"  [ensure] preflight exit={action.get('exit')}")
 
     # ---- plan ------------------------------------------------------------
     plan = None
@@ -193,9 +351,21 @@ def main():
             ok("plan", str(plan_path))
         except Exception as exc:  # noqa: BLE001 - show the real parse error
             bad("plan", f"无法解析 {plan_path}: {exc}")
+    if isinstance(plan, dict):
+        route = plan.get("route")
+        if not isinstance(route, dict):
+            bad("route", "plan.route 缺失；交付计划必须记录 pattern/reference/fallbacks")
+        else:
+            missing = [key for key in ("pattern", "reference", "fallbacks")
+                       if key not in route]
+            if missing:
+                bad("route", f"plan.route 缺少字段：{', '.join(missing)}")
+            elif not isinstance(route.get("fallbacks"), list):
+                bad("route", "plan.route.fallbacks 必须是数组")
+            else:
+                ok("route", f"{route.get('pattern')} -> {route.get('reference')}")
 
     # ---- plan.md (human-readable view) ----------------------------------
-    plan_md = plan_path.with_name("plan.md")
     if not plan_md.exists():
         bad("plan_md", f"{plan_md} 不存在；阶段 2 未输出人读版计划")
     else:
@@ -225,6 +395,39 @@ def main():
             manifest_path.write_text(json.dumps(manifest, ensure_ascii=False,
                                                 indent=2))
             ok("promote", f"{src.name} -> {dst}")
+            if plan_path.exists():
+                action = run_skill_tool(
+                    wd, "measure_after_promote",
+                    ["gmt_plot-verify/scripts/measure.py",
+                     "--manifest", str(manifest_path), "--plan", str(plan_path),
+                     "--out", str(defect_path)], 300)
+                ensure_actions.append(action)
+                measured_after_promote = True
+                print(f"  [promote] measure exit={action.get('exit')}")
+
+    if (args.ensure and not measured_after_promote
+            and plan_path.exists() and manifest_path.exists()):
+        current, detail = defects_current(
+            defect_path, plan_path, manifest_path, wd)
+        if current and not args.force_measure:
+            ensure_actions.append({
+                "action": "measure_skipped",
+                "exit": 0,
+                "reason": detail,
+            })
+            print(f"  [skip] measure: {detail} (use --force-measure to refresh)")
+        else:
+            if current and args.force_measure:
+                print("  [ensure] measure: --force-measure requested")
+            elif not current:
+                print(f"  [ensure] measure: {detail}")
+            action = run_skill_tool(
+                wd, "measure",
+                ["gmt_plot-verify/scripts/measure.py",
+                 "--manifest", str(manifest_path), "--plan", str(plan_path),
+                 "--out", str(defect_path)], 300)
+            ensure_actions.append(action)
+            print(f"  [ensure] measure exit={action.get('exit')}")
 
     # ---- preflight -------------------------------------------------------
     if not preflight_path.exists():
@@ -296,15 +499,13 @@ def main():
                 ok("manifest.steps", f"{len(steps)} 个快照")
 
     # ---- defects ---------------------------------------------------------
-    defect_path = (p(args.defects) if args.defects
-                   else build / "defects.json")
-    if not defect_path.exists() and not args.defects:
-        defect_path = p("defects.json")
+    defects_data = None
     if not defect_path.exists():
         bad("defects", f"{defect_path} 不存在")
     else:
         try:
             df = load_json(defect_path)
+            defects_data = df
             fail = df.get("fail")
             if fail is None:
                 fail = sum(1 for x in df.get("defects", [])
@@ -313,8 +514,121 @@ def main():
                 bad("defects", f"{fail} 个 FAIL；先 polish 或让用户明确接受")
             else:
                 ok("defects", f"0 FAIL, {df.get('warn', 0)} WARN")
+            provenance = []
+            if plan_path.exists():
+                if df.get("plan_sha256") != sha256_file(plan_path):
+                    provenance.append("plan_sha256")
+            if manifest_path.exists():
+                if df.get("manifest_sha256") != sha256_file(manifest_path):
+                    provenance.append("manifest_sha256")
+            if final_path is not None and final_path.exists():
+                if df.get("final_pdf_sha256") != sha256_file(final_path):
+                    provenance.append("final_pdf_sha256")
+            if provenance:
+                bad("defects.stale",
+                    "defects 与当前输入不同源：" + ", ".join(provenance)
+                    + "；运行 --ensure 重新测量")
+            elif not df.get("generated_at"):
+                bad("defects.stale", "defects 缺少 generated_at，无法证明同源")
+            else:
+                ok("defects.source", "plan/manifest/final PDF 指纹一致")
         except Exception as exc:  # noqa: BLE001
             bad("defects", f"无法解析 {defect_path}: {exc}")
+
+    # ---- complete-figure evidence ---------------------------------------
+    # Accuracy comes first: measure, data-domain, semantic audit and visual
+    # evidence are the gates.  Render logs are diagnostic evidence; missing
+    # commands or a missing log must not fail an otherwise accurate figure.
+    render_log = build / "render.log"
+    render_log_sha = None
+    if not render_log.exists() or render_log.stat().st_size == 0:
+        warn("render_log",
+             "build/render.log 缺失或为空；仅影响日志审计，不阻断准确性门禁")
+    else:
+        render_log_sha = sha256_file(render_log)
+        ok("render_log", f"{render_log.stat().st_size} bytes")
+
+    log_audit_path = build / "log_audit.json"
+    log_audit_data = None
+    if not log_audit_path.exists():
+        warn("log_audit", "build/log_audit.json 缺失；日志审计按不可用处理")
+    else:
+        audit_errors = audit_artifact_errors(
+            log_audit_path, plan_path, render_log=render_log)
+        if audit_errors:
+            warn("log_audit", "；".join(audit_errors))
+        else:
+            try:
+                log_audit_data = load_json(log_audit_path)
+                summary = log_audit_data.get("summary") or {}
+                commands = int(summary.get("commands") or 0)
+                if int(summary.get("errors") or 0):
+                    bad("log_audit", f"{summary.get('errors')} 个 GMT error")
+                elif commands <= 0:
+                    warn("log_audit",
+                         "render.log 没有 GMT_Call_Command；日志审计降级，"
+                         "建议用 run_plot.py 或 closeout.py --run-script 重渲染")
+                else:
+                    ok("log_audit", f"{commands} commands, "
+                       f"{summary.get('warnings', 0)} warnings")
+            except Exception as exc:  # noqa: BLE001
+                warn("log_audit", f"无法解析 {log_audit_path}: {exc}")
+
+    semantic_path = build / "semantic_audit.json"
+    semantic_data = None
+    if not semantic_path.exists():
+        bad("semantic_audit", "build/semantic_audit.json 缺失；投影/CPT/legend/比例尺语义审计未完成")
+    else:
+        audit_errors = audit_artifact_errors(
+            semantic_path, plan_path, render_log=render_log,
+            manifest_path=manifest_path)
+        if audit_errors:
+            bad("semantic_audit", "；".join(audit_errors))
+        else:
+            try:
+                semantic_data = load_json(semantic_path)
+                summary = semantic_data.get("summary") or {}
+                if int(summary.get("fail") or 0):
+                    bad("semantic_audit", f"{summary.get('fail')} 个语义 FAIL")
+                else:
+                    ok("semantic_audit",
+                       f"{summary.get('colorbars', 0)} colourbar, "
+                       f"{summary.get('legends', 0)} legend, "
+                       f"{summary.get('scalebars', 0)} scalebar")
+                for key, label in (
+                        ("projection", "projection"),
+                        ("colorbars", "CPT/colorbar"),
+                        ("legends", "legend"),
+                        ("scalebars", "scalebar")):
+                    block = semantic_data.get(key)
+                    if not isinstance(block, dict):
+                        bad("semantic_audit", f"{label} 证据块缺失")
+                        continue
+            except Exception as exc:  # noqa: BLE001
+                bad("semantic_audit", f"无法解析 {semantic_path}: {exc}")
+
+    if defects_data is not None:
+        log_section = defects_data.get("log_audit")
+        if not isinstance(log_section, dict):
+            warn("defects.log_audit", "defects 没有合并渲染日志审计；仅作日志盲区")
+        else:
+            render_cov = next(
+                (item for item in defects_data.get("coverage") or []
+                 if isinstance(item, dict) and item.get("kind") == "RENDER_LOG"),
+                None)
+            if not render_cov or render_cov.get("status") != "checked":
+                warn("defects.log_audit",
+                     "RENDER_LOG coverage 不是 checked；作为日志盲区记录")
+        sem_section = defects_data.get("semantic_audit")
+        if not isinstance(sem_section, dict) or not sem_section.get("coverage"):
+            bad("defects.semantic_audit",
+                "defects 没有合并语义审计 coverage；重新运行 measure")
+        if render_log_sha is not None and defects_data.get("render_log_sha256") != render_log_sha:
+            warn("defects.render_log", "defects 的 render.log 指纹过期")
+        if log_audit_path.exists() and defects_data.get("log_audit_sha256") != sha256_file(log_audit_path):
+            warn("defects.log_audit", "defects 的 log_audit 指纹过期")
+        if semantic_path.exists() and defects_data.get("semantic_audit_sha256") != sha256_file(semantic_path):
+            bad("defects.semantic_audit", "defects 的 semantic_audit 指纹过期")
 
     # ---- editable script -------------------------------------------------
     script = None
@@ -327,8 +641,7 @@ def main():
                 script = candidate
                 break
     if script is None or not script.exists():
-        bad("script", "找不到 build/plot.py、build/gmt_plot.py 或 "
-                      "build/gmt_plot_hand.py")
+        bad("script", "找不到 build/plot.py（兼容旧脚本名）")
     else:
         text = script.read_text(errors="replace")
         try:
@@ -353,52 +666,6 @@ def main():
                 ok("script.rerun", detail)
             else:
                 bad("script.rerun", detail)
-
-    # ---- visual check ----------------------------------------------------
-    visual = p(args.visual_check)
-    visual_text = ""
-    if not visual.exists():
-        bad("visual_check", f"{visual} 不存在；阶段 4.1 未留证据")
-    else:
-        visual_text = visual.read_text(errors="replace").strip()
-        if len(visual_text) < 20:
-            bad("visual_check", f"{visual} 内容过短")
-        else:
-            ok("visual_check", f"{len(visual_text)} chars")
-
-    # A visual acceptance item is not closed by prose.  Each id must appear on
-    # a line with an explicit PASS/通过 verdict; FAIL/未通过 blocks delivery.
-    visual_ids = []
-    for item in (plan or {}).get("acceptance") or []:
-        if not isinstance(item, dict):
-            continue
-        check = item.get("check")
-        if isinstance(check, dict) and check.get("type") == "visual":
-            visual_ids.append(str(item.get("id", "?")))
-    if not visual_ids:
-        warn("acceptance", "plan.acceptance 没有 visual 项；视觉自检无逐条销号对象")
-    elif not visual_text:
-        # The missing/short visual_check error above already explains it.
-        pass
-    else:
-        lines = visual_text.splitlines()
-        missing, failed = [], []
-        for aid in visual_ids:
-            pattern = re.compile(
-                rf"(?<![A-Za-z0-9_]){re.escape(aid)}(?![A-Za-z0-9_])")
-            hits = [ln for ln in lines if pattern.search(ln)]
-            if any(VISUAL_FAIL.search(ln) for ln in hits):
-                failed.append(aid)
-            elif not any(VISUAL_PASS.search(ln) for ln in hits):
-                missing.append(aid)
-        if failed:
-            bad("acceptance", f"visual acceptance 未通过：{', '.join(failed)}")
-        if missing:
-            bad("acceptance",
-                f"visual acceptance 未在 {visual.name} 逐条销号："
-                f"{', '.join(missing)}（每条 id 一行，带 PASS/通过）")
-        elif not failed:
-            ok("acceptance", f"{len(visual_ids)} 个 visual 项已逐条销号")
 
     # ---- final PDF -------------------------------------------------------
     pdf = final_path
@@ -425,12 +692,119 @@ def main():
 
         canonical = (build / "out.pdf").resolve()
         if pdf.resolve() != canonical:
-            warn("canonical", f"最终文件是 {pdf}，不是 {canonical}；"
-                 "用 --promote 或重命名收口")
+            bad("canonical", f"最终文件是 {pdf}，不是 {canonical}；"
+                "用 --promote 或重命名收口")
+
+    # ---- structured visual evidence -------------------------------------
+    contract = build_contract(plan or {}, defects_data or {})
+    visual_ids = contract["visual_ids"]
+    coverage_required = set(contract["coverage_required"])
+    required_visual = set(contract["required"])
+
+    visual_md = p(args.visual_check)
+    if visual_md.exists():
+        text = visual_md.read_text(errors="replace").strip()
+        if len(text) < 20:
+            warn("visual_check.md", f"{visual_md} 内容过短；仅作人读摘要")
+        else:
+            ok("visual_check.md", f"{len(text)} chars (human narrative)")
+
+    if not required_visual:
+        if visual_json.exists():
+            ok("visual_check.json", "present; no visual acceptance required")
+    elif not visual_json.exists():
+        pending = visual_json.with_name("visual_check.pending.json")
+        hint = ""
+        if pending.exists():
+            hint = f"；已生成 {pending.name}，逐项看图后复制为 {visual_json.name}"
+        bad("visual_check.json",
+            f"{visual_json} 不存在；{len(required_visual)} 个视觉项需要结构化销号"
+            f"{hint}。生成清单：python3 "
+            f".claude/skills/gmt_plot-pipeline/scripts/visual_inspect.py --workdir . "
+            f"--write-visual-scaffold")
+    else:
+        try:
+            vj = load_json(visual_json)
+            items = vj.get("items")
+            if not isinstance(items, list):
+                bad("visual_check.json", "items 必须是数组")
+                items = []
+            if pdf.exists() and vj.get("pdf_sha256") != sha256_file(pdf):
+                bad("visual_check.json",
+                    "pdf_sha256 与当前最终 PDF 不一致；重新看图后更新证据")
+            if not vj.get("pdf_sha256"):
+                bad("visual_check.json", "缺少 pdf_sha256")
+            by_id = {}
+            for item in items:
+                if isinstance(item, dict) and item.get("id"):
+                    by_id.setdefault(str(item["id"]), []).append(item)
+            missing = sorted(required_visual - set(by_id))
+            failed = sorted(aid for aid in required_visual
+                            if any(str(item.get("status", "")).upper() != "PASS"
+                                   for item in by_id.get(aid, [])))
+            no_evidence = sorted(
+                aid for aid in required_visual
+                if any(not str(item.get("evidence") or "").strip()
+                       for item in by_id.get(aid, [])))
+            duplicate = sorted(aid for aid in required_visual
+                               if len(by_id.get(aid, [])) > 1)
+            no_artifact = []
+            for aid in sorted(coverage_required):
+                for item in by_id.get(aid, []):
+                    raw_artifact = item.get("artifact")
+                    if not raw_artifact:
+                        no_artifact.append(aid)
+                        continue
+                    artifact = pathlib.Path(str(raw_artifact))
+                    if not artifact.is_absolute():
+                        artifact = wd / artifact
+                    if not artifact.is_file():
+                        no_artifact.append(aid)
+            no_reviewed = []
+            bad_reviewed = []
+            for aid in sorted(required_visual):
+                for item in by_id.get(aid, []):
+                    reviewed = item.get("reviewed_artifacts")
+                    if (not isinstance(reviewed, list) or not reviewed
+                            or any(not str(value).strip() for value in reviewed)):
+                        no_reviewed.append(aid)
+                        continue
+                    for raw_reviewed in reviewed:
+                        artifact = pathlib.Path(str(raw_reviewed))
+                        if not artifact.is_absolute():
+                            artifact = wd / artifact
+                        if not artifact.is_file():
+                            bad_reviewed.append(f"{aid}:{raw_reviewed}")
+            if missing:
+                bad("visual_check.json", "缺少视觉项：" + ", ".join(missing))
+            if failed:
+                bad("visual_check.json", "视觉项不是 PASS：" + ", ".join(failed))
+            if no_evidence:
+                bad("visual_check.json", "视觉项缺少 evidence：" + ", ".join(no_evidence))
+            if duplicate:
+                bad("visual_check.json", "视觉项重复：" + ", ".join(duplicate))
+            if no_artifact:
+                bad("visual_check.json",
+                    "覆盖盲区视觉项缺少存在的 artifact："
+                    + ", ".join(sorted(set(no_artifact))))
+            if no_reviewed:
+                bad("visual_check.json",
+                    "视觉项缺少 reviewed_artifacts（必须列出实际打开的文件）："
+                    + ", ".join(sorted(set(no_reviewed))))
+            if bad_reviewed:
+                bad("visual_check.json",
+                    "reviewed_artifacts 指向不存在的文件："
+                    + ", ".join(sorted(set(bad_reviewed))))
+            if not (missing or failed or no_evidence or duplicate or no_artifact
+                    or no_reviewed or bad_reviewed):
+                ok("visual_check.json",
+                   f"{len(required_visual)} 个视觉项结构化销号，PDF 指纹一致")
+        except Exception as exc:  # noqa: BLE001
+            bad("visual_check.json", f"无法解析 {visual_json}: {exc}")
 
     # ---- result ----------------------------------------------------------
     result = {"ok": not errors, "errors": errors, "warnings": warnings,
-              "checks": checks}
+              "checks": checks, "ensure": ensure_actions}
     out = p(args.json_out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2))

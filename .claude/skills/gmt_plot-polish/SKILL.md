@@ -1,9 +1,9 @@
 ---
 name: gmt-plot-polish
 description: >
-  GMT 图件修饰技能。根据反馈（measure.py 的 defects.json、用户直接建议、审阅文件）
-  修改 plan.json，重新渲染并测量，直到缺陷消除。可以独立运行。
-  触发场景：图件需要改进、measure 报 FAIL、用户提出修改意见、需要调整色标/标注/排版。
+  GMT 绘图流水线的修饰阶段。根据 defects.json、视觉证据和用户意见修改 plan/模板 CONFIG，
+  重渲染并重测，直到 FAIL 清零或用户接受。通常在 gmt-plot-pipeline 内运行；只有用户明确
+  要求“只修这一版/按这份反馈润色”时才单独使用。
 ---
 
 # GMT 图件修饰技能
@@ -16,10 +16,10 @@ description: >
 主链路是 PyGMT（`render_figure.py`），所以绝大多数修改只是改 json 里的数值，
 不需要动代码。
 
-改数值之前先定位到层：`defects.json` 里模块级条目的 `step` / `diff` 指向
+改数值之前先定位到元素：`defects.json` 里元素级条目的 `step` / `diff` 指向
 `build/steps/NN_<id>.pdf` 和 `build/preview/diff_NN_<id>.png`（相对 `build/`）。
-打开差分图，红色就是该模块这一步画上去的内容；整体演进看
-`build/preview/contact.png`。**不要靠对比多张累计 PDF 猜是哪一层。**
+打开差分图，红色就是该元素这一步画上去的内容；整体版式看
+`build/preview/lowres/final.png`。**不要靠对比多张累计 PDF 猜是哪一层。**
 
 ## 核心特性：独立运行
 
@@ -28,8 +28,10 @@ description: >
 1. **`defects.json`**：`gmt_plot-verify` 产出的几何缺陷，带 check id（G2/G3/G4…）与模块归属
 2. **用户直接建议**：对话中提出的修改意见
 3. **用户建议文件**：如 `review_user.md`，逐条处理
-4. **视觉自检**：`build/visual_check.md`（pipeline 阶段四点一，执行 Agent 自己看图后的
-   通过项/问题/证据/建议）。这是主流程的常规反馈来源，不需要额外模型调用。
+4. **视觉自检**：`build/visual_check.json` 中每项的
+   `status/evidence/reviewed_artifacts/artifact`
+   （pipeline 阶段四点一，执行 Agent 自己看图后的结构化销号），
+   `build/visual_check.md` 只作人读摘要。这是主流程的常规反馈来源，不需要额外模型调用。
 5. **可选独立复核**：`build/review/review_findings.json`（`gmt_plot-compare` 归一化后的模型意见）
    及其可读版 `review_model.md`。先按 `severity` 排队：fail > warn > info；
    `plan_path` 有值就落到该字段，没有就按 `dimension` 找位置。
@@ -146,7 +148,7 @@ cp defects.json defects_v$v.json 2>/dev/null || true
 
 - 读 `defects.json`：FAIL 必改，WARN 视用户取舍
 - 记录用户建议；读用户指定的建议文件
-- 读 `build/visual_check.md`（如果有）：视觉自检发现的问题即使 measure 0 FAIL 也要处理
+- 读 `build/visual_check.json`（如果有）：视觉自检发现的问题即使 measure 0 FAIL 也要处理
 - 有独立复核时读 `build/review/review_findings.json`：fail 优先，warn 视性价比，
   info 只记录；先核对它是否与用户要求冲突
 - 先用 defects 的 `step`/`id` 定位到 plan 的具体字段（measure 已做归因）；
@@ -176,7 +178,8 @@ preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字�
 ### 5. 验证
 
 1. 新 `defects.json` 的 FAIL 数应为 0（或比上一轮少，且剩余项已向用户说明）
-2. 转 PNG 目视：`pdftoppm -png -r 150 -singlefile build/out.pdf build/out`
+2. 先读 `defects.json` 的 `pdf_probe` / `log_audit` / `data_domain`，再看
+   `build/preview/lowres/final.png`；文字可读性只在缺陷指向时看局部裁剪
 3. 对照每条反馈逐项确认
 4. 若用户反馈的是内容/审美而 measure 查不到（配色、投影观感），以用户确认为准
 
@@ -187,7 +190,7 @@ preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字�
 
 ### 反馈来源
 - defects.json: [FAIL N / WARN M]（上一轮）
-- visual_check.md: [通过项 / 问题摘要]（如执行了视觉自检）
+- visual_check.json / .md: [结构化销号 / 问题摘要]（如执行了视觉自检）
 - 独立复核 review_findings.json: [fail N / warn M / info K]（如执行了独立复核）
 - 用户建议: [有/无 - 摘要]
 

@@ -13,7 +13,7 @@
 |---|---|---|
 | 选项是否存在、取值、修饰符 | `-B` 能否写 `+t`；`grdtrack` 有没有 `-N` | `gmt <module> -?` |
 | 两个选项的组合语义 | `-JOa` + `-R...+r`；区域是经纬度还是斜坐标 | 同一份帮助的 `-J` **和** `-R` 两节 |
-| PyGMT 参数名/类型/默认值 | `cmap=` 收 dict 还是文件；`series=` 怎么写 | `pygmt.Figure.<method>.__doc__` |
+| PyGMT 参数名/类型/默认值 | `cmap=` 收 dict 还是文件；`series=` 怎么写 | `scripts/api_doc.py pygmt.Figure.<method>` |
 | 版面、色标、图例、已知坑 | 色标字号被缩放、图例压字 | 技能 `references/` |
 | 官方教程/图库示例 | 完整配方 | 联网时查官网；断网不要依赖 |
 
@@ -38,7 +38,32 @@ grep -n -A15 -- '-R<west>'      build/proto/help_psbasemap.txt
 3. 只信当前版本（GMT 6.7）的输出；不要凭记忆补参数。
 4. 帮助里的 `[Default ...]`、`+modifier` 和大小写差异都要读——它们常是报错来源。
 
-## 2. PyGMT：用 docstring，不靠猜
+## 2. PyGMT：用 `api_doc.py` 读 docstring，不读源码
+
+首选统一入口（离线、不会读 `site-packages` 源码）：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/api_doc.py pygmt.Figure.grdimage
+python3 ${CLAUDE_SKILL_DIR}/scripts/api_doc.py pygmt.Figure.colorbar --section Parameters
+python3 ${CLAUDE_SKILL_DIR}/scripts/api_doc.py pygmt.Figure.grdimage \
+  --max-chars 0 --out build/proto/api_grdimage.txt
+```
+
+它只输出 `signature`、`inspect.getdoc()` 和 PyGMT 版本。先看参数名、类型、默认值，
+再用 `gmt <module> -?` 对照底层选项。不要用 `sed`/`grep` 打开
+`site-packages/pygmt/src/*.py` 作为第一手段；只有 docstring 明确缺失、且已有实际
+报错证据时，才允许按函数名 grep 源码，并在 `help_notes.md` 记录为什么必须读。
+
+常见首查对象（先查方法 docstring，不要反推 renderer 源码）：
+
+| 问题 | 首查命令 |
+|---|---|
+| 地图框、`-R/-J/-B`、比例尺 | `api_doc.py pygmt.Figure.basemap --section Parameters` |
+| 网格着色、CPT/shading/透明度 | `api_doc.py pygmt.Figure.grdimage --section Parameters` |
+| 色标位置、厚度、标签 | `api_doc.py pygmt.Figure.colorbar --section Parameters` |
+| 图例 spec、锚点、行距 | `api_doc.py pygmt.Figure.legend --section Parameters` |
+| 震源机制球参数 | `api_doc.py pygmt.Figure.meca --section Parameters` |
+| 3D 曲面视角/高程 | `api_doc.py pygmt.Figure.grdview --section Parameters` |
 
 ```bash
 python3 - <<'PY'
@@ -48,18 +73,18 @@ print(pygmt.Figure.grdimage.__doc__[:4000])
 PY
 ```
 
-- `help(pygmt.Figure.grdimage)` 也可以，但会进 pager；脚本里用 `__doc__` 切片。
+- `help(pygmt.Figure.grdimage)` 也可以，但会进 pager；脚本里优先用 `api_doc.py`。
 - PyGMT 参数名不一定等于 GMT 选项名（例如 `textfiles=` 走文件输入，
   `cmap=` 可接文件名/CPT/dict）；以 docstring 为准。
-- `render_figure.py --list-support` 是渲染器自己的能力清单；先查它，再决定
-  是否读源码。读源码时按函数名 grep，不要从文件头顺序读。
+- `render_figure.py --list-support` 是渲染器自己的能力清单；先查它和生成的
+  `build/plot.py`，不要先读 `render_figure.py` 源码。只有渲染器行为与 schema
+  冲突时才按函数名 grep，并记录证据。
 
 ## 3. 本地安装文档：先确认存在
 
 ```bash
 gmt --show-sharedir
-gmt --show-datadir
-find "$(gmt --show-sharedir)" -maxdepth 3 -iname '*psbasemap*'
+rg --files "$(gmt --show-sharedir)" | rg -i 'psbasemap' | head
 man -w gmt-psbasemap || echo 'no module man page'
 ```
 

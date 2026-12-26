@@ -9,7 +9,6 @@ Writes:
     preview/diff_NN_<id>.png    previous step faded grey, ink added by this
                                 step in red, ink removed in blue
     preview/contact.png         every step tiled, labelled NN id (kind)
-    preview/lowres/contact.png  the same sheet at --dpi-low (default 30)
     preview/lowres/final.png    final figure at --dpi-low
     preview/index.json          step file -> png/diff map (measure.py reads it)
 
@@ -24,6 +23,8 @@ This reads the PDFs only; it never calls GMT.
 
 The point is the adjustment loop: defects.json points at diff_NN_<id>.png, and
 one look shows exactly what that module added, instead of comparing N PDFs.
+Compact renders keep only a few measurement checkpoints, so the contact sheet
+is a short index rather than a frame-by-frame animation.
 """
 import argparse
 import json
@@ -34,7 +35,6 @@ import pymupdf
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 THUMB_W = 480          # contact sheet tile width, px
-LOW_THUMB_W = 240      # same sheet on the low-resolution self-check pass
 GAP = 18               # contact sheet gap, px
 LABEL_H = 24           # label strip above each tile, px
 INK_DELTA = 16         # grey-level change that counts as new/removed ink
@@ -105,7 +105,7 @@ def main():
                     help="default: <manifest dir>/preview")
     ap.add_argument("--dpi", type=int, default=110)
     ap.add_argument("--dpi-low", type=int, default=30,
-                    help="resolution of the low-res self-check sheet; 0 disables")
+                    help="resolution of lowres/final.png; 0 disables")
     ap.add_argument("--cols", type=int, default=3)
     args = ap.parse_args()
 
@@ -118,6 +118,9 @@ def main():
 
     outdir = pathlib.Path(args.outdir) if args.outdir else build / "preview"
     outdir.mkdir(parents=True, exist_ok=True)
+    for pattern in ("step_*.png", "diff_*.png"):
+        for stale in outdir.glob(pattern):
+            stale.unlink()
 
     entries, tiles = [], []
     prev = None
@@ -159,20 +162,14 @@ def main():
     index = {"contact": "contact.png", "steps": entries}
     if args.dpi_low > 0:
         # First-look self-check only: layout, colour and clipping are visible;
-        # text is not.  Rendering at 30 dpi keeps the image small enough to
-        # read in one view instead of paging through full-size snapshots.
+        # text is not.  The high-resolution contact sheet above is reused
+        # instead of rendering every checkpoint a second time.
         lowdir = outdir / "lowres"
         lowdir.mkdir(parents=True, exist_ok=True)
-        low_tiles, final_low = [], None
-        for pos, step in enumerate(steps, 1):
-            index_no = step.get("index", pos)
-            sid = step.get("id", f"step{index_no}")
-            kind = step.get("kind", "?")
-            im = render_page(build / "steps" / step["file"], args.dpi_low)
-            low_tiles.append((f"{index_no:02d} {sid} ({kind})", im))
-            final_low = im
+        (lowdir / "contact.png").unlink(missing_ok=True)
         # The deliverable may be cropped differently from the last snapshot
         # (auto-page 3D crops to ink), so preview the actual final PDF.
+        final_low = None
         final_pdf = manifest.get("final")
         if final_pdf:
             fp = pathlib.Path(final_pdf)
@@ -180,17 +177,15 @@ def main():
                 fp = build.parent / fp
             if fp.exists():
                 final_low = render_page(fp, args.dpi_low)
-        low_contact = contact_sheet(low_tiles, max(1, args.cols), LOW_THUMB_W)
-        low_contact.save(lowdir / "contact.png")
         if final_low is not None:
             final_low.save(lowdir / "final.png")
         index["lowres"] = {
             "dpi": args.dpi_low,
-            "contact": "lowres/contact.png",
             "final": "lowres/final.png" if final_low is not None else None,
             "use": "整体版式/配色/遮挡/出界；文字与线型细节看 step/diff 或 60-80dpi 裁剪",
         }
-        print(f"lowres: {args.dpi_low} dpi -> {lowdir / 'contact.png'}")
+        if final_low is not None:
+            print(f"lowres: {args.dpi_low} dpi -> {lowdir / 'final.png'}")
 
     (outdir / "index.json").write_text(json.dumps(
         index, ensure_ascii=False, indent=2))

@@ -21,13 +21,11 @@ plan 里写 `"projection": "Oa190/25.5/292/16c"`（或 `map.oblique: true`）后
    native 模式不需要 `oblique_graticule()`，也不要手写 `grat_*.txt` 或给
    坐标取负。
 
-只有在原生框无法匹配 `map.frame_cm` 时才回退到重采样路径：
-
-- 显式写 `"map.oblique_mode": "resample"`，或
-- 渲染器在 ±10° 内找不到合适方位角时自动回退，并在 stderr 打 WARN。
-
-重采样路径（§2B）会严格裁到 `map.region`，四角是空白三角区；它只作为
-兜底，不是默认交付形态。
+只有在原生框无法匹配 `map.frame_cm` 时才回退到重采样路径（§2B 会严格
+裁到 `map.region`，四角是空白三角区）：渲染器在 ±10° 内找不到合适方位角
+时自动回退，并在 stderr 打 WARN。**显式写 `"map.oblique_mode": "resample"`
+不能覆盖这一点**：native 能匹配时仍走 native，显式值被忽略并打 WARN；
+不要为了“裁掉四角区域外数据”去写它，那不是正确交付形态。
 
 注意：
 - native 模式支持 `grdimage`、`coast`、`plot`、`text`、`frame`；重采样兜底
@@ -101,17 +99,19 @@ fig.coast(shorelines="0.4p,black")   # 同样用这个 region/projection
 - 图框是矩形，GMT 自己处理旋转和四边注记；`WSne` 只注记左/下。
 - 网格比名义经纬度框大时，四角会显示区域外数据——这是斜轴矩形框的正常
   结果，参考图 ex02 即如此，不要当缺陷。
-- 结构化渲染器默认走这条路；`map.oblique_mode: "resample"` 才强制 B。
+- 结构化渲染器默认走这条路；显式 `map.oblique_mode: "resample"` 不能强制 B
+  （native 能匹配时会被忽略）。
 
 ### B. 重采样成 XY 矩形（兜底）
 
-只有原生框无法匹配 `map.frame_cm`（或明确要求四角留白）时才用。做法：把
+只有原生框无法匹配 `map.frame_cm` 时才用；不要为了“四角留白”选它（用户
+确实要求严格裁切时走手写/模板路线）。做法：把
 区域边界投到平面得到 `X0/X1/Y0/Y1`，在该矩形上建规则网格、反算经纬度、
 用 `grdtrack` 采样原栅格，写 `xyz2grd`，再用 `-JX<宽>c/<高>c` 绘制。
 
 代价是只采样 `map.region` 内的点，矩形框四角会变成 NaN/白色。渲染器的
 `oblique_grid()` 已实现这条链路（含 `grdtrack -N` 保持行对齐、`OBLIQUE_FLIP`
-修正 Oa 轴向），只在 `map.oblique_mode: "resample"` 或自动回退时生成。
+修正 Oa 轴向），只在原生框无法匹配、渲染器自动回退时生成。
 
 正/反变换公式（与 GMT `-JOa` 等价）：
 

@@ -1,0 +1,318 @@
+{
+  "version": 1,
+  "patterns": [
+    {
+      "id": "single_map",
+      "label": "Single map or thematic point/line map",
+      "default_mode": "structured",
+      "aliases": ["single", "map", "thematic_map"],
+      "pitfalls": [
+        "table 图层的 data 路径必须是本地存在的文件；远程数据用 @ 前缀并在 plan.md 注明来源。",
+        "单图例/比例尺默认放在框内，anchor=TR/BL 时 offset_cm 用负值。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/single_map.json"],
+      "references": [
+        "gmt_plot-plan/references/projection-guide.md",
+        "gmt_plot-plan/references/cpt-guide.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "focal_mecha",
+      "label": "Focal-mechanism beachballs on a map",
+      "default_mode": "structured",
+      "aliases": ["meca", "beachball", "focal_mechanism", "seismology"],
+      "pitfalls": [
+        "meca 的 event/spec 必须含经纬度；坐标不在 map.region 内时数据域门会报 G8。",
+        "beachball 尺寸用 scale（如 1c），不要拿 size_cm 当震源球尺寸。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/single_map.json"],
+      "references": [
+        "gmt_plot-plot/references/pygmt-gotchas.md",
+        "gmt_plot-plan/references/layout-guide.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "map_relief",
+      "label": "Regional relief, illumination, coast mask",
+      "default_mode": "structured",
+      "aliases": ["relief", "topography", "regional_relief"],
+      "pitfalls": [
+        "grdimage 的 cmap 与 colorbar.cpt 必须同源同 range，否则色标与颜色映射不一致。",
+        "网格只覆盖部分 region 时会出大片空白；先跑 preflight --domain 看 overlap/NaN。"
+      ],
+      "examples": [
+        "gmt_plot-plan/references/plan-examples/regional_relief.json",
+        "gmt_plot-plan/references/plan-examples/scs_relief.json"
+      ],
+      "references": [
+        "gmt_plot-plan/references/cpt-guide.md",
+        "gmt_plot-plot/references/pygmt-gotchas.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "global_map",
+      "label": "Global map, curved frame, global projections",
+      "default_mode": "structured",
+      "aliases": ["global", "world_map"],
+      "pitfalls": [
+        "全球投影的 frame_cm 不能按经纬度比例硬算；用 projection 宽度和已验证范例。",
+        "跨 180° 经线的数据/区域要显式检查，避免点落在地图另一端。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/global_seismicity.json"],
+      "references": [
+        "gmt_plot-plan/references/projection-guide.md",
+        "gmt_plot-plan/references/layout-guide.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "polar_map",
+      "label": "Polar, hemispheric, or azimuthal map",
+      "default_mode": "structured",
+      "aliases": ["polar", "hemisphere", "azimuthal"],
+      "examples": ["gmt_plot-plan/references/plan-examples/single_map.json"],
+      "references": ["gmt_plot-plan/references/projection-guide.md"],
+      "templates": []
+    },
+    {
+      "id": "vertical_colorbar",
+      "label": "Vertical colorbar outside the frame",
+      "default_mode": "structured",
+      "aliases": ["left_colorbar", "vertical_bar"],
+      "pitfalls": [
+        "竖色标放框外时 anchor=ML/MR，offset_cm 的水平分量用正值。",
+        "竖色标 size_cm=[厚度, 长度]；长边应匹配图框高度而不是页面高度。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/left_colorbar.json"],
+      "references": [
+        "gmt_plot-plan/references/layout-guide.md",
+        "gmt_plot-plan/references/cpt-guide.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "horizontal_colorbar",
+      "label": "Horizontal colorbar below the frame",
+      "default_mode": "structured",
+      "aliases": ["horizontal_bar", "bottom_colorbar"],
+      "pitfalls": [
+        "横色标放框下时 anchor=BC，offset_cm 的 y 分量要减去自身高度和标签高度。",
+        "横色标 size_cm=[长度, 厚度]，不要沿用竖色标的顺序。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/horizontal_colorbar.json"],
+      "references": [
+        "gmt_plot-plan/references/layout-guide.md",
+        "gmt_plot-plan/references/cpt-guide.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "profile_single",
+      "label": "Single XY/profile panel",
+      "default_mode": "structured",
+      "aliases": ["profile", "xy_single", "section"],
+      "examples": ["gmt_plot-plan/references/plan-examples/profile_section.json"],
+      "references": ["gmt_plot-plan/references/xy-axes-guide.md"],
+      "templates": []
+    },
+    {
+      "id": "histogram",
+      "label": "Histogram, distribution, or binned statistics",
+      "default_mode": "structured",
+      "aliases": ["distribution", "bins", "binned_stats", "bar_chart"],
+      "examples": ["gmt_plot-plan/references/plan-examples/profile_section.json"],
+      "references": [
+        "gmt_plot-plan/references/xy-axes-guide.md",
+        "gmt_plot-plan/references/layout-guide.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "panels_1x2",
+      "label": "Structured 1x2 or 2x1 double-panel figure",
+      "default_mode": "structured",
+      "aliases": ["double_panel", "two_panel", "1x2", "2x1"],
+      "pitfalls": [
+        "layout.panels 的 rows/cols 与 subplot 图层必须一致；顺序是 row-major。",
+        "共享色标写 shared=true；单面板色标写 panel=N，否则会被量到另一个面板。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/panels_1x2.json"],
+      "references": ["gmt_plot-plan/references/layout-guide.md"],
+      "templates": []
+    },
+    {
+      "id": "panels_grid",
+      "label": "Regular 2x2 or other grid of panels",
+      "default_mode": "structured",
+      "aliases": ["multi_panel", "grid_panels", "2x2"],
+      "pitfalls": [
+        "空白格要用 layout.blank_cells 声明，元素不能落在空白格上。",
+        "共享标题/色标按整张 panel grid 定位，不要按第一个 panel 的 frame_cm 写 offset。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/subplot_title.json"],
+      "references": ["gmt_plot-plan/references/layout-guide.md"],
+      "templates": []
+    },
+    {
+      "id": "panels_template",
+      "label": "Irregular panels with heterogeneous content",
+      "default_mode": "template",
+      "aliases": ["irregular_panels", "template_panels"],
+      "examples": [],
+      "references": ["gmt_plot-plan/references/layout-guide.md"],
+      "templates": ["gmt_plot-plot/references/templates/template_panels.py"]
+    },
+    {
+      "id": "inset_map",
+      "label": "Main map with locator inset",
+      "default_mode": "structured",
+      "aliases": ["inset", "locator", "map_inside_map"],
+      "pitfalls": [
+        "inset 的 region/projection 是独立契约；不要把主图 region 直接复用。",
+        "inset 面积建议为图框 8–15%，anchor/offset 放在框内空区并避开色标。"
+      ],
+      "examples": ["gmt_plot-plan/references/plan-examples/inset_map.json"],
+      "references": [
+        "gmt_plot-plan/references/layout-guide.md",
+        "gmt_plot-plan/references/projection-guide.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "map_profiles",
+      "label": "Map with swath profiles or stacked transect panels",
+      "default_mode": "template",
+      "aliases": ["stacked_profiles", "map_section", "transects", "swath_profiles"],
+      "examples": [],
+      "references": [
+        "gmt_plot-plan/references/layout-guide.md",
+        "gmt_plot-plot/references/templates/README.md"
+      ],
+      "templates": ["gmt_plot-plot/references/templates/template_panels.py"]
+    },
+    {
+      "id": "map_stats",
+      "label": "Map with a data-derived statistics side panel",
+      "default_mode": "template",
+      "aliases": ["stats_panel", "map_sidebar", "magnitude_stats"],
+      "examples": [],
+      "references": [
+        "gmt_plot-plan/references/layout-guide.md",
+        "gmt_plot-plot/references/templates/README.md"
+      ],
+      "templates": ["gmt_plot-plot/references/templates/template_panels.py"]
+    },
+    {
+      "id": "velocity_field",
+      "label": "GPS/GNSS velocity arrows with confidence ellipses",
+      "default_mode": "structured",
+      "aliases": ["gps", "gnss", "velocity", "vectors", "confidence_ellipse"],
+      "examples": ["gmt_plot-plan/references/plan-examples/single_map.json"],
+      "references": [
+        "gmt_plot-plot/references/pygmt-gotchas.md",
+        "gmt_plot-plot/references/templates/README.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "xy_panels",
+      "label": "Multi-panel XY plot, spectra, error bars, confidence bands",
+      "default_mode": "template",
+      "aliases": ["spectral", "spectrum", "coherence", "line_panels"],
+      "examples": [],
+      "references": ["gmt_plot-plan/references/xy-axes-guide.md"],
+      "templates": ["gmt_plot-plot/references/templates/template_xy_panels.py"]
+    },
+    {
+      "id": "drape_surface",
+      "label": "3D draped surface with image or grid colours",
+      "default_mode": "template",
+      "aliases": ["drape", "drape_grid", "draped_terrain", "image_drape"],
+      "examples": [],
+      "references": [
+        "gmt_plot-plot/references/templates/README.md",
+        "gmt_plot-plan/references/projection-guide.md",
+        "gmt_plot-plot/references/pygmt-gotchas.md"
+      ],
+      "templates": ["gmt_plot-plot/references/templates/template_3d_surface.py"]
+    },
+    {
+      "id": "3d_surface",
+      "label": "3D surface or perspective view",
+      "default_mode": "structured",
+      "aliases": ["grdview", "surface3d", "perspective_surface"],
+      "examples": [],
+      "references": [
+        "gmt_plot-plot/references/templates/README.md",
+        "gmt_plot-plan/references/projection-guide.md"
+      ],
+      "templates": ["gmt_plot-plot/references/templates/template_3d_surface.py"]
+    },
+    {
+      "id": "3d_bars",
+      "label": "3D bar or column field",
+      "default_mode": "structured",
+      "aliases": ["bars3d", "plot3d", "columns3d"],
+      "examples": [],
+      "references": ["gmt_plot-plot/references/templates/README.md"],
+      "templates": ["gmt_plot-plot/references/templates/template_3d_bars.py"]
+    },
+    {
+      "id": "clipped_image",
+      "label": "Raster clipping, land clipping, or image mask",
+      "default_mode": "template",
+      "aliases": ["clip", "mask", "clipped"],
+      "examples": [],
+      "references": ["gmt_plot-plot/references/templates/README.md"],
+      "templates": ["gmt_plot-plot/references/templates/template_clipped_image.py"]
+    },
+    {
+      "id": "gridding_mask",
+      "label": "Gridding comparisons with coastline masks and clipping",
+      "default_mode": "template",
+      "aliases": ["gridding", "mask_compare", "nearneighbor", "surface_mask"],
+      "examples": [],
+      "references": [
+        "gmt_plot-plot/references/templates/README.md",
+        "gmt_plot-plot/references/pygmt-gotchas.md"
+      ],
+      "templates": ["gmt_plot-plot/references/templates/template_clipped_image.py"]
+    },
+    {
+      "id": "patterns",
+      "label": "Pattern fills, lithology textures, and hatch polygons",
+      "default_mode": "template",
+      "aliases": ["hatch", "lithology", "texture"],
+      "examples": [],
+      "references": [
+        "gmt_plot-plot/references/templates/README.md",
+        "gmt_plot-plot/references/categorical-ogr-gmt.md"
+      ],
+      "templates": ["gmt_plot-plot/references/templates/template_patterns.py"]
+    },
+    {
+      "id": "oblique_map",
+      "label": "Oblique Mercator or rotated structural belt",
+      "default_mode": "structured",
+      "aliases": ["oblique", "oa", "rotated_map"],
+      "examples": [],
+      "references": [
+        "gmt_plot-plan/references/projection-guide.md",
+        "gmt_plot-plot/references/oblique-mercator.md"
+      ],
+      "templates": []
+    },
+    {
+      "id": "categorical_ogr",
+      "label": "Categorical OGR/GMT polygons and native GMT patterns",
+      "default_mode": "structured",
+      "aliases": ["ogr", "categorical", "geology"],
+      "examples": [],
+      "references": ["gmt_plot-plot/references/categorical-ogr-gmt.md"],
+      "templates": []
+    }
+  ]
+}

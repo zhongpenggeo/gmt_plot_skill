@@ -1,0 +1,16 @@
+name: gmt
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - gmt>=6.5
+  - pygmt
+  - pymupdf
+  - ghostscript
+  - poppler
+  - pillow
+  - python-dotenv
+  - requests
+  - pip
+  - pip:
+      - anthropic

@@ -1,4 +1,9 @@
 {
+  "route": {
+    "pattern": "map_relief",
+    "reference": "gmt_plot-plan/references/plan-examples/scs_relief.json",
+    "fallbacks": []
+  },
   "figure": {
     "width_cm": 17.5,
     "media": "auto",
@@ -88,6 +93,5 @@
       "length_km": 500
     }
   ],
-  "_demo": "完整示例：带标题的 frame（+t 必须并入轴项）、海岸线/国界/陆地掩膜、框外竖色标 + 框内比例尺。示例里 grid 写 @earth_relief_05m，实际按 region grdcut 裁剪后传入。",
-  "_source": "test/scs_relief/plan.json"
+  "_demo": "完整示例：带标题的 frame（+t 必须并入轴项）、海岸线/国界/陆地掩膜、框外竖色标 + 框内比例尺。示例里 grid 写 @earth_relief_05m，实际按 region grdcut 裁剪后传入。"
 }

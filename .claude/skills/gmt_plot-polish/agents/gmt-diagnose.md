@@ -116,5 +116,5 @@ query-docs --libraryId "/GenericMappingTools/gmt" --query "<模块> <选项> usa
 - 只处理一条反馈
 - 必须查文档，不凭记忆猜参数
 - 本流水线是 PyGMT 0.19 + GMT 6.7；GMT ≥6.5 的色标 `-H`、`+m` 行为已有实测记录
-  （见 `gmt_plot-plot/SKILL.md`），不要照搬网上更老版本的写法
+  （见 `../../gmt_plot-plot/SKILL.md`），不要照搬网上更老版本的写法
 - 修正不能用 plan 字段表达时，明确说"需要扩展渲染器"，并指出扩展后要补的 measure 检查

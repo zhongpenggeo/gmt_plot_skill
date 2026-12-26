@@ -75,8 +75,9 @@ UTM（`U`）只在 84°N–80°S 内有定义；圆锥投影（`B/L/D`）的两�
   使原生框高匹配 `frame_cm`。生成脚本中可能出现 1–3° 的方位角修正；
 - 四角显示 20–30°N 之外的数据是正常的：矩形框的角本来就落在名义经纬度框
   外，真实网格通常覆盖得到；不要把角裁白；
-- 只有原生框匹配不了尺寸时才写 `map.oblique_mode: "resample"` 强制重采样
-  兜底；该路径四角为空白三角区，`map.graticule` 只在这条路径生效；
+- 只有原生框匹配不了尺寸时才回退到重采样兜底（自动发生）；**不要显式写
+  `map.oblique_mode: "resample"` 去裁白四角**——native 能匹配时该值会被忽略，
+  重采样只用于 native 失败的情况，`map.graticule` 也只在那时生效；
 - 不要手写 `plot.py` 取负坐标或 `grat_*.txt` 修方向：native 由 GMT 保证
   **东在右、北在上**，重采样由 `OBLIQUE_FLIP` 处理；
 - 斜轴/极射还必须声明 `northarrow.on = true`（R7 FAIL），且 plan 至少要有
@@ -86,7 +87,7 @@ UTM（`U`）只在 84°N–80°S 内有定义；圆锥投影（`B/L/D`）的两�
   `-R160/220/20/30+r` 会报 `South is outside -90 to +90 degree range`；
 - 南半球/跨赤道优先用大写 `OA`（小写 `Oa` 强制北半球极点）；
 - 代码配方、`-R`/`+r` 语义与最小验证命令见
-  `../gmt_plot-plot/references/oblique-mercator.md` §1.1；
+  `../../gmt_plot-plot/references/oblique-mercator.md` §1.1；
   参数查不到时按 `../../gmt_plot-pipeline/references/help-lookup.md` 查
   `gmt psbasemap -?` 的 `-J` 与 `-R` 两节。
 

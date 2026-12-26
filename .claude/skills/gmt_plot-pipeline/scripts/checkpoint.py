@@ -60,7 +60,7 @@ def main():
     manifest = wd / "build" / "manifest.json"
     pdf = _first([wd / "build" / "out.pdf", wd / "out.pdf"])
     defects = _first([wd / "defects.json", wd / "build" / "defects.json"])
-    visual = wd / "build" / "visual_check.md"
+    visual = wd / "build" / "visual_check.json"
     finalize = wd / "build" / "finalize.json"
     script = _first([wd / "build" / "plot.py",
                      wd / "build" / "gmt_plot.py",
@@ -97,7 +97,7 @@ def main():
         def_ok = defects is not None and _gate(defects) == 0
         checks.append(("defects.json fail=0", def_ok,
                        str(defects) if defects else "缺失"))
-        checks.append(("build/visual_check.md", visual.exists()
+        checks.append(("build/visual_check.json", visual.exists()
                        and bool(visual.read_text().strip()),
                        str(visual) if visual.exists() else "缺失"))
     if args.stage == "delivery":
@@ -126,8 +126,8 @@ def main():
         nxt = {
             "plan": "先写 plan.json，再跑 preflight.py",
             "render": "先跑 render_figure.py 或 build/plot.py，产出 build/out.pdf",
-            "verify": "跑 measure.py 到 0 FAIL，并写 build/visual_check.md",
-            "delivery": "跑 finalize.py --rerun，直到 build/finalize.json ok=true",
+            "verify": "跑 measure.py 到 0 FAIL，并写 build/visual_check.json",
+            "delivery": "跑 finalize.py --ensure --rerun，直到 build/finalize.json ok=true",
         }[args.stage]
         print(f"  next: {nxt}")
         return 1

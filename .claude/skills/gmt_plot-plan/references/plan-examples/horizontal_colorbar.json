@@ -1,4 +1,9 @@
 {
+  "route": {
+    "pattern": "horizontal_colorbar",
+    "reference": "gmt_plot-plan/references/plan-examples/horizontal_colorbar.json",
+    "fallbacks": []
+  },
   "figure": {
     "width_cm": 17.5,
     "media": "auto",
@@ -94,6 +99,5 @@
       "length_km": 500
     }
   ],
-  "_demo": "横置色标放图框下方：size_cm 宽>高触发 +h，偏移 y 为负；标注默认在上方（压图），渲染器自动 +mal。",
-  "_source": "test/horizontal_colorbar/plan.json"
+  "_demo": "横置色标放图框下方：size_cm 宽>高触发 +h，偏移 y 为负；标注默认在上方（压图），渲染器自动 +mal。"
 }

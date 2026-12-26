@@ -1,4 +1,9 @@
 {
+  "route": {
+    "pattern": "vertical_colorbar",
+    "reference": "gmt_plot-plan/references/plan-examples/left_colorbar.json",
+    "fallbacks": []
+  },
   "figure": {
     "width_cm": 17.5,
     "media": "auto",
@@ -72,6 +77,5 @@
       "fancy": 1
     }
   ],
-  "_demo": "竖置色标放图框左侧：标注默认在尺右侧（压图），靠 +mal 翻到左侧；offset x 为负且要减去厚度。",
-  "_source": "test/left_colorbar/plan.json"
+  "_demo": "竖置色标放图框左侧：标注默认在尺右侧（压图），靠 +mal 翻到左侧；offset x 为负且要减去厚度。"
 }

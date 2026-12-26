@@ -20,8 +20,9 @@ description: >
 ## 先判断：是否需要独立复核
 
 **正常流程不需要。** 执行 Agent 本身就有多模态能力，pipeline 的阶段四点一
-要求它自己把 `build/out.png` 看一遍并写 `build/visual_check.md`。这已经覆盖了
-“模型看图”的需求；再启动一个同模型、同上下文的复核 Agent 只会重复劳动。
+要求它按 `build/inspect/summary.md` 的优先队列看图，并写结构化
+`build/visual_check.json`（含 `reviewed_artifacts`）。`visual_check.md` 只是摘要。
+这已经覆盖了“模型看图”的需求；再启动一个同模型、同上下文的复核 Agent 只会重复劳动。
 
 只有以下情况才值得跑本技能：
 
@@ -31,7 +32,7 @@ description: >
 - 对执行 Agent 的自检结论不放心，需要 fresh context 反证。
 
 默认关闭：多一次模型调用就多一份成本和延迟。**不要**在每轮 polish 后自动跑，
-也不要用它替代 `build/visual_check.md`。
+也不要用它替代 `build/visual_check.json`。
 
 ## 主路径：多模态 Agent（推荐，无需 API Key）
 
@@ -116,7 +117,8 @@ VISION_API_KEY=...                    # 或对应厂商的 ANTHROPIC_API_KEY / O
 VISION_API_BASE=...                   # 可选：代理/网关
 ```
 
-依赖：`pip install requests anthropic python-dotenv`（只有这条路径需要）。
+依赖：仓库根目录 `environment.yml` 已包含 `requests`、`anthropic`、`python-dotenv`；
+只有外部 API 路径需要它们，导入保持延迟，不会阻断核心绘图流程。
 它输出 Markdown 审阅报告；JSON 契约以 Agent 路径为准。API 路径的结论同样要人工
 转成 plan 修改，不能直接当 defects.json 用。
 

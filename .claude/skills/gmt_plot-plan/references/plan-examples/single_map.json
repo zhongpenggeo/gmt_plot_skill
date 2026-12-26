@@ -1,0 +1,46 @@
+{
+  "route": {
+    "pattern": "single_map",
+    "reference": "gmt_plot-plan/references/plan-examples/single_map.json",
+    "fallbacks": []
+  },
+  "_demo": "最小单图基线：Mercator 主图框、海岸线和页面级标题，没有数据图层。先从这里改 region/projection/layers。",
+  "figure": {
+    "width_cm": 17.5,
+    "media": "auto",
+    "dpi": 300,
+    "base_font_pt": 8,
+    "title": "Regional map",
+    "subtitle": "coastline-only single-map baseline",
+    "title_gap_cm": 0.35
+  },
+  "map": {
+    "region": [
+      105,
+      125,
+      3,
+      25
+    ],
+    "projection": "M15c",
+    "frame_cm": [
+      15.0,
+      17.02
+    ],
+    "span_km": 2224,
+    "color_layers": 0,
+    "frame": [
+      "af",
+      "WSne"
+    ]
+  },
+  "layers": [
+    {
+      "id": "coast",
+      "type": "coast",
+      "shorelines": "0.5p,black",
+      "water": "lightblue",
+      "land": "gray"
+    }
+  ],
+  "elements": []
+}

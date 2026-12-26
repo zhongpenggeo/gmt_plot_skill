@@ -24,11 +24,18 @@ from pygmt.params import Position
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 # 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
-ROOT = OUT.parent
+if OUT.name == "build":
+    ROOT = OUT.parent
+elif OUT.name == "proto" and OUT.parent.name == "build":
+    ROOT = OUT.parent.parent
+else:
+    ROOT = OUT
 os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
+for _stale in STEPS.glob("*.pdf"):
+    _stale.unlink()
+PLAN = ROOT / "plan.json"                   # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
 # 这些值与 plan.json 必须一致：脚本本身不读 plan。
@@ -128,8 +135,9 @@ def snap(idx, sid, kind):
 
 def page_text(x, y, text, **kw):
     """Text in absolute page cm, independent of the current panel projection."""
+    kw.setdefault("no_clip", True)
     fig.text(x=x, y=y, text=text, region=[0, PAGE_W, 0, PAGE_H],
-             projection=f"X{PAGE_W:g}c/{PAGE_H:g}c", no_clip=True, **kw)
+             projection=f"X{PAGE_W:g}c/{PAGE_H:g}c", **kw)
 
 
 def projection(log_x, log_y):
@@ -192,15 +200,12 @@ def legend_spec():
 if TITLE:
     page_text(PAGE_W / 2, PAGE_H - 0.55, TITLE,
               font=f"{TITLE_PT}p,Helvetica-Bold,black", justify="CT")
-    snap(len(manifest) + 1, "title", "text")
 if XLABEL:
     page_text(PAGE_W / 2, MARGIN / 2, XLABEL,
               font=f"{LABEL_PT}p,Helvetica,black", justify="CT")
 if YLABEL:
     page_text(MARGIN / 2, MARGIN + (ROWS * SUB_H + (ROWS - 1) * gy) / 2, YLABEL,
               font=f"{LABEL_PT}p,Helvetica,black", justify="CB", angle=90)
-if XLABEL or YLABEL:
-    snap(len(manifest) + 1, "axis_labels", "text")
 
 # ---------------------------------------------------------------- panels
 # Bottom row first; relative shifts only. W/S capitals only on outer edges.
@@ -247,7 +252,8 @@ for n, (r, c) in enumerate(order):
     else:
         frame = ["af" + ("g" if GRID else ""), axes]
     fig.basemap(**base, frame=frame)
-    snap(len(manifest) + 1, f"panel_{idx + 1}", "panel")
+
+snap(len(manifest) + 1, "layout", "frame")
 
 # ---------------------------------------------------------------- legend
 if LEGEND and legend_spec():
@@ -265,6 +271,7 @@ fig.savefig(OUT / "out.pdf", crop=False)
     "plan": str(PLAN.resolve()),
     "final": str(OUT / "out.pdf"),
     "page_cm": [PAGE_W, PAGE_H],
+    "steps_mode": "compact",
     "steps": manifest,
 }, ensure_ascii=False, indent=2))
 print("rendered", len(manifest), "steps ->", OUT / "out.pdf")

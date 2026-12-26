@@ -27,11 +27,18 @@ from pygmt.params import Position
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 # 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
-ROOT = OUT.parent
+if OUT.name == "build":
+    ROOT = OUT.parent
+elif OUT.name == "proto" and OUT.parent.name == "build":
+    ROOT = OUT.parent.parent
+else:
+    ROOT = OUT
 os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
+for _stale in STEPS.glob("*.pdf"):
+    _stale.unlink()
+PLAN = ROOT / "plan.json"                   # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
 # 这些值与 plan.json 必须一致：脚本本身不读 plan。
@@ -87,8 +94,9 @@ def snap(idx, sid, kind):
 
 
 def page_text(x, y, text, **kw):
+    kw.setdefault("no_clip", True)
     fig.text(x=x, y=y, text=text, region=[0, PAGE_W, 0, PAGE_H],
-             projection=f"X{PAGE_W:g}c/{PAGE_H:g}c", no_clip=True, **kw)
+             projection=f"X{PAGE_W:g}c/{PAGE_H:g}c", **kw)
 
 
 def run_gmt(*args):
@@ -138,13 +146,11 @@ def make_mask():
 # ---------------------------------------------------------------- page title
 if TITLE:
     page_text(PAGE_W / 2, PAGE_H - 0.55, TITLE, justify="CT")
-    snap(len(manifest) + 1, "title", "text")
 
 # ---------------------------------------------------------------- map
 fig.shift_origin(xshift=f"{MARGIN:g}c", yshift=f"{MARGIN:g}c")
 base = dict(region=REGION, projection=PROJECTION)
 fig.basemap(frame=BASEMAP_FRAME, **base)
-snap(len(manifest) + 1, "frame", "frame")
 
 if GRID:
     clip_mask = make_mask() if (LAND_ONLY or CLIP_POLY) else None
@@ -152,7 +158,6 @@ if GRID:
     if clip_mask:
         shown = masked_grid(GRID, clip_mask, OUT / "clip_masked.nc")
     fig.grdimage(grid=shown, cmap=CMAP, shading=GRID_SHADE, **base)
-    snap(len(manifest) + 1, "raster", "data")
 
     if OVERLAY_GRID:
         overlay = OVERLAY_GRID
@@ -165,11 +170,9 @@ if GRID:
                                   OUT / "clip_overlay.nc")
         fig.grdimage(grid=overlay, cmap=OVERLAY_CMAP,
                      transparency=OVERLAY_TRANSPARENCY, **base)
-        snap(len(manifest) + 1, "overlay", "data")
 
 if COAST:
     fig.coast(**base, **COAST)
-    snap(len(manifest) + 1, "coast", "data")
 
 # Draw the frame again so the image never covers the border/annotations.
 fig.basemap(frame=BASEMAP_FRAME, **base)
@@ -204,13 +207,13 @@ if NOTE:
              justify="BL", font=f"{NOTE_PT}p,Helvetica,black",
              fill="white", pen="0.6p,black",
              clearance="0.18c/0.12c", no_clip=True)
-    snap(len(manifest) + 1, "note", "text")
 
 fig.savefig(OUT / "out.pdf", crop=False)
 (OUT / "manifest.json").write_text(json.dumps({
     "plan": str(PLAN.resolve()),
     "final": str(OUT / "out.pdf"),
     "page_cm": [PAGE_W, PAGE_H],
+    "steps_mode": "compact",
     "steps": manifest,
 }, ensure_ascii=False, indent=2))
 print("rendered", len(manifest), "steps ->", OUT / "out.pdf")

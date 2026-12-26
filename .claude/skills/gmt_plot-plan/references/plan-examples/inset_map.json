@@ -1,0 +1,75 @@
+{
+  "route": {
+    "pattern": "inset_map",
+    "reference": "gmt_plot-plan/references/plan-examples/inset_map.json",
+    "fallbacks": []
+  },
+  "_demo": "主图右下角的图中图：inset 元素用固定 3.5x3.0cm 框和同尺寸 X 投影；G4/G5 核对 inset 框的锚点与尺寸。",
+  "figure": {
+    "width_cm": 17.5,
+    "media": "auto",
+    "dpi": 300,
+    "base_font_pt": 8,
+    "title": "Main map with locator inset",
+    "subtitle": "structured inset element"
+  },
+  "map": {
+    "region": [
+      105,
+      125,
+      3,
+      25
+    ],
+    "projection": "M15c",
+    "frame_cm": [
+      15.0,
+      17.02
+    ],
+    "span_km": 2224,
+    "color_layers": 0,
+    "frame": [
+      "af",
+      "WSne"
+    ]
+  },
+  "layers": [
+    {
+      "id": "coast",
+      "type": "coast",
+      "shorelines": "0.5p,black",
+      "water": "lightblue",
+      "land": "gray"
+    }
+  ],
+  "elements": [
+    {
+      "id": "locator",
+      "type": "inset",
+      "anchor": "BR",
+      "offset_cm": [
+        -0.3,
+        0.3
+      ],
+      "size_cm": [
+        3.5,
+        3.0
+      ],
+      "region": [
+        100,
+        130,
+        0,
+        30
+      ],
+      "projection": "X3.5c/3.0c",
+      "layers": [
+        {
+          "id": "inset_coast",
+          "type": "coast",
+          "shorelines": "0.3p,black",
+          "water": "white",
+          "land": "lightgray"
+        }
+      ]
+    }
+  ]
+}

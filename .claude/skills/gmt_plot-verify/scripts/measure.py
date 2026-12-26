@@ -7,8 +7,10 @@ Outputs: defects.json (step-level defects carry step/diff, relative to build/)
          + stdout summary
 
 Identity: the k-th snapshot minus the (k-1)-th contains exactly what the k-th
-module call drew, so every new text span / image belongs to manifest[k]["id"].
-No image recognition, no guessing.
+snapshot call drew, so every new text span / image belongs to manifest[k]["id"].
+Compact renders keep a frame/layout checkpoint plus every element (and raw
+layer), so element-level geometry remains attributable without exporting every
+intermediate data layer.  No image recognition, no guessing.
 
 Checks (v0):
   G1  page size matches PS_MEDIA or manifest.page_cm (auto)
@@ -34,6 +36,9 @@ manifest.plan this exits 2.  ``--allow-no-plan`` is only for legacy artifacts,
 and then just G1, T1 (base 8pt), T2 and T3 run.
 """
 import argparse
+import datetime as dt
+import hashlib
+import importlib.util
 import json
 import math
 import pathlib
@@ -49,6 +54,15 @@ TOL_CM = 0.20
 # ink PyMuPDF reports differ by a few hundredths of a cm, so allow 0.25.
 PANEL_LABEL_TOL_CM = 0.25
 SHIFT_SLACK = 0.01          # pdf coords come back as floats; compare with slack
+
+
+def _load_sibling(name):
+    path = pathlib.Path(__file__).with_name(name + ".py")
+    spec = importlib.util.spec_from_file_location(
+        "gmt_plot_verify_" + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 # ---------------------------------------------------------------- extraction
@@ -353,7 +367,7 @@ def text_items(page):
                         is_script = abs(dy) > 0.15 * max_size
                 out[(s["text"], bbox)] = {
                     "text": s["text"], "bbox": bbox, "size": s["size"],
-                    "script": is_script,
+                    "script": is_script, "color": s.get("color"),
                 }
     return out
 
@@ -374,6 +388,27 @@ def drawing_items(page):
         bbox = tuple(round(v, 1) for v in (r.x0, r.y0, r.x1, r.y1))
         out.setdefault(bbox, {"bbox": bbox, "items": len(d["items"])})
     return out
+
+
+def ink_items(page):
+    """Text, image, and vector bboxes that make up the visible content."""
+    boxes = []
+    boxes.extend(item["bbox"] for item in text_items(page).values())
+    boxes.extend(item["bbox"] for item in image_items(page).values())
+    boxes.extend(item["bbox"] for item in drawing_items(page).values())
+    page_box = (0.0, 0.0, page.rect.width, page.rect.height)
+    page_area = max(bbox_area(page_box), 1.0)
+    return [box for box in boxes
+            if bbox_area(box) > 0.1 and bbox_area(box) < 0.95 * page_area]
+
+
+def page_ink_bbox(page):
+    boxes = ink_items(page)
+    return union_bbox(boxes) if boxes else None
+
+
+def _sha256(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
 def union_bbox(bboxes):
@@ -939,6 +974,69 @@ def check_panel_frames(d, rects, plan, frame_cm):
                       f"{frame_cm[0]}x{frame_cm[1]}cm", f"{w:.2f}x{h:.2f}cm")
 
 
+def _rgb_tuple(value):
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return (((value >> 16) & 255) / 255.0,
+                ((value >> 8) & 255) / 255.0,
+                (value & 255) / 255.0)
+    if isinstance(value, (tuple, list)) and len(value) >= 3:
+        return tuple(float(v) for v in value[:3])
+    return None
+
+
+def _same_ink_color(text_color, fill):
+    a, b = _rgb_tuple(text_color), _rgb_tuple(fill)
+    if a is None or b is None:
+        return True
+    return max(abs(a[i] - b[i]) for i in range(3)) <= 0.18
+
+
+def small_filled_marks(page):
+    """Filled vector marks small enough to be map points, not map polygons."""
+    limit = 0.25 * PT_CM * PT_CM
+    out = []
+    for drawing in page.get_drawings():
+        fill = drawing.get("fill")
+        if fill is None:
+            continue
+        rgb = _rgb_tuple(fill)
+        if rgb is not None and min(rgb) >= 0.98:
+            continue
+        rect = drawing["rect"]
+        box = (rect.x0, rect.y0, rect.x1, rect.y1)
+        area = bbox_area(box)
+        if area <= 0.1 or area > limit:
+            continue
+        out.append({"bbox": box, "fill": fill})
+    return out
+
+
+def check_text_mark_overlap(d, page):
+    """T4: a short text span sitting on top of a same-colour filled mark."""
+    marks = small_filled_marks(page)
+    if not marks:
+        return
+    for span in text_items(page).values():
+        if span.get("script") or not 6.0 <= float(span.get("size", 0)) <= 12.0:
+            continue
+        sb = span["bbox"]
+        for mark in marks:
+            mb = mark["bbox"]
+            if not _same_ink_color(span.get("color"), mark.get("fill")):
+                continue
+            cx, cy = (mb[0] + mb[2]) / 2, (mb[1] + mb[3]) / 2
+            if not (sb[0] <= cx <= sb[2] and sb[1] <= cy <= sb[3]):
+                continue
+            ratio = overlap_area(sb, mb) / max(bbox_area(mb), 1e-6)
+            if ratio >= 0.80:
+                d.add("FAIL", "T4", None,
+                      f"文字 {span['text']!r} 覆盖同色小符号 {ratio:.0%}",
+                      "标签与点/符号分离", round(ratio, 2))
+                break
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", default="build/manifest.json")
@@ -968,6 +1066,108 @@ def main():
 
     steps_dir = pathlib.Path(args.manifest).parent / "steps"
     d = Defects()
+    coverage = []
+    steps_mode = manifest.get("steps_mode", "legacy")
+    coverage.append({
+        "kind": "STEP_ATTRIBUTION",
+        "status": "checked",
+        "mode": steps_mode,
+        "policy": ("frame+raw+elements" if steps_mode == "compact"
+                   else "layers+frame+elements"),
+        "steps": len(manifest.get("steps") or []),
+        "data_layer_attribution": steps_mode != "compact",
+    })
+
+    log_audit_data = None
+    build_dir = pathlib.Path(args.manifest).parent
+    log_path = build_dir / "render.log"
+    log_audit_path = build_dir / "log_audit.json"
+    if plan_file_for_audit := (pathlib.Path(plan_path).resolve() if plan_path else None):
+        if log_path.exists():
+            try:
+                log_audit_mod = _load_sibling("log_audit")
+                log_audit_data = log_audit_mod.audit(
+                    log_path, plan_file_for_audit, log_audit_path)
+                for entry in log_audit_data.get("warnings", []):
+                    rule = "L3" if entry.get("source") == "psconvert" else "L1"
+                    count = int(entry.get("count", 1))
+                    d.add("WARN", rule, entry.get("module") or None,
+                          f"GMT/psconvert 警告×{count}: {entry.get('message', '')}",
+                          "无渲染期 warning", entry.get("message"))
+                for entry in log_audit_data.get("errors", []):
+                    count = int(entry.get("count", 1))
+                    d.add("FAIL", "L2", entry.get("module") or None,
+                          f"GMT error×{count}: {entry.get('message', '')}",
+                          "无渲染期 error", entry.get("message"))
+                for entry in log_audit_data.get("mismatches", []):
+                    d.add("WARN", "L4", entry.get("module") or None,
+                          f"实际命令 {entry.get('option')}={entry.get('observed')!r} "
+                          "与 plan 不一致",
+                          entry.get("allowed"), entry.get("observed"))
+                summary = log_audit_data.get("summary") or {}
+                commands = int(summary.get("commands") or 0)
+                if commands > 0:
+                    coverage.append({
+                        "kind": "RENDER_LOG", "status": "checked",
+                        "commands": commands,
+                        "command_compare": log_audit_data.get("command_compare"),
+                    })
+                else:
+                    coverage.append({
+                        "kind": "RENDER_LOG", "status": "unverified",
+                        "commands": 0,
+                        "reason": ("render.log has no GMT_Call_Command; run the "
+                                   "script through run_plot.py/closeout.py --run-script"),
+                    })
+            except Exception as exc:  # noqa: BLE001
+                print(f"  [warn] log audit failed: {exc}", file=sys.stderr)
+                coverage.append({"kind": "RENDER_LOG", "status": "unverified",
+                                 "reason": str(exc)})
+        else:
+            coverage.append({"kind": "RENDER_LOG", "status": "unverified",
+                             "reason": "build/render.log missing"})
+
+    domain_data = None
+    semantic_data = None
+    semantic_out = build_dir / "semantic_audit.json"
+    if plan_file_for_audit:
+        try:
+            domain_mod = _load_sibling("data_domain")
+            domain_data = domain_mod.audit(plan_file_for_audit)
+            domain_out = build_dir / "domain_audit.json"
+            domain_out.write_text(json.dumps(
+                domain_data, ensure_ascii=False, indent=2))
+            for entry in domain_data.get("warnings", []):
+                d.add("WARN", "G8", entry.get("layer"),
+                      entry.get("message"), entry.get("expected"),
+                      entry.get("observed"))
+            coverage.extend(domain_data.get("coverage") or [])
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [warn] data-domain audit failed: {exc}", file=sys.stderr)
+            coverage.append({"kind": "DATA_DOMAIN", "status": "unverified",
+                             "reason": str(exc)})
+
+    if plan_file_for_audit:
+        try:
+            semantic_mod = _load_sibling("semantic_audit")
+            semantic_data = semantic_mod.audit(
+                log_path, plan_file_for_audit, pathlib.Path(args.manifest),
+                semantic_out)
+            for entry in semantic_data.get("defects") or []:
+                d.add(entry.get("severity", "WARN"), entry.get("rule", "G9"),
+                      entry.get("element"), entry.get("message"),
+                      entry.get("expected"), entry.get("observed"))
+                step_file = next((item.get("file") for item in manifest.get("steps") or []
+                                  if isinstance(item, dict)
+                                  and str(item.get("id")) == str(entry.get("step"))),
+                                 None)
+                if step_file:
+                    d.items[-1]["step"] = f"steps/{step_file}"
+            coverage.extend(semantic_data.get("coverage") or [])
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [warn] semantic audit failed: {exc}", file=sys.stderr)
+            coverage.append({"kind": "SEMANTIC_AUDIT", "status": "unverified",
+                             "reason": str(exc)})
 
     # G1 page size.  media="auto" has no printable name, so the renderer
     # records the computed page in manifest.json; fixed media is still checked
@@ -984,11 +1184,22 @@ def main():
               f"页面 {first.rect.width:.0f}x{first.rect.height:.0f}pt 与 {label} 不符",
               f"{want[0]:.0f}x{want[1]:.0f}pt",
               f"{first.rect.width:.0f}x{first.rect.height:.0f}")
+    coverage.append({"kind": "PAGE", "status": "checked", "rule": "G1"})
 
     # G2 frame.  Match the planned frame size before choosing, so an inset or
     # layout box cannot be mistaken for the map; keep every matching frame so
     # composite figures can check all panels, not only the first.
-    final = pymupdf.open(pathlib.Path(args.manifest).parent / pathlib.Path(manifest["final"]).name)[0]
+    final_doc = pymupdf.open(pathlib.Path(args.manifest).parent / pathlib.Path(manifest["final"]).name)
+    final = final_doc[0]
+    pdf_probe = {
+        "pages": final_doc.page_count,
+        "page_cm": [round(final.rect.width / PT_CM, 3),
+                    round(final.rect.height / PT_CM, 3)],
+        "text_spans": len(text_items(final)),
+        "drawings": len(drawing_items(final)),
+        "images": len(image_items(final)),
+    }
+    coverage.append({"kind": "PDF_PROBE", "status": "checked"})
     _raw_frame = map_plan.get("frame_cm")
     plan_frame = (_raw_frame if isinstance(_raw_frame, (list, tuple))
                   and len(_raw_frame) == 2
@@ -996,15 +1207,58 @@ def main():
                   else None)
     three_d = _plan_3d(plan)
     if three_d:
-        # A perspective view has no axis-aligned rectangle to measure.  Say so
-        # once; the visual review owns viewpoint/occlusion checks.
+        # A perspective view has no axis-aligned rectangle, but its visible
+        # ink still has a measurable page footprint.
         rects, fr = [], None
-        d.add("WARN", "G2", None,
-              "3D 视图（map.perspective）没有矩形图框，G2 尺寸核对与 D1 密度检查跳过",
-              "用视觉检查核对视角、遮挡、比例与留白", None)
     else:
         rects = frame_rects(final, expected=plan_frame)
         fr = rects[0] if rects else None
+    content_bbox = None
+    if three_d:
+        content_bbox = page_ink_bbox(final)
+        if content_bbox is None:
+            d.add("FAIL", "G2", None,
+                  "3D 视图没有可测量的内容墨迹", "至少一个文本/图像/矢量对象", None)
+        else:
+            page_rect = final.rect
+            margins = {
+                "left": content_bbox[0] / PT_CM,
+                "top": content_bbox[1] / PT_CM,
+                "right": (page_rect.width - content_bbox[2]) / PT_CM,
+                "bottom": (page_rect.height - content_bbox[3]) / PT_CM,
+            }
+            overflow = max(-min(margins.values()), 0.0)
+            if overflow > 0.05:
+                d.add("FAIL", "G2", None,
+                      f"3D 内容越出页面 {overflow:.2f}cm",
+                      "内容完整落在页面内", f"overflow={overflow:.2f}cm")
+            min_margin = min(margins.values())
+            planned_margin = float(fig_plan.get("page_margin_cm", 1.5))
+            if min_margin < 0.20:
+                d.add("FAIL", "G2", None,
+                      f"3D 内容距页边仅 {min_margin:.2f}cm",
+                      ">= 0.20cm", round(min_margin, 2))
+            elif min_margin < 0.50 * planned_margin:
+                d.add("WARN", "G2", None,
+                      f"3D 内容距页边 {min_margin:.2f}cm，小于计划页边距的一半",
+                      f">= {0.50 * planned_margin:.2f}cm", round(min_margin, 2))
+            bbox_cm = (
+                content_bbox[0] / PT_CM,
+                (page_rect.height - content_bbox[3]) / PT_CM,
+                content_bbox[2] / PT_CM,
+                (page_rect.height - content_bbox[1]) / PT_CM,
+            )
+            coverage.append({
+                "kind": "3D_CONTENT_BBOX", "status": "checked", "rule": "G2",
+                "bbox_cm": [round(value, 3) for value in bbox_cm],
+            })
+            print("3D content: bbox="
+                  + ", ".join(f"{value:.2f}" for value in bbox_cm)
+                  + f" cm, min page margin={min_margin:.2f}cm")
+        coverage.append({
+            "kind": "3D_VIEW", "status": "visual_only",
+            "requires_visual": "all_visual",
+        })
     if fr is None:
         if plan is not None and not three_d:
             d.add("FAIL", "G2", None, "找不到主图框（四条边不完整）", "一个闭合矩形", None)
@@ -1050,19 +1304,25 @@ def main():
 
     # D1 needs the ink distribution of the data steps only (frame = last data step)
     cells = None
-    if fr:
+    density_frame = fr or content_bbox
+    if density_frame:
         fps = [s for s in manifest["steps"] if s["kind"] == "frame"]
         if fps:
             frame_pdf = pymupdf.open(steps_dir / fps[-1]["file"])[0]
-            cells = density_grid(frame_pdf, fr)
+            cells = density_grid(frame_pdf, density_frame)
             dense, thr = dense_cell_set(cells)
             print(f"density: {GRID}x{GRID}, threshold {thr:.1f}, "
                   f"{len(dense)} dense cells of {GRID * GRID}")
+            coverage.append({
+                "kind": "D1_CONTENT_DENSITY" if three_d else "D1_FRAME_DENSITY",
+                "status": "checked", "rule": "D1",
+            })
 
     # per-step diff
     prev_spans, prev_images, prev_draws = {}, {}, {}
     prev_path = None
     step_bboxes = {}
+    step_ink_bboxes = {}
     # Elements whose position is computed from a relation at render time.
     rel_placed = {rel.get("a") for rel in (plan or {}).get("relations") or []}
     for step in manifest["steps"]:
@@ -1079,6 +1339,11 @@ def main():
         new_spans = [v for k, v in cur_spans.items() if k not in prev_spans]
         new_images = [v for k, v in cur_images.items() if k not in prev_images]
         new_draws = [v for k, v in cur_draws.items() if k not in prev_draws]
+        ink_boxes = ([x["bbox"] for x in new_draws]
+                     + [x["bbox"] for x in new_images]
+                     + [x["bbox"] for x in new_spans])
+        if ink_boxes:
+            step_ink_bboxes[step["id"]] = union_bbox(ink_boxes)
         prev_path = path
         # Relations target the element's vector footprint.  Text is excluded
         # because adding a legend can shift page annotations in the cumulative
@@ -1163,7 +1428,7 @@ def main():
             dense, _ = dense_cell_set(cells)
             hits = []
             for s in new_spans:
-                frac = dense_fraction(s["bbox"], fr, dense)
+                frac = dense_fraction(s["bbox"], density_frame, dense)
                 if frac > DENSE_FRACTION:
                     hits.append((frac, s["text"]))
             if hits:
@@ -1243,6 +1508,49 @@ def main():
                       f"文本重叠 {area:.0f}pt²：{a['text']!r} × {b['text']!r}",
                       "面积 0", round(area, 1))
 
+    check_text_mark_overlap(d, final)
+
+    # Raw geometry is an explicit escape hatch.  If the plan supplies a
+    # frame-relative bbox, measure it; otherwise keep an unverified coverage
+    # entry tied to visual acceptance instead of pretending it was checked.
+    fallback_visual = {}
+    for fallback in ((plan or {}).get("route") or {}).get("fallbacks") or []:
+        if isinstance(fallback, dict) and fallback.get("kind") == "raw_layer":
+            fallback_visual[str(fallback.get("target"))] = list(
+                fallback.get("requires_visual") or [])
+    for layer in (plan or {}).get("layers") or []:
+        if not isinstance(layer, dict) or layer.get("type") != "raw":
+            continue
+        lid = str(layer.get("id") or "raw?")
+        observed = step_ink_bboxes.get(layer.get("id"))
+        geometry = layer.get("geometry")
+        bbox = geometry.get("bbox_cm") if isinstance(geometry, dict) else None
+        valid_bbox = (isinstance(bbox, (list, tuple)) and len(bbox) == 4
+                      and all(isinstance(v, (int, float)) for v in bbox))
+        if valid_bbox and observed is not None and fr is not None:
+            obs = to_frame_cm(observed, fr)
+            tol = float((geometry or {}).get("tolerance_cm", TOL_CM))
+            delta = max(abs(obs[i] - float(bbox[i])) for i in range(4))
+            if delta > tol:
+                d.add("FAIL", "G7", layer.get("id"),
+                      f"raw 图层墨迹 bbox 与计划相差 {delta:.2f}cm",
+                      [round(float(v), 3) for v in bbox],
+                      [round(v, 3) for v in obs])
+            coverage.append({
+                "kind": "RAW_GEOMETRY", "target": lid, "status": "checked",
+                "rule": "G7", "bbox_cm": [round(v, 3) for v in obs],
+            })
+        else:
+            if valid_bbox and (observed is None or fr is None):
+                d.add("WARN", "G7", layer.get("id"),
+                      "raw geometry.bbox_cm 已声明，但缺少可换算的步骤墨迹/主图框",
+                      "单独 raw step + 主图框", None)
+            requires = fallback_visual.get(lid) or "all_visual"
+            coverage.append({
+                "kind": "RAW_GEOMETRY", "target": lid, "status": "unverified",
+                "requires_visual": requires,
+            })
+
     if plan and fr:
         check_relations(d, plan, step_bboxes, fr)
     elif plan and _plan_3d(plan):
@@ -1274,9 +1582,37 @@ def main():
         if p and p.get("diff") and (preview_dir / p["diff"]).exists():
             item["diff"] = f"preview/{p['diff']}"
 
-    result = {"plan": manifest.get("plan"), "fail": len(d.fails()),
-              "warn": len([x for x in d.items if x["severity"] == "WARN"]),
-              "defects": d.items}
+    manifest_file = pathlib.Path(args.manifest).resolve()
+    final_file = (pathlib.Path(args.manifest).parent
+                  / pathlib.Path(manifest["final"]).name).resolve()
+    plan_file = pathlib.Path(plan_path).resolve() if plan_path else None
+    result = {
+        "schema_version": 2,
+        "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "plan": manifest.get("plan"),
+        "manifest": str(manifest_file),
+        "fail": len(d.fails()),
+        "warn": len([x for x in d.items if x["severity"] == "WARN"]),
+        "defects": d.items,
+        "coverage": coverage,
+        "pdf_probe": pdf_probe,
+        "log_audit": ({"summary": log_audit_data.get("summary"),
+                       "command_compare": log_audit_data.get("command_compare")}
+                      if log_audit_data else None),
+        "data_domain": ({"layers": domain_data.get("layers"),
+                         "warnings": domain_data.get("warnings"),
+                         "thresholds": domain_data.get("thresholds")}
+                        if domain_data else None),
+        "semantic_audit": ({"summary": semantic_data.get("summary"),
+                            "coverage": semantic_data.get("coverage")}
+                           if semantic_data else None),
+        "plan_sha256": _sha256(plan_file) if plan_file and plan_file.exists() else None,
+        "manifest_sha256": _sha256(manifest_file),
+        "final_pdf_sha256": _sha256(final_file) if final_file.exists() else None,
+        "render_log_sha256": _sha256(log_path) if log_path.exists() else None,
+        "log_audit_sha256": _sha256(log_audit_path) if log_audit_path.exists() else None,
+        "semantic_audit_sha256": _sha256(semantic_out) if semantic_out.exists() else None,
+    }
     pathlib.Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2))
 
     print(f"frame: {fw:.2f} x {fh:.2f} cm" if fr else "frame: not found")

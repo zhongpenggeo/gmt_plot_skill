@@ -24,11 +24,18 @@ import pygmt
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 # 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
-ROOT = OUT.parent
+if OUT.name == "build":
+    ROOT = OUT.parent
+elif OUT.name == "proto" and OUT.parent.name == "build":
+    ROOT = OUT.parent.parent
+else:
+    ROOT = OUT
 os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
+for _stale in STEPS.glob("*.pdf"):
+    _stale.unlink()
+PLAN = ROOT / "plan.json"                   # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
 # 这些值与 plan.json 必须一致：脚本本身不读 plan。
@@ -88,25 +95,20 @@ if TITLE:
              projection=f"X{PAGE_W:g}c/{PAGE_H:g}c",
              font=f"{TITLE_PT}p,Helvetica-Bold,black",
              justify="CT", no_clip=True)
-    snap(1, "title", "text")
 
 # ---------------------------------------------------------------- map
 fig.shift_origin(xshift=f"{MARGIN:g}c", yshift=f"{MARGIN:g}c")
-step = 2 if TITLE else 1
 base = dict(region=REGION, projection=PROJECTION)
 fig.basemap(frame=FRAME, **base)
 if MAP_FILL:
     fig.coast(**base, land=MAP_FILL, water="white")
 if COAST:
     fig.coast(**base, **COAST)
-snap(step, "base", "frame")
-step += 1
 
-for i, layer in enumerate(LAYERS):
+for layer in LAYERS:
     fig.plot(data=layer["data"], fill=layer["fill"],
              pen=layer.get("pen", "0.4p,black"), **base)
-    snap(step + i, f"layer_{i + 1}", "data")
-step += len(LAYERS)
+snap(1, "frame", "frame")
 
 # ---------------------------------------------------------------- legend
 # GMT 图例用文本规范（S 行），PyGMT 0.19 的 spec 不接受 dict 列表。
@@ -118,7 +120,7 @@ if LEGEND:
                      f"0.2c {label}")
     fig.legend(spec=io.StringIO("\n".join(lines) + "\n"), position=LEGEND_POS,
                box=LEGEND_BOX)
-    snap(step, "legend", "element")
+    snap(len(manifest) + 1, "legend", "element")
 
 # ---------------------------------------------------------------- output
 fig.savefig(OUT / "out.pdf", crop=False)
@@ -126,6 +128,7 @@ fig.savefig(OUT / "out.pdf", crop=False)
     "plan": str(PLAN.resolve()),
     "final": str(OUT / "out.pdf"),
     "page_cm": [PAGE_W, PAGE_H],
+    "steps_mode": "compact",
     "steps": manifest,
 }, ensure_ascii=False, indent=2))
 print("rendered", len(manifest), "steps ->", OUT / "out.pdf")

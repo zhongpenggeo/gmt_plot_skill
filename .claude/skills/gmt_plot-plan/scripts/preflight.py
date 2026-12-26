@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Pre-render arithmetic checks for a GMT plan.json.
 
-Runs before any rendering: reads plan.json, applies R1-R26, writes violations.
+Runs before any rendering: reads plan.json, applies R1-R30, writes violations.
 No GMT, no images, no dependencies. ~1 ms.
 
     python preflight.py plan.json [--json report.json] [--no-json] [--strict]
+                         [--require-review]
 
 The structured report is written to ``preflight.json`` next to the plan by
 default.  ``--json PATH`` writes it elsewhere; ``--no-json`` disables it.
@@ -51,7 +52,7 @@ Severity policy（这是契约检查器，不是美术指导）
   WARN  期刊/版式惯例；--strict 时才升为失败。
 
 规则（阈值以本脚本为唯一真源；references/layout-guide.md 的同一组区间由
-test/check_docs.py 对照本脚本的实际行为核对）
+维护者的文档检查会对照本脚本的实际行为核对）
   R1  色标长边 = 图框/总版面宽高 × 0.60~0.80             [WARN]
   R2  色标短边（厚度）0.25~0.45 cm                       [WARN]
   R3  色标与图框净距推荐 >= 0.5cm；压框仍由 R9 判 FAIL
@@ -69,7 +70,8 @@ test/check_docs.py 对照本脚本的实际行为核对）
   R14 每个色标必须有标签；有颜色映射图层必须有色标       [FAIL]
   R15 页面只能是 auto/A4/letter；auto 的 page_margin_cm ∈ [0.2, 3] [FAIL]
   R16 含中文文本时必须声明 figure.cjk_ready=true 和 figure.cjk_font [FAIL]
-  R17 raw 图层不可几何测量（WARN；渲染器原样输出，稳定后应补结构化分支）
+  R17 raw 图层不可几何测量（WARN；必须在 route.fallbacks 留痕，稳定后应补
+      结构化分支）
   R18 relations 结构合法；元素存在且 a 排在 b 之后；
       尺寸可算时校验 gap/对齐（图例高度自适应时留到 measure G6）
   R19 acceptance 只能引用已实现的 check（relation / containment / visual），
@@ -96,11 +98,23 @@ test/check_docs.py 对照本脚本的实际行为核对）
   R26 figure.title/subtitle 必须是非空字符串、title_gap_cm 非负；
       figure.gmt_config 必须是 {大写参数名: 字符串/数字/布尔}，
       用于页面级共享标题和斜轴注记等 GMT 配置覆盖
+  R27 route.pattern/reference/fallbacks 契约：模板/手写和 raw 例外必须
+      记录原因、缺失能力和可解析参考；缺失 route 先 WARN，finalize 必 FAIL
+  R28 CPT schema：base/range/continuous/reverse 与本地 CPT 文件           [FAIL]
+  R29 legend schema：items、text/symbol/fill/pen、正尺寸/间距              [FAIL]
+  R30 frame schema：frame 类型、空项、裸 t 标题（应写 +t）                [FAIL]
+  R31 本地数据门：本地文件必须存在、非空，表格前两列必须是数值坐标
+      （零 GMT 依赖；--no-data-check 可跳过）；--domain 再跑 G8 域/NaN/CPT
+      审计（依赖 GMT，结果为 WARN；文件缺失由 R31 直接 FAIL）
+  REVIEW （仅 --require-review）plan_review.json 必须是 confirmed，且风险签名
+      与当前计划一致；普通自动评测不加该参数
 """
 import argparse
+import importlib.util
 import json
 import math
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -113,9 +127,19 @@ CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
 # least one layout contract; only the drawing path changes.
 RENDER_MODES = {"structured", "handwritten", "template"}
 PLAN_KEYS = {
-    "case", "note", "description", "meta", "render_mode",
+    "case", "note", "description", "meta", "render_mode", "route",
     "figure", "map", "layout", "layers", "elements", "relations", "acceptance",
 }
+
+SKILLS_ROOT = Path(__file__).resolve().parents[2]
+PATTERN_REGISTRY = (SKILLS_ROOT / "gmt_plot-plan" / "references"
+                    / "pattern-catalog.json")
+
+
+# Sub-trees that record intent/evidence rather than drawn text.  ``acceptance``
+# carries a free-form ``text`` description that never reaches GMT, so it must
+# not trip the CJK rule.
+PROSE_KEYS = {"acceptance", "route", "meta", "note", "notes", "description"}
 
 
 def text_values(obj, key=None):
@@ -127,6 +151,8 @@ def text_values(obj, key=None):
     """
     if isinstance(obj, dict):
         for k, v in obj.items():
+            if k in PROSE_KEYS:
+                continue
             yield from text_values(v, k)
     elif isinstance(obj, list):
         for v in obj:
@@ -357,7 +383,7 @@ def validate_acceptance(plan, relations, enabled_ids):
                       "on=true 的 element id", missing)
         elif ctype == "visual":
             # Geometric verifiers cannot judge a viewpoint or a texture.  The
-            # item is still a contract: visual_check.md must close it out.
+            # item is still a contract: visual_check.json must close it out.
             if not (item.get("text") or item.get("description")):
                 r.add("FAIL", "R19", aid, "visual acceptance 缺少 text/description",
                       "一句可判读的验收描述", None)
@@ -365,6 +391,81 @@ def validate_acceptance(plan, relations, enabled_ids):
             r.add("FAIL", "R19", aid, f"未知 acceptance.check.type={ctype!r}",
                   "relation / containment / visual", ctype)
     return r
+
+
+def fix_acceptance(plan):
+    """Coerce acceptance entries into the R19 schema, in place.
+
+    Only repairs structure, never intent: an item that cannot be tied to a
+    real relation/containment is kept as a ``visual`` item when it carries a
+    text description, and dropped otherwise.  Returns human-readable changes;
+    safe to run repeatedly.
+    """
+    items = plan.get("acceptance")
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        plan["acceptance"] = []
+        return ["acceptance 不是数组，已重置为 []"]
+    relations = plan.get("relations")
+    relations = relations if isinstance(relations, list) else []
+    rel_ids = {relation_id(rel, i) for i, rel in enumerate(relations)}
+    enabled = {e.get("id") for e in plan.get("elements") or []
+               if isinstance(e, dict) and e.get("on", True)}
+    changes = []
+    out = []
+    seen = set()
+    for i, raw in enumerate(items):
+        if not isinstance(raw, dict):
+            changes.append(f"[{i}] 不是对象，已删除")
+            continue
+        item = dict(raw)
+        aid = item.get("id") or f"A{i}"
+        if aid in seen:
+            fresh = f"{aid}_{i}"
+            changes.append(f"{aid} id 重复，重命名为 {fresh}")
+            aid = fresh
+        item["id"] = aid
+        seen.add(aid)
+        check = item.get("check")
+        ctype = check.get("type") if isinstance(check, dict) else None
+        text = item.get("text") or item.get("description")
+        if not isinstance(check, dict) or ctype not in ("relation", "containment", "visual"):
+            if text:
+                item["check"] = {"type": "visual"}
+                changes.append(f"{aid}: check.type={ctype!r} → visual（保留 text）")
+            else:
+                changes.append(f"{aid}: 无有效 check.type 且无 text，已删除")
+                continue
+        elif ctype == "relation" and check.get("ref") not in rel_ids:
+            if text:
+                item["check"] = {"type": "visual"}
+                changes.append(f"{aid}: relation {check.get('ref')!r} 不存在 → visual")
+            else:
+                changes.append(f"{aid}: relation {check.get('ref')!r} 不存在且无 text，已删除")
+                continue
+        elif ctype == "containment":
+            refs = check.get("elements")
+            refs = refs if isinstance(refs, list) else []
+            kept = [x for x in refs if x in enabled]
+            if not kept:
+                if text:
+                    item["check"] = {"type": "visual"}
+                    changes.append(f"{aid}: containment 引用的元素都未启用 → visual")
+                else:
+                    changes.append(f"{aid}: containment 引用的元素都未启用且无 text，已删除")
+                    continue
+            elif kept != refs:
+                check["elements"] = kept
+                dropped = sorted(set(map(str, refs)) - set(map(str, kept)))
+                changes.append(f"{aid}: containment 过滤未启用元素 {dropped}")
+        elif ctype == "visual" and not text:
+            changes.append(f"{aid}: visual 缺 text/description，已删除")
+            continue
+        out.append(item)
+    if out != items:
+        plan["acceptance"] = out
+    return changes
 
 
 def check_relation_geometry(relations, bboxes, enabled, r):
@@ -418,6 +519,427 @@ def _all_layers(plan):
                 if isinstance(panel, dict) and isinstance(panel.get("layer"), dict):
                     out.append(panel["layer"])
     return out
+
+
+def _walk_layers(container):
+    """Yield every layer, including subplot and inset element layers."""
+    if not isinstance(container, dict):
+        return
+    for layer in container.get("layers") or []:
+        if not isinstance(layer, dict):
+            continue
+        yield layer
+        if layer.get("type") == "subplot":
+            for panel in layer.get("panels") or []:
+                if isinstance(panel, dict) and isinstance(panel.get("layer"), dict):
+                    yield from _walk_layers({"layers": [panel["layer"]]})
+    for element in container.get("elements") or []:
+        if isinstance(element, dict) and element.get("type") == "inset":
+            yield from _walk_layers(element)
+
+
+def _resolve_local_path(value, plan_dir):
+    if not isinstance(value, str) or not plan_dir:
+        return None
+    if value.startswith(("@", "http://", "https://")):
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else Path(plan_dir) / path
+
+
+def _looks_like_cpt_path(value):
+    return (any(ch.isspace() for ch in value)
+            or "/" in value or "\\" in value
+            or Path(value).suffix.lower() in {".cpt", ".txt"})
+
+
+def _validate_cpt_spec(spec, label, plan_dir, r):
+    """R28: one CPT name, path, or generated CPT object."""
+    if isinstance(spec, str):
+        value = spec.strip()
+        if not value:
+            r.add("FAIL", "R28", label, "CPT 不能为空字符串",
+                  "内置名、有效 .cpt 路径或 {base, range}", spec)
+            return
+        if not _looks_like_cpt_path(value):
+            return
+        path = _resolve_local_path(value, plan_dir)
+        if path is None:
+            return
+        if not path.exists() or not path.is_file() or path.stat().st_size == 0:
+            r.add("FAIL", "R28", label,
+                  f"CPT 描述 {value!r} 被当作本地文件，但不存在或为空",
+                  f"可读 CPT 文件：{path}", value)
+        return
+    if not isinstance(spec, dict):
+        r.add("FAIL", "R28", label,
+              f"CPT 必须是字符串或对象，得到 {type(spec).__name__}",
+              "内置名/路径字符串，或 {base, range, continuous, reverse}", spec)
+        return
+
+    base = spec.get("base")
+    if not isinstance(base, str) or not base.strip():
+        r.add("FAIL", "R28", label, "CPT.base 必须是非空字符串",
+              "如 'geo' 或本地 .cpt 路径", base)
+    else:
+        base_value = base.strip()
+        path = (_resolve_local_path(base_value, plan_dir)
+                if _looks_like_cpt_path(base_value) else None)
+        if path is not None and (
+                not path.exists() or not path.is_file()
+                or path.stat().st_size == 0):
+            r.add("FAIL", "R28", label,
+                  f"CPT.base 指向的本地文件不存在或为空：{path}",
+                  "有效 .cpt 文件", base)
+
+    rng = spec.get("range")
+    if (not isinstance(rng, (list, tuple)) or len(rng) not in (2, 3)
+            or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                   or not math.isfinite(float(v)) for v in rng)):
+        r.add("FAIL", "R28", label,
+              f"CPT.range 必须是 2 或 3 个有限数值，得到 {rng!r}",
+              "[min,max,inc]（continuous=true 时必须给出 inc）", rng)
+    else:
+        values = [float(v) for v in rng]
+        if values[0] >= values[1]:
+            r.add("FAIL", "R28", label,
+                  f"CPT.range 必须递增，得到 {values}",
+                  "min < max", values)
+        if len(values) == 3 and values[2] <= 0:
+            r.add("FAIL", "R28", label,
+                  f"CPT.range 增量必须 > 0，得到 {values[2]:g}",
+                  "inc > 0", values[2])
+
+    continuous = spec.get("continuous", True)
+    if not isinstance(continuous, bool):
+        r.add("FAIL", "R28", label, "CPT.continuous 必须是布尔值",
+              True, continuous)
+    elif continuous and (not isinstance(rng, (list, tuple)) or len(rng) != 3):
+        r.add("FAIL", "R28", label,
+              "continuous=true 时 CPT.range 必须是 [min,max,inc]；"
+              "两元素 range 会让 GMT 警告 -Z 无效",
+              "[min,max,inc]", rng)
+    if "reverse" in spec and not isinstance(spec.get("reverse"), bool):
+        r.add("FAIL", "R28", label, "CPT.reverse 必须是布尔值",
+              False, spec.get("reverse"))
+
+
+def check_cpt_schema(plan, plan_dir):
+    """R28: validate every CPT consumed by the renderer."""
+    r = Report()
+    for layer in _walk_layers(plan):
+        kind = layer.get("type")
+        lid = layer.get("id") or kind or "?"
+        if kind in {"grdimage", "grdview"} and layer.get("cmap") is not None:
+            _validate_cpt_spec(layer["cmap"], lid, plan_dir, r)
+        elif kind == "plot3d" and layer.get("cmap") is not None:
+            _validate_cpt_spec(layer["cmap"], lid, plan_dir, r)
+        elif kind == "categorical":
+            if layer.get("cpt") is None:
+                r.add("FAIL", "R28", lid,
+                      "categorical 图层缺少 cpt", "分类 CPT 路径或对象", None)
+            else:
+                _validate_cpt_spec(layer["cpt"], lid, plan_dir, r)
+
+    for element in plan.get("elements") or []:
+        if (not isinstance(element, dict) or not element.get("on", True)
+                or element.get("type") != "colorbar"):
+            continue
+        if element.get("cpt") is not None:
+            _validate_cpt_spec(element["cpt"], element.get("id") or "colorbar",
+                               plan_dir, r)
+    return r
+
+
+def check_legend_schema(plan):
+    """R29: validate the legend item contract before legend_spec() runs."""
+    r = Report()
+    for element in plan.get("elements") or []:
+        if (not isinstance(element, dict) or not element.get("on", True)
+                or element.get("type") != "legend"):
+            continue
+        eid = element.get("id") or "legend"
+        items = element.get("items")
+        if not isinstance(items, list) or not items:
+            r.add("FAIL", "R29", eid, "legend.items 必须是非空数组",
+                  "至少 1 个 {symbol,size_cm,fill,pen,text}", items)
+            continue
+        for pos, item in enumerate(items, 1):
+            label = f"{eid}[{pos}]"
+            if not isinstance(item, dict):
+                r.add("FAIL", "R29", label, "legend item 必须是对象",
+                      "JSON object", type(item).__name__)
+                continue
+            for key in ("text", "symbol", "fill", "pen"):
+                value = item.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    r.add("FAIL", "R29", label,
+                          f"legend item 缺少非空 {key}",
+                          f"{key} 为非空字符串", value)
+            size = item.get("size_cm")
+            if size is not None and (
+                    isinstance(size, bool)
+                    or not isinstance(size, (int, float))
+                    or float(size) <= 0):
+                r.add("FAIL", "R29", label, "legend item.size_cm 必须 > 0",
+                      "0.25", size)
+        for key in ("symbol_gap_cm", "text_gap_cm"):
+            value = element.get(key)
+            if value is not None and (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or float(value) <= 0):
+                r.add("FAIL", "R29", eid, f"legend.{key} 必须 > 0",
+                      "0.15 / 0.20", value)
+    return r
+
+
+def _check_frame_value(frame, label, r):
+    if isinstance(frame, str):
+        values = [frame]
+    elif isinstance(frame, list):
+        values = frame
+    else:
+        r.add("FAIL", "R30", label,
+              f"frame 必须是字符串或字符串数组，得到 {type(frame).__name__}",
+              "'WSne' 或 ['af', 'WSne+tTitle']", frame)
+        return
+    if not values:
+        r.add("FAIL", "R30", label, "frame 不能是空字符串/空数组",
+              "至少一个 -B 项", frame)
+        return
+    for item in values:
+        if not isinstance(item, str) or not item.strip():
+            r.add("FAIL", "R30", label,
+                  f"frame 项必须是非空字符串，得到 {item!r}",
+                  "'af' / 'WSne' / '+tTitle'", item)
+            continue
+        token = item.strip()
+        if re.match(r"^t(?:$|\s|[^+])", token):
+            r.add("FAIL", "R30", label,
+                  f"frame 项 {item!r} 是裸标题；GMT 会把 t... 当成 -B 轴语法",
+                  f"+{token}，或并入轴项如 'WSne+{token}'", item)
+
+
+def check_frame_schema(plan):
+    """R30: catch structurally invalid -B values without parsing GMT grammar."""
+    r = Report()
+    m = plan.get("map") or {}
+    if isinstance(m, dict) and m.get("frame") is not None:
+        _check_frame_value(m["frame"], "map", r)
+    for layer in _walk_layers(plan):
+        if layer.get("frame") is not None:
+            _check_frame_value(layer["frame"],
+                               layer.get("id") or layer.get("type") or "layer", r)
+    for element in plan.get("elements") or []:
+        if (isinstance(element, dict) and element.get("on", True)
+                and element.get("type") == "colorbar"
+                and element.get("frame") is not None):
+            _check_frame_value(element["frame"],
+                               element.get("id") or "colorbar", r)
+    return r
+
+
+ROUTE_FALLBACK_KINDS = {"template", "handwritten", "raw_layer"}
+
+
+def _load_pattern_registry():
+    try:
+        data = json.loads(PATTERN_REGISTRY.read_text())
+    except Exception:
+        return {}
+    patterns = data.get("patterns")
+    if not isinstance(patterns, list):
+        return {}
+    out = {}
+    for pattern in patterns:
+        if not isinstance(pattern, dict) or not pattern.get("id"):
+            continue
+        refs = []
+        for key in ("examples", "references", "templates"):
+            refs.extend(str(value) for value in pattern.get(key) or [])
+        out[str(pattern["id"])] = {"pattern": pattern, "references": refs}
+    return out
+
+
+def _resolve_skill_reference(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.startswith(("http://", "https://")):
+        return None
+    path = (SKILLS_ROOT / raw).resolve()
+    root = SKILLS_ROOT.resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return None
+    return path if path.is_file() else None
+
+
+def check_plan_route(plan, mode, layers):
+    """R27: route and fallback evidence for structured/template/handwritten."""
+    r = Report()
+    route = plan.get("route")
+    raw_layers = [layer for layer in layers if layer.get("type") == "raw"]
+    if route is None:
+        msg = ("route 未声明；最终交付必须写 route.pattern/reference/fallbacks")
+        if mode != "structured" or raw_layers:
+            r.add("FAIL", "R27", None, msg,
+                  "先查 references/pattern-catalog.json 并用 route.py --show 选路线",
+                  mode)
+        else:
+            r.add("WARN", "R27", None, msg,
+                  "先查 references/pattern-catalog.json 并用 route.py --show 选路线",
+                  mode)
+        return r
+    if not isinstance(route, dict):
+        r.add("FAIL", "R27", None, "route 必须是对象",
+              "JSON object", type(route).__name__)
+        return r
+
+    extra = sorted(set(route) - {"pattern", "reference", "fallbacks"})
+    if extra:
+        r.add("FAIL", "R27", None,
+              f"route 含未知字段 {extra}", "pattern/reference/fallbacks", extra)
+
+    registry = _load_pattern_registry()
+    pattern_id = route.get("pattern")
+    pattern_info = registry.get(str(pattern_id)) if pattern_id else None
+    if not pattern_info:
+        r.add("FAIL", "R27", None,
+              f"route.pattern={pattern_id!r} 未在 pattern-catalog.json 登记",
+              "已登记 pattern id", pattern_id)
+
+    reference = route.get("reference")
+    if not isinstance(reference, str) or not reference.strip():
+        r.add("FAIL", "R27", None, "route.reference 必须是非空字符串",
+              "registry 登记过的范例/指南/模板", reference)
+    elif _resolve_skill_reference(reference) is None:
+        r.add("FAIL", "R27", None,
+              f"route.reference 不存在或越出技能目录：{reference}",
+              "技能目录内真实文件", reference)
+    elif pattern_info and reference not in pattern_info["references"]:
+        r.add("FAIL", "R27", None,
+              f"route.reference={reference!r} 不属于 pattern {pattern_id!r}",
+              "registry 为该 pattern 登记的参考", reference)
+    elif (mode == "template" and pattern_info
+          and pattern_info["pattern"].get("default_mode") == "template"
+          and reference not in (pattern_info["pattern"].get("templates") or [])):
+        preferred = (pattern_info["pattern"].get("templates") or [reference])[0]
+        r.add("WARN", "R27", None,
+              f"模板路线优先把可运行模板写进 route.reference：{preferred}",
+              preferred, reference)
+
+    fallbacks = route.get("fallbacks")
+    if not isinstance(fallbacks, list):
+        r.add("FAIL", "R27", None, "route.fallbacks 必须是数组",
+              "JSON array", type(fallbacks).__name__)
+        fallbacks = []
+
+    visual_ids = {
+        str(item.get("id"))
+        for item in plan.get("acceptance") or []
+        if isinstance(item, dict)
+        and isinstance(item.get("check"), dict)
+        and item["check"].get("type") == "visual"
+    }
+    layer_ids = {str(layer.get("id")) for layer in layers if layer.get("id")}
+    covered_raw = set()
+    mode_fallback = 0
+    for index, fallback in enumerate(fallbacks, 1):
+        label = f"fallback[{index}]"
+        if not isinstance(fallback, dict):
+            r.add("FAIL", "R27", None, f"{label} 必须是对象",
+                  "JSON object", type(fallback).__name__)
+            continue
+        extra = sorted(set(fallback) - {
+            "kind", "target", "reason", "missing_capability", "reference",
+            "requires_visual",
+        })
+        if extra:
+            r.add("FAIL", "R27", None,
+                  f"{label} 含未知字段 {extra}", "标准 fallback 字段", extra)
+        kind = fallback.get("kind")
+        if kind not in ROUTE_FALLBACK_KINDS:
+            r.add("FAIL", "R27", None,
+                  f"{label}.kind={kind!r} 非法",
+                  "template/handwritten/raw_layer", kind)
+        for key in ("reason", "missing_capability", "reference"):
+            value = fallback.get(key)
+            if not isinstance(value, str) or not value.strip():
+                r.add("FAIL", "R27", None,
+                      f"{label}.{key} 必须是非空说明",
+                      "非空字符串", value)
+        ref = fallback.get("reference")
+        if isinstance(ref, str) and ref.strip() and _resolve_skill_reference(ref) is None:
+            r.add("FAIL", "R27", None,
+                  f"{label}.reference 不存在或越出技能目录：{ref}",
+                  "技能目录内真实文件", ref)
+
+        if kind in {"template", "handwritten"}:
+            mode_fallback += 1
+            if kind != mode:
+                r.add("FAIL", "R27", None,
+                      f"{label}.kind={kind!r} 与 render_mode={mode!r} 不一致",
+                      f"kind={mode}", kind)
+            if fallback.get("target") not in (None, ""):
+                r.add("WARN", "R27", None,
+                      f"{label}.target 对整图路线无意义",
+                      "template/handwritten 省略 target", fallback.get("target"))
+        elif kind == "raw_layer":
+            target = str(fallback.get("target") or "")
+            if target not in layer_ids:
+                r.add("FAIL", "R27", None,
+                      f"{label}.target={target!r} 不是已声明图层",
+                      sorted(layer_ids), target)
+            elif target in covered_raw:
+                r.add("FAIL", "R27", None,
+                      f"raw 图层 {target!r} 有重复 fallback",
+                      "每个 raw 图层恰好 1 条", target)
+            else:
+                covered_raw.add(target)
+
+        requires_visual = fallback.get("requires_visual") or []
+        if not isinstance(requires_visual, list):
+            r.add("FAIL", "R27", None,
+                  f"{label}.requires_visual 必须是数组", "acceptance id 列表",
+                  requires_visual)
+        else:
+            unknown = sorted(str(v) for v in requires_visual
+                             if str(v) not in visual_ids)
+            if unknown:
+                r.add("FAIL", "R27", None,
+                      f"{label}.requires_visual 引用不存在的 visual acceptance：{unknown}",
+                      sorted(visual_ids), unknown)
+
+    if mode in {"template", "handwritten"} and mode_fallback == 0:
+        r.add("FAIL", "R27", None,
+              f"render_mode={mode!r} 但 route.fallbacks 没有匹配说明",
+              f"1 条 kind={mode} 的 fallback", fallbacks)
+    elif mode in {"template", "handwritten"} and mode_fallback > 1:
+        r.add("FAIL", "R27", None,
+              f"render_mode={mode!r} 有多条整图 fallback",
+              "恰好 1 条", mode_fallback)
+    elif mode == "structured" and mode_fallback:
+        r.add("FAIL", "R27", None,
+              "structured 路线不应声明 template/handwritten 整图 fallback",
+              "改用 raw_layer 或 render_mode", mode_fallback)
+
+    raw_ids = {str(layer.get("id")) for layer in raw_layers if layer.get("id")}
+    missing_raw = sorted(raw_ids - covered_raw)
+    if missing_raw:
+        r.add("FAIL", "R27", None,
+              f"raw 图层缺少 fallback 留痕：{missing_raw}",
+              "每个 raw 图层 1 条 kind=raw_layer", missing_raw)
+
+    if pattern_info and pattern_info["pattern"].get("default_mode") == "structured" \
+            and mode != "structured":
+        r.add("WARN", "R27", None,
+              f"pattern {pattern_id!r} 默认 structured，当前使用 {mode}；"
+              "fallback 已留痕，但应确认确有渲染器缺能力",
+              "structured；或写清 missing_capability", mode)
+    return r
 
 
 def check_render_route(plan, m, layout, els):
@@ -904,7 +1426,7 @@ def check_axes_prior(m, r):
               "对数轴下界必须 > 0（含 0 的数据先平移并注明）", y0)
 
 
-def run(plan):
+def run(plan, plan_dir=None):
     r = Report()
     # A malformed container should be one clear FAIL, not a traceback: the
     # rest of the checks then run on the empty value.
@@ -933,8 +1455,17 @@ def run(plan):
     els = [e for e in as_list("elements")
            if isinstance(e, dict) and e.get("on", True)]
 
+    # ---- R28-R30: values consumed directly by render_figure.py -----------
+    r.items.extend(check_cpt_schema(plan, plan_dir).items)
+    r.items.extend(check_legend_schema(plan).items)
+    r.items.extend(check_frame_schema(plan).items)
+
     # ---- R20 plan contract ------------------------------------------------
     r.items.extend(check_plan_contract(plan, fig, m, layout, els).items)
+
+    # ---- R27 route / fallback evidence -----------------------------------
+    mode = plan.get("render_mode", "structured")
+    r.items.extend(check_plan_route(plan, mode, _all_layers(plan)).items)
 
     # ---- R24/R25 route + data completeness -------------------------------
     r.items.extend(check_render_route(plan, m, layout, els).items)
@@ -1265,6 +1796,52 @@ def run(plan):
     return r
 
 
+def check_data_gate(plan_path, r, full=False):
+    """Apply the local data gate and optionally the GMT domain audit."""
+    path = (SKILLS_ROOT / "gmt_plot-verify" / "scripts" / "data_domain.py")
+    if not path.exists():
+        r.add("WARN", "R31", None, "data_domain.py 缺失，本地数据门未执行",
+              "gmt_plot-verify/scripts/data_domain.py", None)
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("preflight_data_domain", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        local = module.local_preflight(plan_path)
+    except Exception as exc:  # noqa: BLE001 - the gate must not hide plan errors
+        r.add("WARN", "R31", None, f"本地数据门执行失败：{exc}",
+              "可读取的本地数据路径", None)
+        return {"local_error": str(exc)}
+
+    for issue in local.get("errors") or []:
+        r.add("FAIL", "R31", issue.get("id"),
+              issue.get("message") or "本地数据不可用",
+              "存在且可读取的本地数据文件", issue.get("value"))
+    summary = {
+        "local": {
+            "layers": len(local.get("layers") or []),
+            "errors": len(local.get("errors") or []),
+        }
+    }
+    if full:
+        try:
+            domain = module.audit(plan_path)
+            for warning in domain.get("warnings") or []:
+                r.add("WARN", "G8", warning.get("layer"),
+                      warning.get("message"), warning.get("expected"),
+                      warning.get("observed"))
+            summary["domain"] = {
+                "layers": len(domain.get("layers") or []),
+                "warnings": len(domain.get("warnings") or []),
+                "coverage": domain.get("coverage") or [],
+            }
+        except Exception as exc:  # noqa: BLE001
+            r.add("WARN", "G8", None, f"数据域审计执行失败：{exc}",
+                  "gmt grdinfo/info/select 可读取", None)
+            summary["domain_error"] = str(exc)
+    return summary
+
+
 def print_report(r, plan_path):
     items = r.items
     print(f"preflight: {plan_path}")
@@ -1288,6 +1865,14 @@ def main():
     ap.add_argument("--no-json", action="store_true",
                     help="do not write a structured report")
     ap.add_argument("--strict", action="store_true", help="treat WARN as failure")
+    ap.add_argument("--domain", action="store_true",
+                    help="also run the GMT data-domain audit (G8 WARN)")
+    ap.add_argument("--no-data-check", action="store_true",
+                    help="skip the zero-dependency local file/table gate")
+    ap.add_argument("--require-review", action="store_true",
+                    help="require a current confirmed plan_review.json (manual review gate)")
+    ap.add_argument("--fix", action="store_true",
+                    help="repair plan.json in place (acceptance schema) before validating")
     args = ap.parse_args()
     if args.json_out and args.no_json:
         ap.error("--json and --no-json are mutually exclusive")
@@ -1296,7 +1881,45 @@ def main():
     plan = json.loads(plan_path.read_text())
     if not isinstance(plan, dict):
         raise SystemExit(f"{args.plan}: 顶层必须是 JSON 对象")
-    r = run(plan)
+    if args.fix:
+        changes = fix_acceptance(plan)
+        if changes:
+            backup = plan_path.with_name(plan_path.name + ".bak")
+            if not backup.exists():
+                backup.write_text(plan_path.read_text())
+            plan_path.write_text(
+                json.dumps(plan, ensure_ascii=False, indent=2) + "\n")
+            print(f"preflight --fix: {len(changes)} 处修正，已写回 {args.plan}"
+                  f"（备份 {backup.name}）")
+            for line in changes:
+                print(f"  - {line}")
+        else:
+            print("preflight --fix: acceptance 已符合 R19，无需修改")
+    r = run(plan, plan_path.parent)
+    data_gate = None
+    if not args.no_data_check:
+        data_gate = check_data_gate(plan_path, r, full=args.domain)
+    if args.require_review:
+        review_script = Path(__file__).resolve().with_name("plan_review.py")
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(review_script), "check", str(plan_path),
+                 "--require"],
+                capture_output=True, text=True,
+            )
+        except OSError as exc:
+            r.add("FAIL", "REVIEW", None,
+                  f"无法执行人工确认检查：{exc}",
+                  "plan_review.py check --require", None)
+        else:
+            lines = (proc.stdout + "\n" + proc.stderr).strip().splitlines()
+            if proc.returncode:
+                r.add("FAIL", "REVIEW", None,
+                      lines[-1] if lines else "人工确认未完成",
+                      "plan_review.json status=confirmed 且风险签名与当前计划一致",
+                      None)
+            else:
+                print(lines[-1] if lines else "review: 已确认")
     code = print_report(r, args.plan)
     json_out = args.json_out
     if json_out is None and not args.no_json:
@@ -1305,9 +1928,11 @@ def main():
         # plain `preflight.py plan.json` satisfy finalize.py.
         json_out = str(plan_path.with_name("preflight.json"))
     if json_out:
-        Path(json_out).write_text(json.dumps(
-            {"plan": str(args.plan), "fail": len(r.fails()), "warn": len(r.warns()),
-             "items": r.items}, ensure_ascii=False, indent=2))
+        payload = {"plan": str(args.plan), "fail": len(r.fails()),
+                   "warn": len(r.warns()), "items": r.items}
+        if data_gate is not None:
+            payload["data_gate"] = data_gate
+        Path(json_out).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
     if args.strict and r.warns():
         code = 1
     return code

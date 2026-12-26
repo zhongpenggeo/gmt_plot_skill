@@ -12,6 +12,20 @@
 - **远程数据集**: https://www.generic-mapping-tools.org/remote-datasets/
 - **GMT 官方论坛**: https://forum.generic-mapping-tools.org/
 
+## 本地资源定位
+
+先拿路径，再只查已知目录，不要扫描文件系统根目录：
+
+```bash
+SHARE="$(gmt --show-sharedir)"
+EXAMPLES="$(dirname "$SHARE")/doc/gmt/examples"
+USER="$(gmt --show-userdir)"
+```
+
+数据只从 `workspace/data/`、`workspace/derived/`、`build/data/`、plan 所在目录和
+`gmt --show-userdir` 中查找。需要文件列表时优先 `rg --files <已知目录>`；本地目录搜索
+前仍要告知用户并获同意，禁止对文件系统根目录执行递归查找。
+
 ## 中文社区资源
 
 - **GMT 中文社区主页**: https://gmt-china.org/
@@ -59,7 +73,7 @@ GMT 内置很多 CPT：
 > 场景 → CPT 的推荐表和发散/循环/分类三类规则见 plan 技能的
 > `../../gmt_plot-plan/references/cpt-guide.md`；`rainbow`/`jet` 不建议作为定量场的默认色标。
 
-查看所有内置 CPT：`gmt makecpt -C` 后 Tab 补全，或 `gmt --show-datadir`/`ls $(gmt --show-sharedir)/cpt`。
+查看所有内置 CPT：`gmt makecpt -C` 后 Tab 补全，或 `ls "$(gmt --show-sharedir)/cpt"`。
 
 **在 plan.json 里写 CPT**：
 

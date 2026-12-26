@@ -23,11 +23,18 @@ import pygmt
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE
 # 数据路径相对工作区根目录；这也避免 GMT 长绝对输入路径崩溃。
-ROOT = OUT.parent
+if OUT.name == "build":
+    ROOT = OUT.parent
+elif OUT.name == "proto" and OUT.parent.name == "build":
+    ROOT = OUT.parent.parent
+else:
+    ROOT = OUT
 os.chdir(ROOT)
 STEPS = OUT / "steps"
 STEPS.mkdir(parents=True, exist_ok=True)
-PLAN = OUT.parent / "plan.json"             # 只写入 manifest，不在运行时读取
+for _stale in STEPS.glob("*.pdf"):
+    _stale.unlink()
+PLAN = ROOT / "plan.json"                   # 只写入 manifest，不在运行时读取
 
 # ============================== CONFIG ==================================
 # 这些值与 plan.json 必须一致：脚本本身不读 plan。
@@ -89,7 +96,6 @@ def compose(extra_shift=(0.0, 0.0), record=False, title=True):
 
     # 1) 三维坐标框（先立底，柱子的位置才有参照）
     fig.basemap(frame=["af", "WSneZ"], **view)
-    snap(1, "frame3d", "frame")
 
     # 2) 柱子
     bar = dict(data=DATA, style=STYLE, fill=FILL, cmap=CMAP,
@@ -97,13 +103,13 @@ def compose(extra_shift=(0.0, 0.0), record=False, title=True):
     if PEN:
         bar["pen"] = PEN
     fig.plot3d(**bar)
-    snap(2, "bars", "data")
+    snap(1, "bars", "data")
 
     # 3) 色标：+w<长度>/<宽度>，竖直条的长度在前
     if COLORBAR:
         fig.colorbar(cmap=CMAP, frame=[f"af+l{CB_LABEL}"],
                      position=f"{CB_POSITION}+w{CB_LENGTH:g}c/{CB_WIDTH:g}c")
-        snap(3, "colorbar", "element")
+        snap(2, "colorbar", "element")
     return fig
 
 
@@ -153,6 +159,7 @@ fig.savefig(OUT / "out.pdf", crop=False)
     "plan": str(PLAN.resolve()),
     "final": str(OUT / "out.pdf"),
     "page_cm": [PAGE_W, PAGE_H],
+    "steps_mode": "compact",
     "steps": manifest,
 }, ensure_ascii=False, indent=2))
 print("rendered", len(manifest), "steps ->", OUT / "out.pdf")

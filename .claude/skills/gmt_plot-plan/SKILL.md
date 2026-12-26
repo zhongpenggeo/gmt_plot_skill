@@ -1,10 +1,9 @@
 ---
 name: gmt-plot-plan
 description: >
-  GMT 绘图计划技能。分析用户的绘图需求，制定详细的绘图方案，包括所需数据、GMT 模块选择、色标方案、
-  图件排版布局等。当你需要为 GMT 地学绘图制定方案时使用此技能。触发场景：用户描述了绘图需求、
-  提供数据文件想绘图、需要设计图件布局、需要选择色标方案等。在进行任何 GMT 绘图操作之前，
-  都应先调用此技能完成需求分析和方案制定。
+  GMT 绘图流水线的计划阶段。把自然语言需求映射到机器可读 pattern 路由、plan.json、
+  参考范例/模板、投影/CPT/多面板配置和 preflight 契约。通常在 gmt-plot-pipeline 内运行；
+  只有用户明确要求“只做计划/改 plan/做图型选型”时才单独使用。
   支持可选的风格参考图件：用户可提供一张参考图件，通过视觉模型提取其风格要素（色标、排版、标注等），
   并将提取的风格自动融入绘图计划中。
 ---
@@ -35,7 +34,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/extract_style.py <style_image> --output STYL
 | `--output-dir DIR` | `.` | 输出目录 |
 
 脚本行为：
-1. 将参考图件发送给视觉模型（使用 `.env` 中的 `VISION_MODEL_NAME` 和 `VISION_API_KEY`）
+1. 将参考图件发送给视觉模型（使用 `.env` 中的 `VISION_MODEL_NAME` 和 `VISION_API_KEY`；
+   `python-dotenv` 是可选依赖，未安装时可直接设置同名环境变量）
 2. 视觉模型从以下维度提取风格要素并映射到 GMT 参数：
    - **色标方案**：识别主色系、CPT 类型、关键颜色值，匹配最接近的 GMT 内置 CPT
    - **排版布局**：子图排列、图件宽高比、色标位置
@@ -69,18 +69,28 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/extract_style.py <style_image> --output STYL
 
 制定方案前先找同类图件的**已验证写法**。优先级：
 
-1. **本技能范例**（首选）：`references/plan-examples/` 下 6 份跑过 preflight + 渲染 + 测量的
-   plan.json，覆盖地形图、全球震中、横/竖色标、剖面图、南海完整示例。
+1. **图型/版式路由（首选入口）**：先跑
+   `python3 ${CLAUDE_SKILL_DIR}/scripts/route.py --list`，必要时
+   `route.py --show <pattern>`。`--show` 输出可直接复制的 `plan_skeleton`、
+   `required_fields`、`commands`、`pitfalls` 和建议 `read` 顺序；先抄 skeleton 再读
+   `references/pattern-catalog.md`，把
+   “单图 / 双图 / 多图 / 图中图 / 投影 / 3D / XY / 掩膜纹理”映射到推荐路线和
+   已验证范例。目录只做索引，具体参数仍回下面的领域指南查。`plan.route` 必须记录
+   pattern、reference 和 fallbacks；R27 会校验。选定后必须实际 Read
+   `route.reference`；声明 fallback 时还要 Read 对应 `fallback.reference`。
+2. **本技能范例**：`references/plan-examples/` 下逐一跑过 preflight + 渲染 + 测量的
+   plan.json，覆盖单图、1×2/2×2 多面板、图中图、地形图、全球震中、横/竖色标、
+   剖面图、多面板共享标题和南海完整示例。
    先读 `references/plan-examples/README.md` 的索引，挑同类图件抄结构。
-2. **字段定义**：`references/plan.example.json`（完整的字段清单），
+3. **字段定义**：`references/plan.example.json`（核心字段结构示例；受控键以 preflight 为准），
    `references/layout-guide.md`（区域/投影/空白区速查与组件位置公式）
-3. **先验决策表**（选投影/色标/坐标轴时必看，都是实测过的表）：
+4. **先验决策表**（选投影/色标/坐标轴时必看，都是实测过的表）：
    - `references/projection-guide.md`：范围/纬度 → 投影族与具体 `projection` 字符串，
      含常见区域（全球、东亚、中国、南海、青藏、极区、斜向海岭）的已渲染示例
    - `references/cpt-guide.md`：场景 → CPT 名，发散/循环/分类三类色标规则
    - `references/xy-axes-guide.md`：频谱/时间序列的对数轴判断、保方差画法、`-JX..l` 语法
-4. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
-5. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
+5. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
+6. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
 
 > 注意：网上能搜到的 GMT 脚本绝大多数是 **Bash** 写法，而本流水线落笔是 PyGMT + plan.json。
 > 参考脚本只作**技法参考**（模块组合、参数取值、色标用法），不要直接沿用其 bash 写法或位置字符串；
@@ -285,6 +295,9 @@ EOF
     <https://docs.gmt-china.org/latest/chinese/> 自行配置，技能不代配
 - `map`：`region`、`projection`、**`frame_cm`（主图框宽高，二维图必须显式声明）**、`span_km`、`oblique`、`color_layers`、`projection_note`
   - 选投影先查 `references/projection-guide.md`（范围/纬度 → 投影族）；`oblique: true` 必须配 `-JO`
+  - 斜轴 native 框四角显示区域外数据是正常交付形态；不要写
+    `oblique_mode: "resample"` 去把四角裁白——native 能匹配时该值会被忽略，
+    只有原生框匹配不了 `frame_cm` 时渲染器才自动回退重采样
   - `projection_note`（可选字符串）用于声明**有意偏离**决策表的理由（期刊惯例、区域官方投影）；
     写了它，preflight R21 的投影提醒不再报（`projection` 解析失败仍 FAIL）
   - 3D 透视视图用 `perspective: [方位角, 仰角]` 代替 `frame_cm`（坐标轴不是矩形，measure 会跳过
@@ -320,7 +333,7 @@ EOF
   单个图层/参数确实表达不了时，可写一条 `{"type": "raw", "code": "fig.<...>"}`：
   代码原样进入生成脚本、照常快照，但不参与几何测量（preflight R17 WARN）。
   分类多边形（OGR/GMT，如 geo3al）用 `{"type": "categorical", ...}`，见 plot 技能的
-  `references/categorical-ogr-gmt.md`
+  `../gmt_plot-plot/references/categorical-ogr-gmt.md`
 - `relations[]`：元素之间的相对位置契约。两个元素需要**紧贴/堆叠**（例如岩石分类图例
   紧贴在年代图例上方）时，写一条关系，而不是用 `offset_cm` 估算：
   ```json
@@ -338,8 +351,8 @@ EOF
   ```
   `check.type` 支持 `relation`（引用 `relations[].id`）和
   `containment`（`{"type": "containment", "elements": ["legend_rock"]}`，检查元素是否在图框内），
-  以及 `visual`（几何测量判不了、必须在 `build/visual_check.md` 逐条销号的内容项，
-  如“视角能看清主体”“纹理可辨”，条目要带 `text`）。
+  以及 `visual`（几何测量判不了、必须在 `build/visual_check.json` 以 id/PASS/evidence
+  逐条销号的内容项，如“视角能看清主体”“纹理可辨”，条目要带 `text`）。
   acceptance 不通过时，measure 的缺陷项会带上对应的 `acceptance` id。
 
 三条容易写错的约定：
@@ -358,18 +371,26 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_plan.py plan.json --output plan.md
 python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --check
 ```
 
-**不要手改 `plan.md`**：它由 `plan.json` 渲染，章节为画布与投影、数据图层、
-组件位置一览、空白区/面板网格和校验结果；完整范例见
-`references/plan-examples/README.md`。需求背景、参考资料、数据来源这类
-plan.json 装不下的说明，写在旁边的 `request.md` 里，不要塞回 plan.json。
+**不要手改 `plan.md`**：它由 `plan.json` 渲染，是完整确认稿，必须包含方案摘要、
+路线/fallback、画布与地图参数、数据与图层、版面与组件、验收项、preflight 状态和
+确认段。参数用中文说明 + GMT/PyGMT 名称展示（如 `region=[105,125,3,25]`、
+`projection="M14c"`、`fig.grdimage(...)`），**不要把 `plan.json` 原样当作确认消息**。
+完整范例见 `references/plan-examples/README.md`，确认流程见
+`references/plan-review.md`。需求背景、参考资料、数据来源这类 plan.json 装不下的
+说明，写在旁边的 `request.md` 里，不要塞回 plan.json。
 
 ### 第九步：preflight 硬门（必做，不通过不许进入 plot）
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json --domain
 # 默认写 plan 同目录的 preflight.json；自定义路径用 --json <file>，
 # 确实不需要结构化报告才用 --no-json
 ```
+
+- **acceptance 结构报错时先 `--fix`**：`preflight.py plan.json --fix --domain`
+  会把缺 `check.type`、引用不存在 relation/元素、缺 `text` 的验收项就地规范化
+  （能保留意图的转成 visual，否则删除），写回 `plan.json` 并留 `plan.json.bak`。
+  修结构只跑一次；之后仍 FAIL 的才是真问题，不要手改 acceptance 超过一轮。
 
 - **退出码 0 才允许进入下一阶段**；有 FAIL 就改 `plan.json` 重跑，最多 3 轮；仍有 FAIL 时把冲突项摆给用户裁决（例如"图例放得下就必须缩到 3.5cm，否则会压数据"）。
 - **FAIL 只留给"画不出来/用不了/违反已声明契约"**：数值非法、元素越出页面、未声明关系的元素互相重叠、色标缺 label、中文未声明字体、relation 引用不存在或顺序颠倒等。
@@ -379,12 +400,37 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json
   layers 或 elements；handwritten/template 要有合法 `map.frame_cm`（3D 用 `map.perspective`），
   且 layers/elements/`layout.grid`/`layout.panels`/acceptance 至少一项。空计划、只有说明文字的
   计划、未知顶层字段都会在这里暴露；`layout.panels` 的 rows/cols/gap_cm 也在这里校验。
-- 规则 R1–R23 的定义与阈值**以脚本 docstring 为准**；`references/layout-guide.md`
-  里的同一组区间由 `test/check_docs.py` 核对，改一边另一边会报错。
+- 规则 R1–R31 的定义与阈值**以脚本 docstring 为准**；`references/layout-guide.md`
+  里的同一组区间由维护者文档检查核对（不随包分发），改一边另一边会报错。
   R21–R23 是先验提醒而不是契约：投影与 range 的搭配（`projection-guide.md`）、发散色标对称
   （`cpt-guide.md`）、对数轴下界（`xy-axes-guide.md`）；**有意偏离就在 plan 里写理由**
   （`map.projection_note` 或 CPT spec 的 `note`），不要为了消 WARN 改掉用户要的版式。
-- 这一步是"一步画对"里最便宜的闸门：**1 ms、不渲染**，能挡掉"色标压框""元素重叠""字号与画幅不协调""relation 写反"。
+- 这一步是"一步画对"里最便宜的闸门：普通规则**毫秒级、不渲染**，能挡掉"色标压框"
+  "元素重叠""字号与画幅不协调""relation 写反"；`--domain` 只因读网格头/表格多花少量
+  GMT 查询时间，仍远低于一次渲染。
+
+`R31` 是渲染前数据门：本地 `grid/data` 文件必须存在且非空，表格前两列必须是数值坐标；
+远程 `@...` 或模板路径会跳过。普通 `preflight.py plan.json` 只做这项零 GMT 依赖检查，
+加 `--domain` 再跑 G8 范围/NaN/CPT 饱和审计（依赖 GMT，结果 WARN）。closeout 默认带
+`--domain`；只想检查版式、还没下载数据时可用 `--no-data-check` 临时跳过。
+
+### 第十步：完整计划确认
+
+preflight 退出码为 0 后，重新生成包含校验状态的 `plan.md`，并完整展示给用户：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/render_plan.py plan.json --output plan.md
+python3 ${CLAUDE_SKILL_DIR}/scripts/plan_review.py show plan.json
+```
+
+- 用户看到的是完整 `plan.md`，不是摘要卡片或 JSON。用户回复“同意/确认”后记录：
+  `plan_review.py record plan.json --decision confirmed --note "<用户意见>"`。
+- 用户提出修改时，Agent 改 `plan.json`，重跑 preflight、重新生成并再次展示完整
+  `plan.md`；不要只展示 diff。
+- 首次计划必须确认；之后只在 `render_mode`、fallback 的 `kind/target/reference`
+  或顶层 raw 图层变化时重新确认。普通范围、字号、偏移、尺寸调整不重复打断。
+- 人工测试在确认后加 `preflight.py plan.json --require-review` 作为进入渲染阶段的
+  门禁；自动评测默认不加。
 
 ## 重要提示
 
@@ -397,4 +443,4 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/preflight.py plan.json
 - 投影选择原则：小区域用 UTM 或等距投影，大区域/全球用 Mollweide 或 Robinson，中国区域用 Lambert 等面积投影
 - 风格参考图件：如用户提供了参考图件，务必先运行 `extract_style.py` 提取风格，然后在色标、字体、排版、边框等处明确引用提取结果
 - **网络参考资料**：务必先搜索网络上的相关博客和教程，提取有价值的经验并保存参考脚本。参考脚本文件（`reference_plot_*.sh`）要保留在当前工作目录中，供后续 `gmt_plot-plot` 阶段借鉴使用
-- 完成计划后，提示用户可以修改这个计划文件，也可以再次运行风格提取来调整风格参照
+- 完成计划后，完整展示 `plan.md` 并提示用户直接回复修改意见；不要要求用户编辑 JSON

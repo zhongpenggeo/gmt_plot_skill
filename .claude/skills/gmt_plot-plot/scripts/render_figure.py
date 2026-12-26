@@ -9,20 +9,27 @@ relative data paths) and writes the same step snapshots + manifest that
 measure.py consumes.
 
     python render_figure.py plan.json [--outdir build] [--final out.pdf]
-                                       [--script PATH] [--check] [--strict]
+                                       [--script PATH] [--steps compact|full]
+                                       [--check] [--strict]
                                        [--no-preview] [--no-measure]
     python render_figure.py --list-support
 
 Writes:
     build/plot.py                     the deliverable script (executed here)
-    build/steps/NN_<id>.pdf           cumulative snapshots, one per module
-    build/preview/contact.png         all snapshots tiled; diff_NN_<id>.png
-                                      shows only what module NN added
+    build/steps/NN_<id>.pdf           cumulative measurement checkpoints
+    build/preview/contact.png         all checkpoints tiled; diff_NN_<id>.png
+                                      shows only what checkpoint NN added
     build/preview/lowres/final.png    final figure at 30 dpi for the first
                                       layout/colour self-check
     build/manifest.json               id/kind/file per step
     build/defects.json                measure.py summary (immediate gate)
     build/out.pdf                     final figure (uncropped; auto page = content + margin)
+
+By default ``--steps compact`` writes one final data/frame checkpoint, one
+snapshot per raw layer, and one snapshot per plan element.  It does not write
+per-layer, per-subplot-panel or per-title snapshots; ``--steps full`` restores
+the old complete evolution.  Step PDFs stay vector: they are consumed by
+measure.py, while the 30 dpi PNG is the visual first-look artifact.
 
 Re-running overwrites build/plot.py.  Put experiments/prototypes under
 build/proto/ with --script build/proto/<name>.py so the deliverable stays
@@ -42,6 +49,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import traceback
 
 # Sibling helper shared with audit_ogr_gmt.py.  importlib keeps this working
 # both when render_figure.py is executed and when a test loads it by path.
@@ -237,6 +245,30 @@ def legend_spec(el):
         gap2 = el.get("text_gap_cm", 0.2 + size_val / 2)
         lines.append(f"S {_cm(gap1)} {sym} {size} {fill} {pen} {_cm(gap2)} {it['text']}")
     return "\n".join(lines) + "\n"
+
+
+def frame_with_graticule_labels(frame, plan):
+    """Add automatic annotations when a native Oa plan declared a graticule.
+
+    ``map.graticule`` is only consumed by the resampling fallback, whose frame
+    is deliberately plain (``["wsne"]``) because the renderer draws the
+    projected graticule itself.  A native frame uses GMT's own annotations, so
+    a plan that wrote ``frame=["wsne"]`` for the fallback would lose its
+    longitude/latitude labels once native is chosen.  Honour
+    ``map.graticule.labels`` by adding ``"af"`` when no axis item enables
+    annotations.
+    """
+    spec = (plan.get("map") or {}).get("graticule")
+    if not (isinstance(spec, dict) and spec.get("labels")):
+        return frame
+    axes = [frame] if isinstance(frame, str) else list(frame)
+    if any(not item.startswith("+") and "a" in item for item in axes):
+        return frame
+    # A fallback plan writes lowercase sides (``wsne``), which frame the map
+    # without annotations; uppercase W/S is what the native reference uses.
+    extras = [item for item in axes
+              if item.startswith("+") or set(item.lower()) - set("wsne")]
+    return ["af", "WSne", *extras]
 
 
 def normalize_frame(frame):
@@ -1470,10 +1502,13 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
     if kind == "colorbar":
         cpt_lines, cpt_expr = emit_cpt(el.get("cpt", "geo"), el["id"], out, indent)
         out.extend(cpt_lines)
+        cbar_frame = el.get("frame")
+        if not cbar_frame and el.get("label"):
+            cbar_frame = f"af+l{el['label']}"
         out.append(
             f"{indent}fig.colorbar(cmap={cpt_expr}, "
             f"position={colorbar_position(el, fw, fh)!r}, "
-            f"frame={el.get('frame', 'af')!r}, "
+            f"frame={cbar_frame or 'af'!r}, "
             f"H=True)  # -H: keep plan font sizes (GMT>=6.5 auto-scales)")
     elif kind == "text":
         # `font` wins when both are given; `font_pt` is the shorthand for
@@ -1627,6 +1662,7 @@ HEADER = '''#!/usr/bin/env python3
 plan     : {plan_path}
 figure   : {final_path}
 snapshots: {steps_dir}/NN_<id>.pdf
+step mode: {steps_mode}
 previews : {preview_dir}/contact.png + lowres/final.png (via preview.py)
 
 This is the deliverable script: plain PyGMT, meant to be edited.  Keep
@@ -1650,6 +1686,8 @@ STEPS = OUT / "steps"
 CPT = OUT / "cpt"
 STEPS.mkdir(parents=True, exist_ok=True)
 CPT.mkdir(parents=True, exist_ok=True)
+for _stale in STEPS.glob("*.pdf"):
+    _stale.unlink()                     # manifest describes this run only
 # Plan directory, derived from this script's location (not a baked absolute
 # path), so the whole workspace can be copied/moved and still rerun.
 BASE = (pathlib.Path(__file__).resolve().parent / {base_rel!r}).resolve()
@@ -1663,6 +1701,9 @@ pygmt.config(
 {config_lines}
 )
 
+if os.environ.get("GMT_PLOT_AUDIT") == "1":
+    pygmt.config(GMT_VERBOSE="d")
+
 # Coordinate conventions used below
 #   * Position(refpoint=(x, y), cstype="plotcoords"): cm from the frame's
 #     lower-left corner, y up.  This is the plan's anchor point.
@@ -1670,7 +1711,9 @@ pygmt.config(
 #     lower-left corner; +h makes it horizontal; +mal moves annotations to
 #     the other side (left of a vertical bar / above a horizontal one).
 #   * each snap() is cumulative: step k minus step k-1 is exactly what step k
-#     drew, which is how measure.py attributes defects to an element.
+#     drew, which is how measure.py attributes defects to an element.  Compact
+#     mode keeps the frame checkpoint plus every element, so element diffs stay
+#     isolated without exporting every intermediate data layer.
 #   * the frame is drawn after the data layers so its annotations sit on top.
 #
 # Frame size from plan: {frame_cm}
@@ -1738,8 +1781,11 @@ def figure_furniture(plan):
     return title, subtitle, float(gap), cfg
 
 
-def build_script(plan, outdir, final_name, plan_path, script_path):
+def build_script(plan, outdir, final_name, plan_path, script_path,
+                 steps_mode="compact"):
     """plan -> standalone PyGMT source (the only render path)."""
+    if steps_mode not in {"compact", "full"}:
+        raise ValueError("steps_mode must be 'compact' or 'full'")
     outdir = pathlib.Path(outdir)
     final = outdir / final_name
     script_dir = pathlib.Path(script_path).resolve().parent
@@ -1784,14 +1830,21 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
         mode = str(plan["map"].get("oblique_mode", "native")).lower()
         if mode not in {"native", "resample"}:
             raise ValueError("map.oblique_mode must be 'native' or 'resample'")
-        native = None
-        if mode == "native":
-            native = oblique_native_frame(region, projection, fw, fh)
-            if native is None:
-                print("WARN native oblique frame cannot match "
-                      f"{fw:g} x {fh:g} cm near the requested azimuth; "
-                      "falling back to resampling.  Set map.oblique_mode="
-                      "'resample' to silence this.", file=sys.stderr)
+        # Native +r is the delivered form: it fills the rectangle with real
+        # data, matching the GMT gallery/reference figures.  Resampling clips
+        # to the nominal lon/lat box and leaves white corner triangles, so it
+        # is a fallback, not an alternative style.  Honour an explicit
+        # "resample" only when native cannot match frame_cm.
+        native = oblique_native_frame(region, projection, fw, fh)
+        if mode == "resample" and native is not None:
+            print("WARN map.oblique_mode='resample' ignored: native -R...+r "
+                  f"matches {fw:g} x {fh:g} cm at azimuth "
+                  f"{native['azimuth']:.2f}; resampling is fallback-only.",
+                  file=sys.stderr)
+        elif native is None:
+            print("WARN native oblique frame cannot match "
+                  f"{fw:g} x {fh:g} cm near the requested azimuth; "
+                  "falling back to resampling.", file=sys.stderr)
         geo = _region_4(region)
         geo_region = "/".join(f"{v:g}" for v in geo)
         if native is not None:
@@ -1825,6 +1878,9 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                        "nx": max(240, int(round(fw * 40)))}
     else:
         draw_region, draw_projection = region, projection
+    map_frame = plan["map"].get("frame", ["af", "WSne"])
+    if oblique and oblique.get("mode") == "native":
+        map_frame = frame_with_graticule_labels(map_frame, plan)
     layout = plan.get("layout") or {}
     subplots = [l for l in plan.get("layers", [])
                 if l.get("type") == "subplot"]
@@ -1913,9 +1969,10 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                 f"font={font!r}, justify='BC', region={region!r}, "
                 f"projection={projection!r}, no_clip=True)")
             y += line["font_pt"] * PT_TO_LINE_CM
-        idx += 1
-        title_body.append(f"snap({idx}, 'figure_title', 'title')")
-        title_body.append("")
+        if steps_mode == "full":
+            idx += 1
+            title_body.append(f"snap({idx}, 'figure_title', 'title')")
+            title_body.append("")
     body = title_body + ["", "# ================================================== layers", ""]
 
     def emit_shift(x, y, back=False):
@@ -1928,8 +1985,8 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
     for layer in plan.get("layers", []):
         if layer.get("type") == "subplot":
             # Manual page-origin placement, not GMT subplot mode: each panel
-            # is an independent map with its own frame and cumulative
-            # snapshot, which is what measure.py's panel checks expect.
+            # is an independent map with its own frame.  Full mode snapshots
+            # every panel; compact mode adds one layout checkpoint later.
             lid = layer.get("id", "subplot")
             for i, panel in enumerate(layer.get("panels") or []):
                 if not isinstance(panel, dict):
@@ -1954,8 +2011,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                 if oblique and oblique.get("mode") != "native":
                     frame = ["wsne"]
                 else:
-                    frame = normalize_frame(plan["map"].get("frame",
-                                                             ["af", "WSne"]))
+                    frame = normalize_frame(map_frame)
                 body.append(
                     f"fig.basemap(region={inner['region']!r}, "
                     f"projection={inner['projection']!r}, frame={frame!r})")
@@ -1963,8 +2019,10 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                         and oblique["graticule"]):
                     body.append(
                         f"oblique_graticule(fig, {fw:g}, {fh:g})")
-                idx += 1
-                body.append(f"snap({idx}, {lid + '_' + pid!r}, 'subplot')")
+                if steps_mode == "full":
+                    idx += 1
+                    body.append(
+                        f"snap({idx}, {lid + '_' + pid!r}, 'subplot')")
                 emit_shift(x, y, back=True)
                 body.append("")
             continue
@@ -1979,9 +2037,12 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                     camera[key] = layer[key]
         emit_layer(layer, draw_region, draw_projection, body,
                    base=plan_path.parent, workdir=outdir, oblique=oblique)
-        idx += 1
-        body.append(f"snap({idx}, {layer.get('id', layer['type'])!r}, "
-                    f"{layer['type']!r})")
+        # A compact run keeps raw layers because G7 has no structured
+        # geometry fallback; ordinary data layers fold into the frame step.
+        if steps_mode == "full" or layer["type"] == "raw":
+            idx += 1
+            body.append(f"snap({idx}, {layer.get('id', layer['type'])!r}, "
+                        f"{layer['type']!r})")
         body.append("")
 
     body += ["# frame last among structure so annotations sit on top of the data",
@@ -2004,7 +2065,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
             body.append(f"fig.basemap({', '.join(args)})")
         else:
             frame = (["wsne"] if oblique and oblique.get("mode") != "native"
-                     else plan["map"].get("frame", ["af", "WSne"]))
+                     else map_frame)
             emit_layer({"type": "frame", "region": draw_region,
                         "projection": draw_projection,
                         "frame": frame},
@@ -2015,6 +2076,12 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                 body.append(f"oblique_graticule(fig, {fw:g}, {fh:g})")
         idx += 1
         body.append(f"snap({idx}, 'frame', 'frame')")
+    elif steps_mode == "compact":
+        # Subplots have no single drawn frame.  This cumulative checkpoint is
+        # their data+frame state and the D1 reference; panels remain checked
+        # on the final PDF by G2.
+        idx += 1
+        body.append(f"snap({idx}, 'layout', 'frame')")
     body += ["", "# ================================================ elements", ""]
 
     for el in plan.get("elements", []):
@@ -2062,7 +2129,10 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                  "(OUT / 'manifest.json').write_text(json.dumps(",
                  f"    {{'plan': str(PLAN), 'final': str(OUT / {final_name!r}),",
                  f"     'page_cm': {page_value},",
+                 f"     'steps_mode': {steps_mode!r},",
                  "     'steps': manifest}, ensure_ascii=False, indent=2))",
+                 ("if os.environ.get('GMT_PLOT_AUDIT') == '1':\n"
+                  "    pygmt.config(GMT_VERBOSE='warning')"),
                  f"print('rendered', len(manifest), 'steps ->', OUT / {final_name!r})",
                  ""]
 
@@ -2078,6 +2148,7 @@ def build_script(plan, outdir, final_name, plan_path, script_path):
                            final_path=str(final.resolve()),
                            steps_dir=str(outdir.resolve() / "steps"),
                            preview_dir=str(outdir.resolve() / "preview"),
+                           steps_mode=steps_mode,
                            out_expr=out_expr,
                            config_lines="\n".join(cfg),
                            frame_cm=f"{fw:g} x {fh:g} cm",
@@ -2111,6 +2182,10 @@ def main():
                     help="path of the generated script "
                          "(default: <outdir>/plot.py; use build/proto/<name>.py "
                          "for experiments)")
+    ap.add_argument("--steps", choices=("compact", "full"), default="compact",
+                    help="step PDF policy: compact (default) keeps the "
+                         "frame/layout checkpoint, raw layers and every plan "
+                         "element; full also exports every layer/panel/title")
     ap.add_argument("--check", action="store_true",
                     help="write the script but do not execute GMT")
     ap.add_argument("--strict", action="store_true",
@@ -2121,6 +2196,8 @@ def main():
                     help="do not rasterise steps into <outdir>/preview/")
     ap.add_argument("--no-measure", action="store_true",
                     help="do not run measure.py immediately after rendering")
+    ap.add_argument("--smoke", action="store_true",
+                    help="run literal frame/CPT/legend smoke checks before render")
     args = ap.parse_args()
 
     if args.list_support:
@@ -2142,11 +2219,30 @@ def main():
     script = pathlib.Path(args.script) if args.script else outdir / "plot.py"
     script.parent.mkdir(parents=True, exist_ok=True)
     try:
-        text = build_script(plan, outdir, args.final, plan_path, script)
+        text = build_script(plan, outdir, args.final, plan_path, script,
+                            steps_mode=args.steps)
     except ValueError as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2
     script.write_text(text)
+
+    checker = pathlib.Path(__file__).with_name("check_script.py")
+    if checker.exists():
+        cmd = [sys.executable, str(checker), str(script),
+               "--plan", str(plan_path.resolve())]
+        if args.smoke and not args.check:
+            cmd.append("--smoke")
+        check = subprocess.run(cmd, capture_output=True, text=True)
+        print(check.stdout.strip() or "script check: no output")
+        if check.returncode:
+            if check.stderr.strip():
+                print(check.stderr.strip(), file=sys.stderr)
+            print("ERROR: generated script failed the pre-render checks",
+                  file=sys.stderr)
+            return 2
+    else:
+        print("WARN check_script.py missing; static script checks skipped",
+              file=sys.stderr)
 
     if args.check:
         print(f"checked {script}: {len(problems)} warning(s), not executed")
@@ -2170,11 +2266,54 @@ def main():
     manifest_abs = outdir_abs / "manifest.json"
     old_cwd = pathlib.Path.cwd()
     code = compile(text, str(script_abs), "exec")
+    log_path = outdir_abs / "render.log"
+    log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    saved_stderr = os.dup(2)
+    old_audit = os.environ.get("GMT_PLOT_AUDIT")
+    os.environ["GMT_PLOT_AUDIT"] = "1"
+    os.dup2(log_fd, 2)
     try:
         exec(code, {"__name__": "__main__", "__file__": str(script_abs)})
+    except BaseException:
+        traceback.print_exc()
+        raise
     finally:
+        sys.stderr.flush()
+        os.dup2(saved_stderr, 2)
+        os.close(saved_stderr)
+        os.close(log_fd)
+        if old_audit is None:
+            os.environ.pop("GMT_PLOT_AUDIT", None)
+        else:
+            os.environ["GMT_PLOT_AUDIT"] = old_audit
         os.chdir(old_cwd)
     print(f"script: {script}")
+
+    verify_scripts = (pathlib.Path(__file__).resolve().parents[2]
+                      / "gmt_plot-verify" / "scripts")
+    log_audit = verify_scripts / "log_audit.py"
+    if log_audit.exists() and log_path.exists():
+        audit_out = outdir_abs / "log_audit.json"
+        r = subprocess.run(
+            [sys.executable, str(log_audit), "--log", str(log_path),
+             "--plan", str(plan_path.resolve()), "--out", str(audit_out)],
+            capture_output=True, text=True)
+        print(r.stdout.strip() or "log audit: no output")
+        if r.returncode not in (0, 1):
+            tail = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+            print(f"log audit: skipped ({tail})", file=sys.stderr)
+
+    domain_audit = verify_scripts / "data_domain.py"
+    if domain_audit.exists():
+        domain_out = outdir_abs / "domain_audit.json"
+        r = subprocess.run(
+            [sys.executable, str(domain_audit), "--plan",
+             str(plan_path.resolve()), "--out", str(domain_out)],
+            capture_output=True, text=True)
+        print(r.stdout.strip() or "data domain: no output")
+        if r.returncode:
+            tail = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+            print(f"data domain: skipped ({tail})", file=sys.stderr)
 
     if not args.no_preview:
         preview = pathlib.Path(__file__).with_name("preview.py")
@@ -2211,9 +2350,10 @@ def main():
                 err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
                 print(f"gate: measure failed ({err}); defects.json may be stale",
                       file=sys.stderr)
-            print("gate: next = inspect preview/lowres/final.png, write "
-                  "build/visual_check.md per acceptance id, then "
-                  "finalize.py --rerun")
+            print("gate: next = read defects.json (pdf_probe/log/data), then "
+                  "inspect preview/lowres/final.png, write "
+                  "build/visual_check.json per acceptance/coverage id, then "
+                  "finalize.py --workdir . --ensure --rerun")
         else:
             print(f"gate: measure skipped ({measure} missing)", file=sys.stderr)
     return 0
