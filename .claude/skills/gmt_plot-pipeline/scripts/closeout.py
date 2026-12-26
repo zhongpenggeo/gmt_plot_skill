@@ -268,9 +268,15 @@ def main():
     # The scaffold lists every contract id; drop the ones already closed in
     # visual_check.json so "pending" means what is actually still open.
     visual = _load(build / "visual_check.json")
-    passed_ids = {str(i.get("id")) for i in (visual.get("items") or [])
-                  if isinstance(i, dict)
-                  and str(i.get("status", "")).upper() == "PASS"}
+    # A PASS row only counts for the PDF it was written against; a re-render
+    # invalidates it (finalize would reject the stale pdf_sha256 anyway).
+    visual_current = (visual.get("pdf_sha256")
+                      and visual.get("pdf_sha256")
+                      == sha256_file(build / "out.pdf"))
+    passed_ids = ({str(i.get("id")) for i in (visual.get("items") or [])
+                   if isinstance(i, dict)
+                   and str(i.get("status", "")).upper() == "PASS"}
+                  if visual_current else set())
     pending = [i for i in pending if str(i.get("id")) not in passed_ids]
 
     if proc.returncode == 0:
@@ -341,6 +347,9 @@ def write_report(wd, build, plan_path, payload):
     vitems = [i for i in (visual.get("items") or []) if isinstance(i, dict)]
     passed = [str(i.get("id")) for i in vitems
               if str(i.get("status", "")).upper() == "PASS"]
+    pdf_hash = sha256_file(build / "out.pdf")
+    visual_current = bool(visual.get("pdf_sha256")) and \
+        visual.get("pdf_sha256") == pdf_hash
     status = payload.get("status")
     report = {
         "status": status,
@@ -362,8 +371,10 @@ def write_report(wd, build, plan_path, payload):
                 "errors": (fin.get("errors")
                            or payload.get("errors") or [])},
         },
-        "visual": {"passed": passed,
-                   "pending": payload.get("pending_visual") or []},
+        "visual": {"passed": passed if visual_current else [],
+                   "stale": [] if visual_current else passed,
+                   "pending": payload.get("pending_visual") or [],
+                   "pdf_sha256_current": visual_current},
         "errors": payload.get("errors") or [
             f"preflight {i.get('rule')}: {i.get('message') or i.get('msg')}"
             for i in (pre.get("items") or [])

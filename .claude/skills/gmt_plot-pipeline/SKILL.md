@@ -256,12 +256,12 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir . --render-plan plan.j
 
 渲染器返回后，**在改任何配色/字号/位置之前**按顺序做完：
 
-1. 先读 `build/defects.json`：有 FAIL 先修 FAIL；同时看顶层 `pdf_probe`
-   （页数/文字/矢量/位图）、`log_audit`（L1–L4）、`data_domain`（G8）和
-   `semantic_audit`（G9–G12），不要只数 FAIL
-2. 跑一次 `visual_inspect.py --workdir . --write-visual-scaffold`，打开
-   `build/inspect/summary.md`；总览是 30 dpi，局部裁剪才用 90 dpi。文字/细线看不清是正常的，
-   不要用 30 dpi 判可读性；只有缺陷指向时才看 diff 或局部裁剪
+1. 先看 `build/build_report.json`（closeout 已合并 machine/visual/next）和 render gate
+   打印的 semantic 项与 FAIL 行：有 FAIL 先修 FAIL；需要细节再读 `build/defects.json`
+   的 `pdf_probe`、`log_audit`（L1–L4）、`data_domain`（G8）、`semantic_audit`（G9–G12）。
+   `build/semantic_audit.json` 只在需要完整证据时下钻
+2. 打开 `build/inspect/summary.md`（closeout 已生成）；总览是 30 dpi，局部裁剪才用 90 dpi。
+   文字/细线看不清是正常的，不要用 30 dpi 判可读性；只有缺陷指向时才看 diff 或局部裁剪
 3. 先按 `build/visual_check.pending.json` 顶部的 `priority[]` 处理 FAIL、盲区、高价值
    WARN，再逐项看 crop；确认后用
    `visual_inspect.py --workdir . --approve <ID> --evidence '<看到的>'` 销号

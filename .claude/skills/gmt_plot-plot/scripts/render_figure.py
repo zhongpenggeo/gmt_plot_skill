@@ -2350,10 +2350,33 @@ def main():
                 err = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
                 print(f"gate: measure failed ({err}); defects.json may be stale",
                       file=sys.stderr)
+            # Surface the actionable lines here.  semantic_audit keeps its
+            # independence (it never imports this renderer); we only print
+            # its findings so the first fix does not need another read.
+            try:
+                report = json.loads(defects.read_text())
+            except Exception:  # noqa: BLE001 - stale/corrupt report
+                report = {}
+            entries = [e for e in (report.get("defects") or [])
+                       if isinstance(e, dict)]
+            semantic = [e for e in entries
+                        if str(e.get("rule", "")).upper()
+                        in {"G9", "G10", "G11", "G12"}]
+            fails = [e for e in entries
+                     if str(e.get("severity", "")).upper() == "FAIL"]
+            if semantic:
+                print(f"gate: semantic G9-G12: {len(semantic)} item(s)")
+                for e in semantic[:4]:
+                    print(f"  {e.get('severity')} {e.get('rule')} "
+                          f"{e.get('element') or '-'}: {e.get('message')}")
+            elif not fails:
+                print("gate: semantic G9-G12 clean")
+            for e in fails[:3]:
+                print(f"gate: FAIL {e.get('rule')} "
+                      f"{e.get('element') or '-'}: {e.get('message')}")
             print("gate: next = read defects.json (pdf_probe/log/data), then "
-                  "inspect preview/lowres/final.png, write "
-                  "build/visual_check.json per acceptance/coverage id, then "
-                  "rerun closeout.py --workdir .")
+                  "inspect preview/lowres/final.png, close visual ids with "
+                  "visual_inspect.py --approve, then rerun closeout.py --workdir .")
         else:
             print(f"gate: measure skipped ({measure} missing)", file=sys.stderr)
     return 0
