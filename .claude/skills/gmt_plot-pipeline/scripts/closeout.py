@@ -131,8 +131,9 @@ def main():
             print(f"closeout: {status} ({frozen.get('path')})")
             print("  stop editing; pass --defect <ID> only for a named defect "
                   "or an explicit user polish request")
-            _write(args.json, wd, {"status": status, "freeze": frozen,
-                                   "actions": actions})
+            _finish(args, wd, build, plan_path,
+                    {"status": status, "freeze": frozen,
+                     "actions": actions})
             return 4
         record = freeze_mod.release(wd, args.defect, plan_path=plan_path,
                                     manifest_path=manifest_path)
@@ -157,7 +158,8 @@ def main():
             body = (proc.stdout or "") + (proc.stderr or "")
             print(body[-4000:])
             print("closeout: NOT_READY (preflight FAIL)")
-            _write(args.json, wd, {"status": "NOT_READY", "actions": actions})
+            _finish(args, wd, build, plan_path,
+                    {"status": "NOT_READY", "actions": actions})
             return 1
 
         cmd = [sys.executable,
@@ -170,7 +172,8 @@ def main():
         if proc.returncode:
             print(((proc.stdout or "") + (proc.stderr or ""))[-4000:])
             print("closeout: NOT_READY (render failed)")
-            _write(args.json, wd, {"status": "NOT_READY", "actions": actions})
+            _finish(args, wd, build, plan_path,
+                    {"status": "NOT_READY", "actions": actions})
             return 1
 
     if args.run_script:
@@ -194,7 +197,8 @@ def main():
             if proc.stderr:
                 print(proc.stderr[-2000:], file=sys.stderr)
             print(f"closeout: NOT_READY (script failed; read {log_path})")
-            _write(args.json, wd, {"status": "NOT_READY", "actions": actions})
+            _finish(args, wd, build, plan_path,
+                    {"status": "NOT_READY", "actions": actions})
             return 1
 
     finalize = SCRIPTS / "finalize.py"
@@ -261,6 +265,13 @@ def main():
                        or pending_data.get("items") or [])
         except Exception:  # noqa: BLE001
             pending = []
+    # The scaffold lists every contract id; drop the ones already closed in
+    # visual_check.json so "pending" means what is actually still open.
+    visual = _load(build / "visual_check.json")
+    passed_ids = {str(i.get("id")) for i in (visual.get("items") or [])
+                  if isinstance(i, dict)
+                  and str(i.get("status", "")).upper() == "PASS"}
+    pending = [i for i in pending if str(i.get("id")) not in passed_ids]
 
     if proc.returncode == 0:
         status = "READY"
@@ -275,18 +286,22 @@ def main():
     payload = {"status": status, "machine_exit": proc.returncode,
                "errors": errors, "pending_visual": [str(i.get("id")) for i in pending],
                "actions": actions}
-    _write(args.json, wd, payload)
+    _finish(args, wd, build, plan_path, payload)
 
     print(f"closeout: {status}")
     if status == "READY":
-        print("  READY is frozen: stop editing.  To continue, name a new "
-              "defect/user-request id with --defect <ID>.")
+        if freeze_mod:
+            print("  READY is frozen: stop editing.  To continue, name a new "
+                  "defect/user-request id with --defect <ID>.")
+        else:
+            print("  stop editing; deliver build/out.pdf + build/plot.py.")
     if pending:
         print("  pending visual: " + ", ".join(str(i.get("id")) for i in pending))
         print("  open: build/inspect/summary.md")
-        print("  then fill one PASS item per visual id (PASS + evidence + "
-              "reviewed_artifacts) in build/visual_check.pending.json")
-        print("  copy it to build/visual_check.json")
+        print("  then close each id (writes PASS + evidence + reviewed files):")
+        print("    python3 .claude/skills/gmt_plot-pipeline/scripts/"
+              "visual_inspect.py --workdir . --approve <ID> "
+              "--evidence '<what you saw>'")
         print("  finish: rerun closeout.py --workdir . "
               "(it runs finalize --ensure)")
     if errors:
@@ -301,6 +316,82 @@ def _write(raw, wd, payload):
         path = wd / path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _load(path):
+    try:
+        return json.loads(pathlib.Path(path).read_text())
+    except Exception:  # noqa: BLE001 - missing/corrupt means "no data"
+        return {}
+
+
+def _rel(path, wd):
+    try:
+        return str(pathlib.Path(path).resolve().relative_to(wd))
+    except Exception:  # noqa: BLE001
+        return str(path)
+
+
+def write_report(wd, build, plan_path, payload):
+    """Merge the per-tool JSONs into the one file the Agent should read."""
+    pre = _load(plan_path.with_name("preflight.json")) if plan_path else {}
+    defects = _load(build / "defects.json")
+    fin = _load(build / "finalize.json")
+    visual = _load(build / "visual_check.json")
+    vitems = [i for i in (visual.get("items") or []) if isinstance(i, dict)]
+    passed = [str(i.get("id")) for i in vitems
+              if str(i.get("status", "")).upper() == "PASS"]
+    status = payload.get("status")
+    report = {
+        "status": status,
+        "plan": _rel(plan_path, wd) if plan_path else None,
+        "final_pdf": _rel(build / "out.pdf", wd),
+        "pdf_sha256": sha256_file(build / "out.pdf"),
+        "machine": {
+            "preflight": {
+                "fail": pre.get("fail"),
+                "warn": pre.get("warn"),
+                "errors": [i for i in (pre.get("items") or [])
+                           if str(i.get("level", "")).upper() == "FAIL"],
+            },
+            "defects": {"fail": defects.get("fail"),
+                        "warn": defects.get("warn")},
+            "finalize": {
+                "ok": (fin.get("ok") if status in {"READY", "VISUAL_PENDING"}
+                       else False),
+                "errors": (fin.get("errors")
+                           or payload.get("errors") or [])},
+        },
+        "visual": {"passed": passed,
+                   "pending": payload.get("pending_visual") or []},
+        "errors": payload.get("errors") or [
+            f"preflight {i.get('rule')}: {i.get('message') or i.get('msg')}"
+            for i in (pre.get("items") or [])
+            if str(i.get("level", "")).upper() == "FAIL"][:8],
+        "actions": payload.get("actions") or [],
+    }
+    if status == "READY":
+        report["next"] = ["READY：停止编辑，交付 build/out.pdf + build/plot.py"]
+    elif status == "VISUAL_PENDING":
+        report["next"] = [
+            "看 build/inspect/summary.md，再逐项销号：",
+            "visual_inspect.py --workdir . --approve <ID> --evidence '<看到的>'",
+            "然后重跑 closeout.py --workdir .",
+        ]
+    elif status and str(status).startswith("FROZEN"):
+        report["next"] = ["READY 已冻结；要改先给 --defect <ID>"]
+    else:
+        report["next"] = ["按 machine.errors / actions 修复后重跑 closeout"]
+    out = build / "build_report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    return out
+
+
+def _finish(args, wd, build, plan_path, payload):
+    _write(args.json, wd, payload)
+    report = write_report(wd, build, plan_path, payload)
+    print(f"  report: {_rel(report, wd)}")
 
 
 if __name__ == "__main__":

@@ -126,8 +126,8 @@ def main():
         nxt = {
             "plan": "先写 plan.json，再跑 preflight.py",
             "render": "先跑 render_figure.py 或 build/plot.py，产出 build/out.pdf",
-            "verify": "跑 measure.py 到 0 FAIL，并写 build/visual_check.json",
-            "delivery": "跑 finalize.py --ensure --rerun，直到 build/finalize.json ok=true",
+            "verify": "跑 measure.py 到 0 FAIL，再用 visual_inspect.py --approve 销号",
+            "delivery": "跑 closeout.py --workdir .，直到 build/build_report.json status=READY",
         }[args.stage]
         print(f"  next: {nxt}")
         return 1

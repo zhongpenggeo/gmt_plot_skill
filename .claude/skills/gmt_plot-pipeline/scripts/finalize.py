@@ -716,12 +716,12 @@ def main():
         pending = visual_json.with_name("visual_check.pending.json")
         hint = ""
         if pending.exists():
-            hint = f"；已生成 {pending.name}，逐项看图后复制为 {visual_json.name}"
+            hint = f"；已生成 {pending.name}，逐项看图后销号"
         bad("visual_check.json",
             f"{visual_json} 不存在；{len(required_visual)} 个视觉项需要结构化销号"
-            f"{hint}。生成清单：python3 "
+            f"{hint}。销号命令：python3 "
             f".claude/skills/gmt_plot-pipeline/scripts/visual_inspect.py --workdir . "
-            f"--write-visual-scaffold")
+            f"--approve <ID> --evidence '<看到的>'")
     else:
         try:
             vj = load_json(visual_json)

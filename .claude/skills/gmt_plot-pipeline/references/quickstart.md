@@ -102,10 +102,16 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/visual_inspect.py --workdir . \
 文字可读性只在缺陷指向时看 90 dpi `crop_<id>.png` 或 110 dpi `diff_NN_<id>.png`。
 step PDF 不是日常视觉材料，只有 `defects.json` 指向某步时才打开对应图。
 summary 顶部的 `priority` 是处理顺序；contact sheet 只作索引，相同 bbox 的 crop 已去重。
-把逐项结论从 `build/visual_check.pending.json` 编辑进 `build/visual_check.json`：每个
-visual acceptance/覆盖盲区项一个 `status=PASS`、具体 `evidence`、非空
-`reviewed_artifacts`（实际打开过的 crop/overview/PDF）、必要 `artifact`；
-`build/visual_check.md` 只作摘要（必做，不是可选）。
+逐项销号（不要手改 JSON）：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/visual_inspect.py --workdir . \
+    --approve A1 --evidence "看得见的具体现象（范围/遮挡/压字/配色）"
+```
+
+一次一个 id；`--reviewed` 可列出实际打开的文件，默认记该 id 的 crop 和 overview。
+工具负责写 PASS、当前 PDF 指纹和 `build/visual_check.md` 摘要；
+覆盖盲区项另需存在的 `artifact`（默认最终 PDF）。
 然后重跑一次 closeout（内含 finalize `--ensure`）：
 
 ```bash

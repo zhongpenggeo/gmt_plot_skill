@@ -12,9 +12,11 @@ Writes, under ``build/inspect/``:
     summary.md                  one-page review sheet and exact next command
     ../visual_check.pending.json  manual checkoff scaffold (never PASS)
 
-The machine checks remain in ``defects.json``.  This command deliberately does
-not create ``visual_check.json``: a human or Agent must look at the evidence and
-write PASS/FAIL plus a concrete evidence string.
+The machine checks remain in ``defects.json``.  A plain run only scaffolds the
+pending list; ``--approve <ID> --evidence '<what you saw>'`` is the supported way
+to close one id (it writes PASS + reviewed files into ``visual_check.json`` and
+regenerates the markdown summary).  Nothing is approved without an explicit id
+and a concrete evidence string.
 """
 import argparse
 import datetime as _dt
@@ -481,10 +483,10 @@ def _summary_md(path, ctx):
         "## Next command",
         "",
         "```bash",
-        "# edit visual_check.pending.json -> status PASS/FAIL + concrete evidence",
-        "cp build/visual_check.pending.json build/visual_check.json",
-        "python3 .claude/skills/gmt_plot-pipeline/scripts/finalize.py \\",
-        "  --workdir . --ensure --rerun",
+        "# one PASS row per id; reviewed_artifacts defaults to its crop",
+        "python3 .claude/skills/gmt_plot-pipeline/scripts/visual_inspect.py \\",
+        "  --workdir . --approve <ID> --evidence '<what you actually saw>'",
+        "python3 .claude/skills/gmt_plot-pipeline/scripts/closeout.py --workdir .",
         "```",
         "",
         "Do not bulk-replace PENDING with PASS.  A pending row is an unverified",
@@ -493,6 +495,78 @@ def _summary_md(path, ctx):
         "",
     ]
     path.write_text("\n".join(lines))
+
+
+def _approve(args, wd, build, final, final_rel, pdf_hash, pending_items,
+             overview):
+    """Write one PASS row per id into visual_check.json (+ a summary md)."""
+    evidence = (args.evidence or "").strip()
+    if not evidence:
+        print("approve: --evidence is required (what you actually saw)",
+              file=sys.stderr)
+        return 2
+    if not final.exists():
+        print(f"approve: final PDF missing ({final})", file=sys.stderr)
+        return 1
+    by_id = {str(item["id"]): item for item in pending_items}
+    unknown = [i for i in args.approve if i not in by_id]
+    if unknown:
+        print("approve: unknown visual id(s): " + ", ".join(unknown),
+              file=sys.stderr)
+        print("  valid ids: " + ", ".join(by_id), file=sys.stderr)
+        return 2
+    visual_path = pathlib.Path(args.visual_json)
+    if not visual_path.is_absolute():
+        visual_path = wd / visual_path
+    data = load_json(visual_path) if visual_path.exists() else {}
+    items = [it for it in (data.get("items") or []) if isinstance(it, dict)]
+    shared_reviewed = []
+    for raw in args.reviewed or []:
+        shared_reviewed.extend(x.strip() for x in str(raw).split(",") if x.strip())
+    for vid in args.approve:
+        row = by_id[vid]
+        reviewed = list(shared_reviewed)
+        if not reviewed:
+            candidates = [row.get("suggested_crop"),
+                          rel(overview, wd) if overview else ""]
+            reviewed = [c for c in candidates
+                        if c and (wd / c).is_file()]
+        if not reviewed:
+            print(f"approve: {vid}: no reviewed artifact is available; "
+                  "pass --reviewed <file>", file=sys.stderr)
+            return 2
+        item = {
+            "id": vid,
+            "status": "PASS",
+            "evidence": evidence,
+            "artifact": args.artifact or row.get("artifact") or final_rel,
+            "reviewed_artifacts": reviewed,
+        }
+        items = [it for it in items if str(it.get("id")) != vid] + [item]
+    visual_path.write_text(json.dumps(
+        {"pdf_sha256": pdf_hash, "items": items},
+        ensure_ascii=False, indent=2) + "\n")
+
+    # visual_check.md is the human-readable summary of the same record.
+    md = ["# 视觉自检摘要", "",
+          f"- PDF: `{final_rel}`", f"- pdf_sha256: `{pdf_hash}`", ""]
+    for it in items:
+        md.append(f"- **{it.get('id')}** {it.get('status')}: "
+                  f"{it.get('evidence', '')}")
+        reviewed = it.get("reviewed_artifacts") or []
+        if reviewed:
+            md.append("  - 查看过: " + ", ".join(f"`{r}`" for r in reviewed))
+    (build / "visual_check.md").write_text("\n".join(md) + "\n")
+
+    approved = {str(it.get("id")) for it in items
+                if str(it.get("status", "")).upper() == "PASS"}
+    remaining = [str(row["id"]) for row in pending_items
+                 if str(row["id"]) not in approved]
+    print(f"approve: {', '.join(args.approve)} -> PASS; "
+          f"json={rel(visual_path, wd)} md={rel(build / 'visual_check.md', wd)}")
+    print("approve: remaining PENDING: "
+          + (", ".join(remaining) if remaining else "none"))
+    return 0
 
 
 def main():
@@ -506,6 +580,15 @@ def main():
                     help="default: manifest.final, then build/out.pdf")
     ap.add_argument("--write-visual-scaffold", action="store_true",
                     help="write build/visual_check.pending.json (recommended)")
+    ap.add_argument("--approve", action="append", default=[], metavar="ID",
+                    help="close one visual id as PASS (repeatable; needs --evidence)")
+    ap.add_argument("--evidence", default="",
+                    help="concrete observation for --approve")
+    ap.add_argument("--reviewed", action="append", default=[], metavar="PATH",
+                    help="file actually opened (repeatable or comma-separated)")
+    ap.add_argument("--artifact", default="",
+                    help="artifact for a coverage-blind id (default: final PDF)")
+    ap.add_argument("--visual-json", default="build/visual_check.json")
     args = ap.parse_args()
 
     wd = pathlib.Path(args.workdir).resolve()
@@ -594,6 +677,12 @@ def main():
     }
     pending_path = build / "visual_check.pending.json"
     pending_path.write_text(json.dumps(pending, ensure_ascii=False, indent=2))
+
+    if args.approve:
+        code = _approve(args, wd, build, final, final_rel, pdf_hash,
+                        pending_items, overview)
+        if code:
+            return code
 
     summary_path = inspect_dir / "summary.md"
     _summary_md(summary_path, {

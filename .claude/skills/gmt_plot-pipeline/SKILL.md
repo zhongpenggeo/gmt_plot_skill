@@ -263,9 +263,10 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir . --render-plan plan.j
    `build/inspect/summary.md`；总览是 30 dpi，局部裁剪才用 90 dpi。文字/细线看不清是正常的，
    不要用 30 dpi 判可读性；只有缺陷指向时才看 diff 或局部裁剪
 3. 先按 `build/visual_check.pending.json` 顶部的 `priority[]` 处理 FAIL、盲区、高价值
-   WARN，再逐项看 crop；把确认项改为 PASS、写具体 evidence，并在
-   `reviewed_artifacts[]` 列出实际打开的文件。不确定/未看过的项保持 PENDING。
-   `build/visual_check.md` 只作摘要
+   WARN，再逐项看 crop；确认后用
+   `visual_inspect.py --workdir . --approve <ID> --evidence '<看到的>'` 销号
+   （自动写 PASS、当前 PDF 指纹和 viewed 文件；`build/visual_check.md` 同步生成）。
+   不确定/未看过的项保持 PENDING
 4. 补完视觉销号后重跑一次 `closeout.py --workdir .`（内含 `finalize --ensure`），
    确认交付链闭合；只有要验证脚本脱离 plan 可复现时才加 `--rerun`。之后再进入打磨循环
 
@@ -318,7 +319,8 @@ measure 只判几何，不判内容。0 FAIL 之后仍必须自己看一眼最�
        --plan plan.json --manifest build/manifest.json --write-visual-scaffold
    ```
    它复用 `build/preview/lowres/final.png`、`contact.png`，按 bbox 去重后只生成少量局部
-   裁剪、`build/inspect/summary.md` 和 `build/visual_check.pending.json`；不会自动写 PASS。
+   裁剪、`build/inspect/summary.md` 和 `build/visual_check.pending.json`；
+   只有显式 `--approve <ID> --evidence ...` 才会写 PASS。
    `summary.md` 顶部是优先队列，contact sheet 只是索引，不要默认逐张打开。
    先看 `build/inspect/overview.png`（30 dpi）。
    它足够判断整体版式、配色、留白、元素出界；8pt 字在 30 dpi 只有约 3px 高，
@@ -333,21 +335,17 @@ measure 只判几何，不判内容。0 FAIL 之后仍必须自己看一眼最�
    - **可读性**：图例文字是否压色块、标注是否被遮挡、纹理是否可辨；
    - **版式**：图例是否压住关键数据、留白是否失衡、边框/刻度是否正确；
    - **输出**：页面是否裁边、分辨率是否够、PDF 是否可打开。
-4. 从 `build/visual_check.pending.json` 编辑成机器可读的 `build/visual_check.json`：
-   `plan.acceptance` 中每个
-   `check.type=="visual"` 的条目，以及 defects.coverage 中 `unverified`/`visual_only`
-   指向的条目，都必须有且只有一个 `status=PASS`、具体 `evidence`、非空且真实存在的
-   `reviewed_artifacts`；覆盖盲区项还要有真实存在的 `artifact`。顶层 `pdf_sha256`
-   必须是当前最终 PDF 的哈希：
-   ```json
-   {"pdf_sha256": "<sha256>", "items": [
-     {"id": "A1", "status": "PASS", "evidence": "东南视角可见；城市点未被遮挡",
-      "artifact": "build/out.pdf",
-      "reviewed_artifacts": ["build/inspect/crop_A1.png"]}
-   ]}
+4. 用 `--approve` 逐项销号，**不要手改 JSON**：
+   ```bash
+   python3 ${CLAUDE_SKILL_DIR}/scripts/visual_inspect.py --workdir . \
+       --approve A1 --evidence "东南视角可见；城市点未被遮挡"
    ```
-   `build/visual_check.md` 只作人读摘要，不能代替 JSON。漏项、FAIL、空证据、
-   没列实际看过的文件或 PDF 指纹不符都不能交付。
+   一次一个 id，`--evidence` 必填；`--reviewed` 可显式列出实际打开的文件，
+   默认记该 id 的 `build/inspect/crop_<id>.png` 和 overview。工具写入
+   `build/visual_check.json`（PASS + 当前 `pdf_sha256`）并同步生成
+   `build/visual_check.md`。`plan.acceptance` 的 visual 项和 defects.coverage
+   的 `unverified`/`visual_only` 项都必须销号；覆盖盲区项另需存在的 `artifact`
+   （默认最终 PDF）。漏项、FAIL、空证据、PDF 指纹不符都不能交付。
    发现问题 → **即使 measure 是 0 FAIL 也进入阶段五**。
 5. 这一步不是额外模型调用：执行 Agent 本身就有多模态能力。不要为了“自检”再启动
    一个独立 review Agent；只有用户要求独立复核时才走阶段四点五。
@@ -376,6 +374,10 @@ plan/manifest/final PDF 指纹未变时复用 `defects.json`（[skip] measure）
 同源；manifest 有 final 和全部 `steps/`；`build/plot.py` 存在、语法正确、含 `savefig`；
 `build/visual_check.json` 覆盖所有视觉项、证据真实且 PDF 指纹一致；最终 PDF 能打开。结果写到
 `build/finalize.json`，退出码 0 才是 READY。
+
+**日常只读 `build/build_report.json`**：closeout 把 preflight/defects/finalize/visual
+合并成一份 `status` + `machine` + `visual` + `next`，不用逐个打开分项 JSON；
+需要原始证据时再下钻 `preflight.json`/`defects.json`/`finalize.json`。
 
 `closeout.py` 默认不跑昂贵的 clean-copy `--rerun`，返回码：`0=READY`、
 `3=机器检查通过但视觉项仍 PENDING`、`1=机器/渲染失败`。看到 3 时只补人工证据，
@@ -449,7 +451,8 @@ measure 的 FAIL 说成通过。
    `build/manifest.json`、`build/plot.py`（所有路线的交付脚本）、`build/steps/`、
    `build/preview/`（含 `lowres/`）、`build/defects.json`、`build/visual_check.json`、
    `build/visual_check.md`（摘要）、`build/render.log`、`build/log_audit.json`、
-   `build/domain_audit.json`、`build/semantic_audit.json`、`build/finalize.json`；
+   `build/domain_audit.json`、`build/semantic_audit.json`、`build/finalize.json`、
+   `build/build_report.json`（上述检查的合并摘要，日常只读它）；
    人工确认时还有 `plan_review.json`。
    跑了独立复核时还有
    `build/review/`（`final.png`、`review_packet.md`、`review_model.json`、`review_findings.json`）。
