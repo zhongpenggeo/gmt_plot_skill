@@ -58,7 +58,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
 | 栅格掩膜 / 陆地裁剪 / 纹理填充 | 模板 | `template_clipped_image.py`、`template_patterns.py` | 两个同名模板 | `../../gmt_plot-plot/references/templates/README.md` |
 | 网格化方法对比 / 海岸掩膜 / grdclip | 模板 | 每面板独立预处理；共享 `layout.panels`，不强行套结构化 subplot | `template_clipped_image.py` 作掩膜骨架 | 模板 README 的预处理段、`../../gmt_plot-plot/references/pygmt-gotchas.md` |
 | 斜轴 Mercator、旋转构造带 | 支持结构化 `Oa` / `OA`（含原生 `+r` 和兜底重采样） | `map.oblique: true`，投影字符串从投影指南抄 | `single_map.json` 作平面骨架；斜轴配方见指南 | `references/projection-guide.md` §3、`../../gmt_plot-plot/references/oblique-mercator.md` |
-| 分类多边形（OGR/GMT 地质图） | 支持 `categorical` 图层 | `categorical` + `category_field` + CPT；默认原生渲染保留洞拓扑 | 无独立 plan 范例 | `../../gmt_plot-plot/SKILL.md` 的分类图层段、`../../gmt_plot-plot/references/categorical-ogr-gmt.md` |
+| 分类多边形（OGR/GMT 地质图） | 支持 `categorical` 图层 | `categorical` + `category_field` + CPT；默认原生渲染保留洞拓扑 | 无独立 plan 范例 | `../../gmt_plot-plot/references/full-guide.md` 的分类图层段、`../../gmt_plot-plot/references/categorical-ogr-gmt.md` |
 
 ## 参数入口
 

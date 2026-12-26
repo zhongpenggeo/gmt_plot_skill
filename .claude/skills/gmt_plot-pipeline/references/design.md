@@ -123,7 +123,7 @@ for el in plan["elements"]:
 ## 5. 测量契约
 
 G1–G6、T1–T3、D1 的断言、期望值来源、容差与 FAIL/WARN 级别，以及 `defects.json`
-的字段和退出码，只在 `../../gmt_plot-verify/SKILL.md` 维护；本节不复制一份，避免两处漂移。
+的字段和退出码，只在 `../../gmt_plot-verify/references/full-guide.md` 维护；本节不复制一份，避免两处漂移。
 
 测量实现上的两个非显然设计留在这里：
 

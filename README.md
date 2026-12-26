@@ -50,8 +50,9 @@ not read `plan.json` at runtime. Implementation details: `.claude/skills/gmt_plo
 | `gmt_plot-polish` | 反馈 → 改 `plan.json` → 重渲染 → 重测量 |
 | `gmt_plot-compare` | *可选*。fresh context 独立复核，不是主流程必需 |
 
-流程与各阶段的进入条件只在 `gmt_plot-pipeline/SKILL.md`；各技能自己的能力边界在自己的
-SKILL.md，不在这里重复。
+流程与各阶段的进入条件只在 `gmt_plot-pipeline/SKILL.md`。各阶段技能是**一页阶段卡**
+（入口、命令、产物、硬规则）；完整步骤与细节在各自 `references/full-guide.md`，
+按需读取，不默认进上下文。
 
 常用版式（单图、双图、多图、图中图、XY、投影、3D、掩膜/纹理）先用
 `python3 .claude/skills/gmt_plot-plan/scripts/route.py --list` 查询机器注册表，
@@ -113,9 +114,9 @@ gmt_plot_skill/
 │   ├── gmt_plot-plan/{SKILL.md,references/,scripts/}
 │   ├── gmt_plot-download/{SKILL.md,references/}
 │   ├── gmt_plot-plot/{SKILL.md,references/,scripts/}
-│   ├── gmt_plot-verify/{SKILL.md,scripts/}
-│   ├── gmt_plot-polish/{SKILL.md,agents/}
-│   └── gmt_plot-compare/{SKILL.md,scripts/,agents/}
+│   ├── gmt_plot-verify/{SKILL.md,references/,scripts/}
+│   ├── gmt_plot-polish/{SKILL.md,references/,agents/}
+│   └── gmt_plot-compare/{SKILL.md,references/,scripts/,agents/}
 ├── assets/                          # 评测生成图与参考图
 ├── docs/                            # 评测对比等公开文档
 ├── environment.yml                  # 依赖真源
@@ -130,7 +131,8 @@ SKILL.md 里的路径都以**该技能自己的目录**为基准，命令统一�
 （Claude Code 加载时替换成绝对路径），相邻技能写成
 `${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/...`。plan 阶段运行时引用的范例放在
 `gmt_plot-plan/references/plan-examples/`：同技能裸 `scripts/`、`references/`、`agents/`
-按技能根解析，带 `./` 或 `../` 的路径按当前文档所在目录解析。发布技能不得引用
+按技能根解析；`references/full-guide.md` 内的路径同样按技能根解析（文件顶部有说明）。
+发布技能不得引用
 `cases/`、`test/`、`GMT_demo/`。
 
 ## 中间产物
