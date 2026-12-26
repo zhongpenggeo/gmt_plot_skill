@@ -51,7 +51,7 @@ not read `plan.json` at runtime. Implementation details: `.claude/skills/gmt_plo
 | `gmt_plot-compare` | *可选*。fresh context 独立复核，不是主流程必需 |
 
 流程与各阶段的进入条件只在 `gmt_plot-pipeline/SKILL.md`。各阶段技能是**一页阶段卡**
-（入口、命令、产物、硬规则）；完整步骤与细节在各自 `references/full-guide.md`，
+（入口、命令、产物、硬规则）；完整步骤与细节在各自的 `<skill>/references/full-guide.md`，
 按需读取，不默认进上下文。
 
 常用版式（单图、双图、多图、图中图、XY、投影、3D、掩膜/纹理）先用
@@ -131,7 +131,7 @@ SKILL.md 里的路径都以**该技能自己的目录**为基准，命令统一�
 （Claude Code 加载时替换成绝对路径），相邻技能写成
 `${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/...`。plan 阶段运行时引用的范例放在
 `gmt_plot-plan/references/plan-examples/`：同技能裸 `scripts/`、`references/`、`agents/`
-按技能根解析；`references/full-guide.md` 内的路径同样按技能根解析（文件顶部有说明）。
+按技能根解析；`full-guide.md` 内的路径同样按技能根解析（文件顶部有说明）。
 发布技能不得引用
 `cases/`、`test/`、`GMT_demo/`。
 
@@ -150,7 +150,7 @@ SKILL.md 里的路径都以**该技能自己的目录**为基准，命令统一�
 | `build/manifest.json` | plot | 快照 → 图层/元素 的映射，measure 依赖它 |
 | `build/render.log` | plot | `GMT_VERBOSE=d` 的 stderr；辅助证据，缺失不阻断准确性门禁 |
 | `build/log_audit.json` | verify | 渲染日志中的 GMT/psconvert warning、error 和命令偏差 |
-| `build/semantic_audit.json` | verify | G9–G12：投影命令/独立探针、色标 CPT、legend 文字、比例尺命令 |
+| `build/semantic_audit.json` | verify | G9–G13：投影命令/独立探针、色标 CPT、legend 文字、比例尺命令、坐标注记 |
 | `build/inspect/` | verify | 30 dpi 总览、接触表、缺陷 diff、局部裁剪与 `summary.md` |
 | `defects.json` | verify | FAIL/WARN 列表，带检查编号与归属 |
 | `build/visual_check.pending.json` | verify | 优先队列 + 去重 crop + 必看项；不会自动写 PASS |

@@ -16,7 +16,9 @@ three independent places:
 Scale bars are checked as commands only.  We do not infer a single physical
 kilometre truth from a projection whose scale varies across the map.
 
-Rules: G9 projection, G10 colour bar/CPT, G11 legend content, G12 scale bar.
+Rules: G9 projection, G10 colour bar/CPT, G11 legend content, G12 scale bar,
+G13 coordinate annotations (plan asks for them but the PDF shows none, or a
+``frame`` item such as ``["f", "WSne"]`` silently disables them).
 """
 import argparse
 import datetime as _dt
@@ -800,6 +802,130 @@ def _new_text_spans(current, previous, tolerance=3.0):
     return new
 
 
+AXIS_NEEDLES = (
+    "标注经纬度", "经纬度标注", "经纬度注记", "注记经纬度", "标经纬度",
+    "经度注记", "纬度注记", "坐标注记", "轴注记", "刻度标注",
+    "annotated axes", "axis annotation", "axis label", "tick label",
+    "lon/lat label", "coordinate label",
+)
+AXIS_LABEL_RE = re.compile(
+    r"^[−-]?\d+(?:\.\d+)?(?:°[^A-Za-z]*)?[NSEW]?$"   # 137°30'E, 30°N, 0°
+    r"|^[−-]?\d+(?:\.\d+)?$"                        # projected/meters/depth
+)
+FRAME_FLAG_RE = re.compile(r"^[WESNwesnafg]+$")
+ANNOTATION_ITEM_RE = re.compile(r"^[XYZxyz]?a")     # -B item "af", "xa60f30"
+
+
+def _axis_requirement(plan):
+    """Plan prose that explicitly asks for coordinate annotations.
+
+    Kept to affirmative phrasings: a bare "经纬度" also appears in requirement
+    text that asks for ticks *without* labels, so it is not a needle.
+    """
+    texts = []
+    for item in plan.get("acceptance") or []:
+        if isinstance(item, dict):
+            for key in ("description", "text", "requirement"):
+                if item.get(key):
+                    texts.append(str(item[key]))
+    for key in ("note", "notes", "description", "title"):
+        if plan.get(key):
+            texts.append(str(plan[key]))
+    matched = []
+    for text in texts:
+        lowered = text.casefold()
+        if any(needle in lowered for needle in AXIS_NEEDLES) and text not in matched:
+            matched.append(text)
+    map_plan = plan.get("map") if isinstance(plan.get("map"), dict) else {}
+    frame = map_plan.get("frame")
+    for value in ([frame] if isinstance(frame, str) else (frame or [])):
+        if any(ANNOTATION_ITEM_RE.match(part)
+               for part in re.split(r"\+", str(value))):
+            snippet = f"map.frame={value}"
+            if snippet not in matched:
+                matched.append(snippet)
+    return matched
+
+
+def _frame_flag_items(commands):
+    """Bare ``-B`` frame items such as ``f`` or ``WSne`` (not ``xa6f3``)."""
+    items = []
+    for command in commands:
+        for value in command["options"].get("B") or []:
+            for part in re.split(r"\+", str(value)):
+                if part and FRAME_FLAG_RE.match(part):
+                    items.append((command, part))
+    return items
+
+
+def _command_annotation_items(commands):
+    """``-B`` items that ask GMT for annotations, e.g. ``af`` or ``xa60f30``."""
+    items = []
+    for command in commands:
+        for value in command["options"].get("B") or []:
+            for part in re.split(r"\+", str(value)):
+                if part and ANNOTATION_ITEM_RE.match(part):
+                    items.append((command, part))
+    return items
+
+
+def _coordinate_labels(spans):
+    return [span["text"] for span in spans
+            if AXIS_LABEL_RE.match(span["text"].replace(" ", ""))]
+
+
+def audit_axes(plan, commands, manifest_path):
+    """G13: annotations the plan or the commands ask for must reach the PDF."""
+    required = _axis_requirement(plan)
+    annotating = _command_annotation_items(commands)
+    if not required and not annotating:
+        return [], [], [{"kind": "AXIS_ANNOTATION", "status": "not_applicable",
+                         "reason": "plan and commands do not ask for annotations"}]
+
+    defects, items = [], []
+    manifest = load_json(manifest_path) if pathlib.Path(manifest_path).exists() else {}
+    final = manifest.get("final")
+    spans, error = (None, "manifest has no final PDF") if not final \
+        else _pdf_text_spans(final)
+    labels = _coordinate_labels(spans) if spans else []
+    muted = [(command, part) for command, part in _frame_flag_items(commands)
+             if "f" in part and "a" not in part]
+
+    item = {"element": "axes", "status": "unverified",
+            "requirement": (required[0][:160] if required
+                            else next((c["command"] for c, _ in annotating), "")),
+            "coordinate_labels": len(labels), "sample": labels[:6]}
+    if len(labels) >= 2:
+        item["status"] = "PASS"
+    elif muted:
+        command, part = muted[0]
+        item["reason"] = f"frame 项 '{part}' 含 'f' 但无 'a'，关闭了全部注记"
+        defects.append({
+            "severity": "FAIL", "rule": "G13", "element": "axes",
+            "message": f"frame 项 '{part}' 含 'f' 标志且无 'a'，会关闭全部坐标注记"
+                       f"（GMT 6.7 实测）；要注记须写 'af'",
+            "expected": "af", "observed": part,
+            "step": command.get("step"), "line": command["line"],
+        })
+    elif spans is None:
+        item["reason"] = f"cannot read final PDF: {error}"
+    else:
+        item["reason"] = "最终 PDF 文本层没有任何坐标标签"
+        defects.append({
+            "severity": "FAIL", "rule": "G13", "element": "axes",
+            "message": "计划/命令要求坐标注记，但最终 PDF 里一处坐标标签也没有",
+            "expected": (required[0][:120] if required
+                         else annotating[0][1]),
+            "observed": len(labels),
+            "step": annotating[0][0].get("step") if annotating else None,
+        })
+    items.append(item)
+    status = "checked" if item["status"] == "PASS" else "unverified"
+    coverage = [{"kind": "AXIS_ANNOTATION", "status": status,
+                 "coordinate_labels": len(labels)}]
+    return items, defects, coverage
+
+
 def compare_legend_texts(expected, observed):
     """Compare ordered legend labels.  Empty extraction is unverified, not PASS."""
     expected = [re.sub(r"\s+", " ", str(v)).strip() for v in expected]
@@ -1041,10 +1167,12 @@ def audit(log_path, plan_path, manifest_path, out_path=None):
         audit_legends(plan, commands, manifest_path)
     scalebar_items, scalebar_defects, scalebar_coverage = \
         audit_scalebars(plan, commands)
+    axis_items, axis_defects, axis_coverage = \
+        audit_axes(plan, commands, manifest_path)
     defects = (projection_defects + colorbar_defects
-               + legend_defects + scalebar_defects)
+               + legend_defects + scalebar_defects + axis_defects)
     coverage = (projection_coverage + colorbar_coverage
-                + legend_coverage + scalebar_coverage)
+                + legend_coverage + scalebar_coverage + axis_coverage)
     result = {
         "schema_version": 1,
         "generated_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -1059,6 +1187,7 @@ def audit(log_path, plan_path, manifest_path, out_path=None):
         "colorbars": {"items": colorbar_items, "coverage": colorbar_coverage},
         "legends": {"items": legend_items, "coverage": legend_coverage},
         "scalebars": {"items": scalebar_items, "coverage": scalebar_coverage},
+        "axes": {"items": axis_items, "coverage": axis_coverage},
         "defects": defects,
         "coverage": coverage,
         "summary": {
@@ -1072,6 +1201,7 @@ def audit(log_path, plan_path, manifest_path, out_path=None):
             "colorbars": len(colorbar_items),
             "legends": len(legend_items),
             "scalebars": len(scalebar_items),
+            "axes": len(axis_items),
         },
     }
     if out_path:
@@ -1099,7 +1229,8 @@ def main():
         return 2
     summary = result["summary"]
     print("semantic audit: {colorbars} colourbar(s), {legends} legend(s), "
-          "{scalebars} scalebar(s), {fail} FAIL, {warn} WARN".format(**summary))
+          "{scalebars} scalebar(s), {axes} axis check(s), {fail} FAIL, "
+          "{warn} WARN".format(**summary))
     return 1 if summary["fail"] else 0
 
 

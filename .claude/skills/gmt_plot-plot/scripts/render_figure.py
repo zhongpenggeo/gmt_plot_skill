@@ -2361,16 +2361,16 @@ def main():
                        if isinstance(e, dict)]
             semantic = [e for e in entries
                         if str(e.get("rule", "")).upper()
-                        in {"G9", "G10", "G11", "G12"}]
+                        in {"G9", "G10", "G11", "G12", "G13"}]
             fails = [e for e in entries
                      if str(e.get("severity", "")).upper() == "FAIL"]
             if semantic:
-                print(f"gate: semantic G9-G12: {len(semantic)} item(s)")
+                print(f"gate: semantic G9-G13: {len(semantic)} item(s)")
                 for e in semantic[:4]:
                     print(f"  {e.get('severity')} {e.get('rule')} "
                           f"{e.get('element') or '-'}: {e.get('message')}")
             elif not fails:
-                print("gate: semantic G9-G12 clean")
+                print("gate: semantic G9-G13 clean")
             for e in fails[:3]:
                 print(f"gate: FAIL {e.get('rule')} "
                       f"{e.get('element') or '-'}: {e.get('message')}")

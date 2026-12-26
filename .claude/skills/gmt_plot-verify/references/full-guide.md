@@ -45,6 +45,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
 | G10 | 色标：`-C` 文件、CPT 范围/分段/方向、标签、同 spec 图层 CPT 哈希 | 与 plan 完全一致 | FAIL |
 | G11 | 图例：实际 step PDF 新增文字与 `items[].text` 的存在性/顺序；命令宽度/锚点 | 逐项一致 | FAIL |
 | G12 | 比例尺：实际 `-L` 长度、锚点、偏移、fancy 与 plan；**只查命令** | 与 plan 一致 | FAIL |
+| G13 | 坐标注记：plan 要求经纬度/坐标标注时，最终 PDF 文本层必须真有坐标标签；`-B` 里 `f` 无 `a` 会关掉全部注记 | 至少 2 个坐标标签 | FAIL |
 | L1 | 渲染 stderr 中的 GMT warning | 无 warning | WARN |
 | L2 | 渲染 stderr / GMT API 返回的 error | 无 error | FAIL |
 | L3 | psconvert / Ghostscript 字体、透明等 warning | 无 warning | WARN |
@@ -110,7 +111,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
 `mode=compact|full|legacy`、`policy` 和 `data_layer_attribution`；finalize 会拒绝跨版本拼接的旧缺陷。
 `pdf_probe` 记录最终 PDF 的页数、页面 cm、文字/矢量/位图数量；`log_audit` 记录命令
 warning/error/mismatch 汇总；`data_domain` 记录逐层数据范围、NaN、CPT 与 G8 告警；
-`semantic_audit` 记录 G9–G12 的 summary/coverage，完整证据在 `build/semantic_audit.json`。
+`semantic_audit` 记录 G9–G13 的 summary/coverage，完整证据在 `build/semantic_audit.json`。
 旧 build 缺少日志或数据审计时，对应 coverage 明确写 `unverified`。
 退出码：有 FAIL 为 1，否则 0；WARN 不改变退出码。
 

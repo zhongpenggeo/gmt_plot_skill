@@ -41,7 +41,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --check [--strict
 
 - `build/plot.py`、`build/out.pdf`（唯一交付 PDF）、`build/manifest.json`、
   `build/steps/NN_*.pdf`、`build/preview/lowres/final.png`、`build/cpt/`
-- `build/defects.json` 与 semantic 审计由渲染器自动跑；gate 会打印 G9–G12 与 FAIL 行
+- `build/defects.json` 与 semantic 审计由渲染器自动跑；gate 会打印 G9–G13 与 FAIL 行
 - `build/steps/` 数量 = manifest 条目数（compact 通常 1 + raw 图层 + 元素数）
 - 最终外观看 `lowres/final.png`；差分图会淡化其他层，只用于定位缺陷
 

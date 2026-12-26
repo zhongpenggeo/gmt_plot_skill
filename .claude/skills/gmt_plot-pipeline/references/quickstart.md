@@ -90,7 +90,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 先读 `build/defects.json` 顶层 `pdf_probe`、`log_audit`、`data_domain` 和
 `semantic_audit`：
 L2 是渲染期 error，L1/L3 覆盖 GMT/psconvert warning，L4 是实际命令与 plan 不一致，
-G8 覆盖本地文件/范围/NaN/CPT 饱和，G9–G12 覆盖投影/色标内容/legend 文字/比例尺命令。
+G8 覆盖本地文件/范围/NaN/CPT 饱和，G9–G13 覆盖投影/色标内容/legend 文字/比例尺命令/坐标注记。
 render gate 会直接打印 semantic 项和前几条 FAIL（规则+元素+消息），日常不用另开 JSON；
 要完整证据时才下钻 `build/semantic_audit.json`。再跑一次统一检查包：
 

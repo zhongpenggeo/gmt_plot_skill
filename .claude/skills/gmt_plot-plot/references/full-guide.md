@@ -63,6 +63,7 @@ FAIL 直接停止；需要真实 GMT 语法探针时加 `--smoke`。
   这些 GMT 6.7 / PyGMT 0.19 的实测行为逐条记在
   `references/pygmt-gotchas.md` §3–§6，写代码前先读，不要在 SKILL 里另抄一份。
   - 一次 basemap 里传两个 `-B`（如 `af` + `WSne`）可能把图框描两遍，两圈线相距约 0.1cm；measure 会在近等面积候选里取内圈，不要被外圈多出的 0.2cm 吓到
+  - **`frame` 里必须留 `a`**：`["f", "WSne"]` 和 `["WSne"]` 一个注记都不画（GMT 6.7 实测；案例 00 因此交了张没有经纬度的图）。要避免双线就保留 `af`、让 measure 取内圈，别把 `a` 删成 `f`；G13 会查最终 PDF 里到底有没有坐标标签
 - 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw / categorical /
   **subplot** / **grdview** / **plot3d**；element：colorbar / legend / scalebar / northarrow /
   inset / text / panel_label（`frame` 元素仍只走手写/模板路线）
