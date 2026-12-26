@@ -57,7 +57,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/route.py --show <pattern>
 | 症状 / 需求信号 | 先读 | 先做 |
 |---|---|---|
 | 不确定图型/版式路线（单图、双图、多图、图中图、投影、3D、XY、掩膜/纹理） | 先跑 `route.py --list`；再读 `../gmt_plot-plan/references/pattern-catalog.md` 与匹配的范例/模板 | 把 pattern/reference/fallbacks 写入 plan，再抄已验证结构；不要盲目从模板改整张图 |
-| 投影陌生、`Oa`/斜轴、跨经度、高纬、极区 | `../gmt_plot-plan/references/projection-guide.md`；斜轴再读 `../gmt_plot-plot/references/oblique-mercator.md` | plan 写 `render_mode: structured`，直接跑 `render_figure.py`；不要用 `psbasemap` 连续试探 `-JOa` |
+| 投影陌生、`Oa`/斜轴、跨经度、高纬、极区 | `../gmt_plot-plan/references/projection-guide.md`；斜轴再读 `../gmt_plot-plot/references/oblique-mercator.md` | plan 写 `render_mode: structured`，跑 `closeout.py --render-plan plan.json`；不要用 `psbasemap` 连续试探 `-JOa` |
 | `layout.panels`、多面板、面板间距 | `../gmt_plot-plan/references/layout-guide.md` + `../gmt_plot-plot/SKILL.md` 的 subplot 段 | 结构化 `subplot`；渲染器支持时不要抄模板 |
 | 色标位置/朝向/厚度/字号 | `../gmt_plot-plan/references/cpt-guide.md` + `../gmt_plot-plot/references/pygmt-gotchas.md` §3 | 改 plan 的 `colorbar` 字段后重跑 |
 | 图例压图、两个图例堆叠、图例内文字压色块 | `../gmt_plot-plan/references/layout-guide.md` 的 relations 段 + `../gmt_plot-plot/references/pygmt-gotchas.md` §4 | 写 `relations`，不要靠 `offset_cm` 硬堆 |
@@ -127,13 +127,11 @@ case 11 就是这么丢掉最后那次“去掉压标题标签”的修复的：
 
 ```
 用户需求 → [1.计划 plan.json + preflight] → [2.下载数据]
-         → [3.渲染 render_figure.py / closeout.py] → [4.校验 measure.py]
-                                          ↓ 0 FAIL
-                                    [4.1 visual_inspect + 视觉自检（必做）]
-                                          ↓
-                                    [4.2 finalize 交付门] → READY → 交付
+         → [3.closeout.py：渲染 + measure + inspect + finalize]
+                                          ↓ 0 FAIL、视觉项已销号
+                                    READY → 交付
                                           ↓ 缺件 / FAIL / 视觉问题
-                                    [5.修饰 polish] ── 改 plan、重跑 3–4 ──┘
+                                    [4.修饰 polish] ── 改 plan、重跑 3 ──┘
 
 可选旁路：[独立复核（fresh context，仅用户要求）] → 反馈给 polish
 ```
@@ -221,12 +219,14 @@ python3 -c "import pygmt, fitz; print('pygmt', pygmt.__version__, '| pymupdf', f
 调用 `gmt_plot-plot`。
 
 ```bash
-# 结构化图：一条命令完成 preflight、渲染、measure、inspect、finalize
+# 唯一入口：preflight → 渲染 → measure → inspect → finalize
+# 退出码 0=READY（停止编辑） 3=只剩视觉销号  1=机器检查失败  4=已冻结
 python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir . --render-plan plan.json
-
-# 也可以只渲染，再显式收尾
-python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
 ```
+
+**不要另起第二条渲染命令。** `render_figure.py` 是 closeout 调用的引擎，只用于
+`--check` / `--list-support` / `build/proto/` 调试；交付版本一律由 closeout 产出，
+避免同一张图渲染 2–3 次。
 
 - PyGMT 是主链路：**不要改用 bash 脚本**（bash 下模块失败仍返回 0，坏图被当成功）。
   渲染器是代码生成器：写出 `build/plot.py` 并执行它，这个脚本就是交付物
@@ -266,15 +266,17 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json 
    WARN，再逐项看 crop；把确认项改为 PASS、写具体 evidence，并在
    `reviewed_artifacts[]` 列出实际打开的文件。不确定/未看过的项保持 PENDING。
    `build/visual_check.md` 只作摘要
-4. 跑一次 `finalize.py --workdir . --ensure --rerun`，确认交付链已经闭合；之后再进入打磨循环
+4. 补完视觉销号后重跑一次 `closeout.py --workdir .`（内含 `finalize --ensure`），
+   确认交付链闭合；只有要验证脚本脱离 plan 可复现时才加 `--rerun`。之后再进入打磨循环
 
 这一步是防止“80 轮都在调图、最后没有 defects/finalize”的预算事故：
 先形成 plan → render → measure → inspect → visual → finalize 的完整闭环，再迭代。
 
 **首图时限**：拿到 plan 后的前 ~15 次工具调用内必须跑出第一张完整图（粗样式也算）。
 如果 projection 含 `Oa`（斜轴）或 plan 声明了 `layout.panels`，第一选择是
-`render_figure.py`：斜轴默认用 GMT 原生 `-Rwest/south/east/north+r` 矩形框，
-直接铺满网格并输出 `build/out.pdf`；只有原生框尺寸匹配不了时才回退重采样。
+`closeout.py --render-plan plan.json`（内部 `render_figure.py`）：斜轴默认用 GMT 原生
+`-Rwest/south/east/north+r` 矩形框，直接铺满网格并输出 `build/out.pdf`；
+只有原生框尺寸匹配不了时才回退重采样。
 手写/模板只作为失败后的兜底。
 
 **缺件先查 checkpoint**：`checkpoint.py --stage render` 现在会把
@@ -352,14 +354,15 @@ measure 只判几何，不判内容。0 FAIL 之后仍必须自己看一眼最�
 
 ## 阶段四点二：finalize 交付门（必做）
 
-视觉自检写完后跑一次 finalize。它不判美丑，只确认“可复核、可复现”的产物齐全且互相一致。
-**第一次 measure 0 FAIL 后就先跑一次**（让 plan/preflight/defects/visual JSON 早落盘），
-修饰完成后再跑一次作为最终门禁：
+视觉自检写完后重跑一次 closeout（内含 finalize）。它不判美丑，只确认“可复核、可复现”的
+产物齐全且互相一致。**第一次 measure 0 FAIL 后就先跑一次**（让 plan/preflight/defects/
+visual JSON 早落盘），修饰完成后再跑一次作为最终门禁：
 
 ```bash
-# 一条命令完成 inspect + finalize（结构化图可再加 --render-plan plan.json）
+# 首选：一条命令完成 inspect + finalize（结构化图加 --render-plan plan.json）
 python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir .
 
+# 只在需要验证“脚本脱离 plan 可复现”时，才单独跑带 --rerun 的 finalize
 python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --ensure --rerun
 # 若最终图是探索阶段的原型，例如 build/proto3.pdf：
 python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --ensure --rerun --promote build/proto3.pdf

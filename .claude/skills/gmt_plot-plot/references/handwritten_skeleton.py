@@ -37,7 +37,7 @@ minimal, hand-authored plan with render_mode="handwritten" (or "template"):
 Select the route first with gmt_plot-plan/scripts/route.py --list/--show.
 preflight.py checks that plan, measure.py uses its frame_cm for G2-G5, and
 finalize.py refuses to deliver without it.  Close with
-`finalize.py --workdir . --ensure --rerun`.
+`closeout.py --workdir .` (it runs finalize `--ensure`).
 
 This script is the deliverable, though: it must still run when plan.json is
 gone.  Copy the plan's page_cm / frame_cm / font size into the CONFIG block

@@ -287,8 +287,8 @@ def main():
         print("  then fill one PASS item per visual id (PASS + evidence + "
               "reviewed_artifacts) in build/visual_check.pending.json")
         print("  copy it to build/visual_check.json")
-        print("  finish: python3 .claude/skills/gmt_plot-pipeline/scripts/"
-              "finalize.py --workdir . --ensure --rerun")
+        print("  finish: rerun closeout.py --workdir . "
+              "(it runs finalize --ensure)")
     if errors:
         for error in errors[:8]:
             print(f"  - {error}")

@@ -64,8 +64,9 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
 ## 4. 渲染
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
-# -> 生成 build/plot.py，再执行它 -> 5 steps -> build/out.pdf
+python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir . --render-plan plan.json
+# -> 内部调 render_figure.py：生成 build/plot.py 并执行 -> build/out.pdf
+#    -> measure/inspect/finalize 一次做完
 ```
 
 `build/plot.py` 就是这次出图的完整 PyGMT 源码，可以直接看、直接改、脱离技能单独运行：

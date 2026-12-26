@@ -53,8 +53,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage plan
 
 按图型选起点，不要先手算版式。**图型 → 模板的对应表只在
 `../../gmt_plot-plot/references/templates/README.md` 维护**；二维地图/剖面/色标/图例直接用
-`render_figure.py plan.json`，模板都不覆盖时用
-`../../gmt_plot-plot/references/handwritten_skeleton.py`。
+`closeout.py --workdir . --render-plan plan.json`（内部调 `render_figure.py`），
+模板都不覆盖时用 `../../gmt_plot-plot/references/handwritten_skeleton.py`。
 
 要求：
 
@@ -106,14 +106,16 @@ summary 顶部的 `priority` 是处理顺序；contact sheet 只作索引，相�
 visual acceptance/覆盖盲区项一个 `status=PASS`、具体 `evidence`、非空
 `reviewed_artifacts`（实际打开过的 crop/overview/PDF）、必要 `artifact`；
 `build/visual_check.md` 只作摘要（必做，不是可选）。
-然后跑一次 finalize：
+然后重跑一次 closeout（内含 finalize `--ensure`）：
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --ensure --rerun
+python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir .
 ```
 
-这一步会同时检查 plan/preflight/defects/visual_check/PDF/脚本独立重跑。**不要把它留到
+这一步会同时检查 plan/preflight/defects/visual_check/PDF。**不要把它留到
 最后才第一次跑**；第一次 0 FAIL 后就跑，能提前暴露缺件和 plan 竞态。
+只有要验证脚本脱离 plan 可复现时，才另外跑
+`finalize.py --workdir . --ensure --rerun`。
 
 ## 3. 预算护栏
 
@@ -125,11 +127,11 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --ensure --rerun
 - 探索/修饰写 `build/proto/`（`--outdir build/proto --script build/proto/plot.py`），
   不要过早留下 `build/out.pdf`：评测器会在会话被预算截断时复制当时的
   `build/out.pdf`，之后的修复不会被补送（见 `../SKILL.md` §0.2.1）。
-- 交付前再跑一次 checkpoint + finalize：
+- 交付前再跑一次 checkpoint + closeout：
 
 ```bash
 python3 ${CLAUDE_SKILL_DIR}/scripts/checkpoint.py --workdir . --stage verify
-python3 ${CLAUDE_SKILL_DIR}/scripts/finalize.py --workdir . --ensure --rerun
+python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir .
 ```
 
 ## 4. 最常见的四类返工

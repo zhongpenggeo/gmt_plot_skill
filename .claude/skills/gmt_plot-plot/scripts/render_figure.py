@@ -2353,7 +2353,7 @@ def main():
             print("gate: next = read defects.json (pdf_probe/log/data), then "
                   "inspect preview/lowres/final.png, write "
                   "build/visual_check.json per acceptance/coverage id, then "
-                  "finalize.py --workdir . --ensure --rerun")
+                  "rerun closeout.py --workdir .")
         else:
             print(f"gate: measure skipped ({measure} missing)", file=sys.stderr)
     return 0

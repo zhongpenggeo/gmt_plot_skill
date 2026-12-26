@@ -16,13 +16,17 @@ description: >
 
 > **先分诊，再写代码**：projection 含 `Oa`（斜轴 Mercator）或 plan 有
 > `map.oblique` / `layout.panels` 时，先读 `references/oblique-mercator.md`，
-> 并**先跑一次 `render_figure.py`**。渲染器默认用 GMT 原生
+> 并**先跑一次 `closeout.py --render-plan plan.json`**（内部 `render_figure.py`）。渲染器默认用 GMT 原生
 > `-R...+r` 矩形框（网格铺满、四角有区域外数据），产出可测量的
 > `build/out.pdf`；只有原生框尺寸不匹配时才回退重采样。手写/模板只作为
 > 兜底。
 > 不要先用 `psbasemap` 连续试探 `-JOa` 参数——那是案例 11 耗尽 80 轮的路径。
 
-## 首选：用 render_figure.py 从 plan.json 生成脚本并执行
+## 结构化渲染器：render_figure.py（经 closeout 调用）
+
+常规流程不要直接跑本脚本——走 `gmt_plot-pipeline/scripts/closeout.py
+--render-plan plan.json`，它一次完成 preflight、渲染、measure、inspect、finalize。
+只有调试、`--check`/`--list-support`、或 `build/proto/` 原型时才直接调用：
 
 ```bash
 python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
@@ -265,6 +269,9 @@ fig.savefig("build/steps/02_colorbar.pdf", crop=False)
 
 ```bash
 conda activate gmt
+# 常规入口（含 measure/inspect/finalize）：
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-pipeline/scripts/closeout.py --workdir . --render-plan plan.json
+# 仅调试/原型：
 python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --outdir build
 ```
 

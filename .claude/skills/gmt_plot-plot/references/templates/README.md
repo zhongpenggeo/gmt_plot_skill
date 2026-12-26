@@ -19,7 +19,7 @@ measure、finalize。
 `route.fallbacks` 里登记 `kind: template`、缺失能力、参考文件和需要视觉销号的 id。
 
 统一收尾是
-`python3 .claude/skills/gmt_plot-pipeline/scripts/finalize.py --workdir . --ensure --rerun`；
+`python3 .claude/skills/gmt_plot-pipeline/scripts/closeout.py --workdir .`（内含 finalize）；
 不要只跑模板脚本或只写 `visual_check.md` 就结束。
 
 模板脚本是**独立交付物**：运行时**不读** `plan.json`（不变量见
@@ -151,7 +151,7 @@ python3 .../gmt_plot-plan/scripts/preflight.py plan.json
 python build/plot.py
 python3 .../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json
 # 视觉检查写入 build/visual_check.json（md 仅摘要）
-python3 .../gmt_plot-pipeline/scripts/finalize.py --workdir . --ensure --rerun
+python3 .../gmt_plot-pipeline/scripts/closeout.py --workdir .
 ```
 
 版面/色标/文字的实测坑位见 `../pygmt-gotchas.md`；斜 Mercator 见

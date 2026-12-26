@@ -168,9 +168,8 @@ cp defects.json defects_v$v.json 2>/dev/null || true
 ### 4. 改 json 并重跑全链路
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json   # 必须先过
-python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --outdir build
-python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py --manifest build/manifest.json --plan plan.json --out defects.json
+# 一条命令：preflight → 渲染 → measure → inspect → finalize
+python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-pipeline/scripts/closeout.py --workdir . --render-plan plan.json
 ```
 
 preflight 可能因新位置产生新冲突（贴框、与数据重叠的文字、比例尺长度），**以 preflight 为准调整**。
