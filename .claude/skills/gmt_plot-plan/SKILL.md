@@ -4,14 +4,17 @@ description: >
   GMT 绘图流水线的计划阶段。把自然语言需求映射到机器可读 pattern 路由、plan.json、
   参考范例/模板、投影/CPT/多面板配置和 preflight 契约。通常在 gmt-plot-pipeline 内运行；
   只有用户明确要求“只做计划/改 plan/做图型选型”时才单独使用。
-  支持可选的风格参考图件：用户可提供一张参考图件，通过视觉模型提取其风格要素（色标、排版、标注等），
-  并将提取的风格自动融入绘图计划中。
+  默认先建议用户提供一张可选的风格与版式参考图；有图时提取色标、排版、字体、边框等
+  要点并融入计划，最终视觉自检也按同一张图对照。
 ---
 
 # GMT 绘图计划（阶段卡）
 
 目标：产出可 preflight 的 `plan.json`、完整 `plan.md` 和用户确认。
 **完整步骤、schema 表、范例、风格提取见 `references/full-guide.md`。**
+
+开工时若用户还没给参考图，主动建议一次提供“风格与版式参考图”；用户不提供就继续。
+参考图只对照风格与版式，用户文字中的内容与数据要求优先。
 
 ## 硬顺序
 
@@ -20,7 +23,8 @@ description: >
 python3 ${CLAUDE_SKILL_DIR}/scripts/route.py --list
 python3 ${CLAUDE_SKILL_DIR}/scripts/route.py --show <pattern>
 
-# 2. 写 plan.json（先抄 skeleton，再改 region/layers/elements）
+# 2. 写 plan.json（先抄 skeleton，再改 region/layers/elements；有参考图时记录
+#    meta.style_reference / meta.style_reference_notes）
 # 3. 结构检查 + 计划可渲染性
 python3 ${CLAUDE_SKILL_DIR}/scripts/render_plan.py plan.json --output plan.md
 python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plot/scripts/render_figure.py plan.json --check
@@ -38,6 +42,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/plan_review.py record plan.json \
 ## plan.json 必须回答
 
 - `route`：pattern / reference / fallbacks；template/handwritten/raw 逐项解释缺失能力
+- `meta.style_reference` / `meta.style_reference_notes`（可选）：参考图路径，以及提取的
+  配色、排版、字体、边框、组件位置等要点；参考图只约束风格与版式
 - `map`：region、projection、frame_cm（或 3D 的 perspective）
 - `layers` / `elements`：数据层、色标、图例、比例尺、文字、插图；位置用 anchor +
   `offset_cm`/`size_cm`，字号显式；紧贴或堆叠的写 `relations`

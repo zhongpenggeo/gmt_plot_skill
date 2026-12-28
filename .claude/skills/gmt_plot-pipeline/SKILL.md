@@ -113,12 +113,17 @@ python3 -c "import pygmt, fitz; print(pygmt.__version__)"
 
 调用 `gmt_plot-plan`。
 
-1. 分析需求，含糊处问用户（区域、投影、色标、要突出的信息）
+1. 分析需求，含糊处问用户（区域、投影、色标、要突出的信息）。若用户尚未提供，
+   主动建议一次提供“风格与版式参考图”（png/jpg/pdf，放在工作目录最佳）；用户不给
+   就继续，不要把它变成硬门。参考图只对照配色、字体、边框、组件位置/疏密和整体
+   观感，用户文字中的内容与数据要求优先。
 2. 参考 `../gmt_plot-download/references/datasets.md` 与 `references/gmt-resources.md`
 3. 产出 `plan.json`（region/projection/frame_cm/layers/elements 的 anchor/offset_cm/
    size_cm/字号；紧贴元素写 `relations`，用户要求写 `acceptance`），再生成完整
-   `plan.md`。手写/3D/组合图也要写最小 plan（`render_mode` + 图框/视角 + 验收项），
-   R20 会拒绝只有说明文字的 plan。**交付脚本运行时不得读 plan.json**（§重要原则 7）
+   `plan.md`。有参考图时写 `meta.style_reference` 与
+   `meta.style_reference_notes`，让计划确认稿保留对照依据。手写/3D/组合图也要写
+   最小 plan（`render_mode` + 图框/视角 + 验收项），R20 会拒绝只有说明文字的 plan。
+   **交付脚本运行时不得读 plan.json**（§重要原则 7）
 4. **preflight 硬门**（退出码必须 0）：
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/preflight.py plan.json
@@ -212,6 +217,11 @@ measure 只判几何，不判内容。0 FAIL 后仍要自己看图：内容（�
 python3 ${CLAUDE_SKILL_DIR}/scripts/visual_inspect.py --workdir . \
     --approve A1 --evidence "东南视角可见；城市点未被遮挡"
 ```
+
+若 `plan.meta.style_reference` 存在，同时打开参考图与 `overview`/对应的 `crop`，
+对照配色、字体、边框、组件位置/疏密和整体观感；只对照风格与版式，不要求复刻
+参考图中的数据内容。销号时把参考图加入 `--reviewed`，并在 `--evidence` 中写明
+“对照参考图：一致/差异……”。用户文字需求优先；明显差异进入阶段五处理。
 
 一次一个 id，`--evidence` 必填；`--reviewed` 可显式列实际打开的文件，默认记该 id 的
 crop 和 overview。visual acceptance 项与 coverage 的 `unverified`/`visual_only` 项

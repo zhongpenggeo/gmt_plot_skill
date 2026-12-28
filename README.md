@@ -175,7 +175,8 @@ SKILL.md 里的路径都以**该技能自己的目录**为基准，命令统一�
 - **视觉自检必做**：measure 只判几何；`visual_inspect.py` 生成统一的 30 dpi 总览、
   去重局部裁剪、优先队列和 pending 清单，执行 Agent 看图后把结论写进
   `build/visual_check.json`，并列出实际打开过的 `reviewed_artifacts`
-  （覆盖盲区还要有 artifact）。独立复核（compare）默认关闭，
+  （覆盖盲区还要有 artifact）。若计划里有 `meta.style_reference`，最后自检同时
+  对照参考图的风格与版式；用户文字需求优先。独立复核（compare）默认关闭，
   结论只作建议。
 
 ## 手改脚本 / plan 表达不了时

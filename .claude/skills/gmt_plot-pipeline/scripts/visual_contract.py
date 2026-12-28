@@ -17,7 +17,18 @@ COVERAGE_OBSERVATIONS = {
 }
 
 
-def _required_observations(source, requirement, kinds, check):
+def _style_reference(plan):
+    meta = plan.get("meta") if isinstance(plan, dict) else None
+    if not isinstance(meta, dict):
+        return ""
+    value = meta.get("style_reference")
+    values = value if isinstance(value, (list, tuple)) else [value]
+    refs = [str(item).strip() for item in values
+            if item is not None and str(item).strip()]
+    return "、".join(dict.fromkeys(refs))
+
+
+def _required_observations(source, requirement, kinds, check, style_reference=""):
     observations = []
     if source == "acceptance":
         observations.append(f"对照 request/plan 判定：{requirement}")
@@ -30,6 +41,10 @@ def _required_observations(source, requirement, kinds, check):
     check_type = check.get("type") if isinstance(check, dict) else None
     if check_type == "relation":
         observations.append("确认两个元素的实际相对位置/间距符合声明的 relation")
+    if style_reference:
+        observations.append(
+            f"对照风格/版式参考图 `{style_reference}`：检查配色、字体、边框、"
+            "组件位置与疏密；用户文字需求优先，不要求复刻参考图内容")
     observations.append("确认局部图内无裁切、遮挡、空白或不可读文字")
     return list(dict.fromkeys(observations))
 
@@ -82,6 +97,7 @@ def _coverage_requirements(plan, defects):
         if item_id not in required:
             required.append(item_id)
 
+    style_reference = _style_reference(plan)
     items = []
     for item_id in required:
         coverage = coverage_by_id.get(item_id, [])
@@ -102,7 +118,7 @@ def _coverage_requirements(plan, defects):
             "coverage_kinds": sorted(set(kinds)),
             "check": check,
             "required_observations": _required_observations(
-                source, text, sorted(set(kinds)), check),
+                source, text, sorted(set(kinds)), check, style_reference),
         })
     return {
         "visual_ids": visual_ids,

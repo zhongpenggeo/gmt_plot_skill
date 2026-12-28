@@ -63,6 +63,14 @@ def value_text(value):
     return str(value)
 
 
+def string_list(value):
+    """Normalise an optional string-or-list metadata field."""
+    if value is None or value == "":
+        return []
+    values = value if isinstance(value, (list, tuple)) else [value]
+    return [str(item).strip() for item in values if str(item).strip()]
+
+
 def cm_text(value):
     if isinstance(value, (list, tuple)) and len(value) == 2:
         return f"{fmt(value[0])} × {fmt(value[1])} cm"
@@ -404,6 +412,7 @@ def render(plan, preflight=None):
 
     fig = as_dict("figure")
     m = as_dict("map")
+    meta = as_dict("meta")
     layout = as_dict("layout")
     route = as_dict("route")
     layers = [x for x in as_list("layers") if isinstance(x, dict)]
@@ -421,6 +430,14 @@ def render(plan, preflight=None):
 
     # ---- 0. summary -----------------------------------------------------
     out.append("## 0. 方案摘要\n")
+    style_refs = string_list(meta.get("style_reference"))
+    if style_refs:
+        out.append("- 风格/版式参考图：" + "、".join(
+            f"`{path}`" for path in style_refs))
+        out.append("- 参考图用途：仅对照风格与版式；用户明确的内容与数据需求优先")
+        style_notes = string_list(meta.get("style_reference_notes"))
+        if style_notes:
+            out.append("- 参考图要点：" + "；".join(style_notes))
     out.append(f"- 图型路线：{pattern_label(pattern)}（`{pattern}`）")
     out.append(f"- 渲染方式：{MODE_LABEL.get(mode, mode)}")
     if fallbacks:
