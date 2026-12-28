@@ -47,7 +47,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/route.py --show <pattern>
 | 图型/版式路线不明 | `route.py --list`，再读 `../gmt_plot-plan/references/pattern-catalog.md` 与匹配范例 | pattern/reference/fallbacks 写进 plan，再抄已验证结构 |
 | 投影陌生、`Oa`/斜轴、跨经度、高纬、极区 | `../gmt_plot-plan/references/projection-guide.md`；斜轴加 `../gmt_plot-plot/references/oblique-mercator.md` | `render_mode: structured` + `closeout --render-plan`；不要用 `psbasemap` 试探 `-JOa` |
 | 多面板/面板间距 | `../gmt_plot-plan/references/layout-guide.md` + plot 技能 subplot 段 | 结构化 `subplot`；渲染器支持时不要抄模板 |
-| 色标位置/朝向/字号 | `../gmt_plot-plan/references/cpt-guide.md` + `../gmt_plot-plot/references/pygmt-gotchas.md` §3 | 改 plan 的 `colorbar` 后重跑 |
+| 色标位置/朝向/字号/端点三角 | `../gmt_plot-plan/references/cpt-guide.md` + `../gmt_plot-plot/references/pygmt-gotchas.md` §3 | 改 plan 的 `colorbar` 后重跑 |
 | 图例压图/堆叠 | layout-guide 的 relations 段 + gotchas §4 | 写 `relations`，不要靠 `offset_cm` 硬堆 |
 | 中文、上下标、图案、透明度 | gotchas §6；中文另见 preflight R16 | 声明 `cjk_ready`/`cjk_font`，或改英文 |
 | 数据源、远程网格、海岸线/DCW | `../gmt_plot-download/references/datasets.md` | 优先 `@` 远程数据，`grdinfo` 核对范围 |

@@ -95,7 +95,7 @@ COMMON_ELEMENT_KEYS = {"id", "type", "anchor", "offset_cm", "size_cm",
                        # `shared` measures against the whole panel grid
                        "panel", "shared"}
 ELEMENT_KEYS = {
-    "colorbar": {"cpt", "label", "frame"},
+    "colorbar": {"cpt", "label", "frame", "triangles"},
     "legend": {"items", "box", "symbol_gap_cm", "text_gap_cm"},
     "scalebar": {"length", "length_km", "fancy", "box", "label"},
     "northarrow": {"fancy", "labels"},
@@ -128,6 +128,10 @@ def lint_plan(plan):
                 out.append(f"{noun} {item.get('id', '?')!r}: "
                            f"unsupported type {kind!r}")
                 continue
+            if kind == "colorbar" and item.get("triangles", False) not in TRIANGLE_VALUES:
+                out.append(f"{noun} {item.get('id', '?')!r} (colorbar): "
+                           f"triangles must be false/true/'b'/'f', got "
+                           f"{item.get('triangles')!r} -- ignored by the renderer")
             extra = sorted(set(item) - common - table[kind])
             for key in extra:
                 out.append(f"{noun} {item.get('id', '?')!r} ({kind}): "
@@ -225,6 +229,32 @@ def colorbar_position(el, fw, fh):
     elif (x0 + x1) / 2 < fw / 2:     # bar on the left: labels would fall inside
         pos += "+mal"
     return pos
+
+
+TRIANGLE_VALUES = {False: None, True: "both", "both": "both",
+                   "b": "background", "f": "foreground"}
+
+
+def colorbar_triangle_kwargs(el):
+    """Map plan ``triangles`` to PyGMT flags (default: no end triangles).
+
+    GMT only draws the under/over triangles with ``-D+e``; PyGMT exposes that
+    as ``bg_triangle``/``fg_triangle`` (default False).  The plan says which
+    ends are meaningful: ``true``/``"both"``, ``"b"``, ``"f"``, or false.
+    """
+    value = el.get("triangles", False)
+    mode = TRIANGLE_VALUES.get(value)
+    if value not in TRIANGLE_VALUES:
+        raise ValueError(
+            f"colorbar {el.get('id', '?')!r}: triangles must be "
+            f"false/true/'b'/'f', got {value!r}")
+    if mode == "both":
+        return ", bg_triangle=True, fg_triangle=True"
+    if mode == "background":
+        return ", bg_triangle=True"
+    if mode == "foreground":
+        return ", fg_triangle=True"
+    return ""
 
 
 def legend_spec(el):
@@ -1509,7 +1539,8 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
             f"{indent}fig.colorbar(cmap={cpt_expr}, "
             f"position={colorbar_position(el, fw, fh)!r}, "
             f"frame={cbar_frame or 'af'!r}, "
-            f"H=True)  # -H: keep plan font sizes (GMT>=6.5 auto-scales)")
+            f"H=True{colorbar_triangle_kwargs(el)})"
+            f"  # -H: keep plan font sizes (GMT>=6.5 auto-scales)")
     elif kind == "text":
         # `font` wins when both are given; `font_pt` is the shorthand for
         # "just this size, default family".  measure T1 reads both.

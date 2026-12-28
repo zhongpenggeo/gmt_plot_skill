@@ -1787,6 +1787,12 @@ def run(plan, plan_dir=None):
     # histogram-equalized versions); the old "<=2" style warning was not a
     # contract and produced noise on requested layouts.  R14 keeps only the
     # hard rule: color layers need a colorbar or a categorical legend.
+    for el in bars:
+        tri = el.get("triangles", False)
+        if tri not in (False, True, "b", "f", "both"):
+            r.add("FAIL", "R14", el.get("id"),
+                  "colorbar.triangles 只能是 false/true/'b'/'f'",
+                  "false|true|'b'|'f'", tri)
     has_legend_key = any(e.get("type") == "legend" and e.get("items") for e in els)
     if (m.get("color_layers") or 0) > 0 and not bars and not has_legend_key:
         r.add("FAIL", "R14", None,

@@ -125,6 +125,8 @@
 - 右侧竖色标：`anchor="MR"`，`offset_cm=[偏移, 0]`，`size_cm=[厚, 长]`
 - 底部横色标：`anchor="BC"`，`offset_cm=[0, -偏移]`，`size_cm=[长, 厚]`
 - 左侧竖色标：`anchor="ML"`，`offset_cm=[-偏移, 0]`
+- 端点三角（under/over）：`"triangles": true|false|"b"|"f"`，默认 false；
+  何时该开见 `cpt-guide.md` §4
 
 偏移取 §3.3 的公式值，推荐 0.5 ~ 1.0 cm。**注意语义**：GMT 的
 `colorbar -DjMR+o<偏移>` 是“色标边缘离图框”，plan 是“锚点在图框角 + 偏移，

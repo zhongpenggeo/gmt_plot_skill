@@ -16,7 +16,8 @@ three independent places:
 Scale bars are checked as commands only.  We do not infer a single physical
 kilometre truth from a projection whose scale varies across the map.
 
-Rules: G9 projection, G10 colour bar/CPT, G11 legend content, G12 scale bar,
+Rules: G9 projection, G10 colour bar/CPT (incl. end triangles), G11 legend
+content, G12 scale bar,
 G13 coordinate annotations (plan asks for them but the PDF shows none, or a
 ``frame`` item such as ``["f", "WSne"]`` silently disables them).
 """
@@ -526,6 +527,24 @@ def parse_cpt(path):
     }
 
 
+TRIANGLE_MODES = {False: None, None: None, True: "both", "both": "both",
+                  "b": "b", "f": "f"}
+
+
+def _d_triangles(d_value):
+    """Which ends of a ``-D`` string draw under/over triangles, if any."""
+    if not d_value:
+        return None
+    found = set()
+    for match in re.finditer(r"\+e([bf]?)", str(d_value)):
+        found.add(match.group(1))
+    if not found:
+        return None
+    if "" in found or found == {"b", "f"}:
+        return "both"
+    return "b" if "b" in found else "f"
+
+
 def _expected_cpt_name(spec, element_id):
     if isinstance(spec, dict):
         return f"{element_id}.cpt"
@@ -726,6 +745,40 @@ def audit_colorbars(plan, commands, plan_path, manifest_path):
                 })
 
         d_value = (command["options"].get("D") or [None])[-1]
+        expected_tri = TRIANGLE_MODES.get(element.get("triangles", False),
+                                          "invalid")
+        observed_tri = _d_triangles(d_value)
+        item["triangles"] = {"expected": expected_tri,
+                             "observed": observed_tri}
+        if expected_tri == "invalid":
+            defects.append({
+                "severity": "FAIL", "rule": "G10", "element": element_id,
+                "message": "colorbar.triangles 取值非法",
+                "expected": "false|true|'b'|'f'",
+                "observed": element.get("triangles"),
+                "step": step, "line": command["line"],
+            })
+        elif expected_tri and observed_tri is None:
+            defects.append({
+                "severity": "FAIL", "rule": "G10", "element": element_id,
+                "message": "色标缺少计划要求的端点三角（-D 缺 +e）",
+                "expected": expected_tri, "observed": None,
+                "step": step, "line": command["line"],
+            })
+        elif expected_tri and observed_tri != expected_tri:
+            defects.append({
+                "severity": "WARN", "rule": "G10", "element": element_id,
+                "message": "色标端点三角与计划不一致",
+                "expected": expected_tri, "observed": observed_tri,
+                "step": step, "line": command["line"],
+            })
+        elif not expected_tri and observed_tri:
+            defects.append({
+                "severity": "WARN", "rule": "G10", "element": element_id,
+                "message": "计划未声明 triangles，但命令画了端点三角",
+                "expected": None, "observed": observed_tri,
+                "step": step, "line": command["line"],
+            })
         size = element.get("size_cm")
         if d_value and isinstance(size, (list, tuple)) and len(size) >= 2:
             match = re.search(r"\+w([^+]+)", d_value)
@@ -745,6 +798,7 @@ def audit_colorbars(plan, commands, plan_path, manifest_path):
                         "step": step, "line": command["line"],
                     })
         item["status"] = ("FAIL" if any(d.get("rule") == "G10"
+                                        and d.get("severity") == "FAIL"
                                         and d.get("element") == element_id
                                         for d in defects) else "PASS")
         if item["status"] == "PASS":

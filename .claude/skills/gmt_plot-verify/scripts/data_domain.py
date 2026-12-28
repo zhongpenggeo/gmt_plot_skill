@@ -318,10 +318,25 @@ def _cpt_range(spec):
         text = line.strip()
         if not text or text.startswith("#"):
             continue
-        first = text.split()[0]
-        val = _float_or_none(first)
-        if val is not None:
-            values.append(val)
+        fields = text.split()
+        z0 = _float_or_none(fields[0])
+        if z0 is None:          # B/F/N/L/C rows carry no numeric interval
+            continue
+        # A colour row is ``z0 <color> z1 <color>`` where <color> is either one
+        # ``r/g/b`` token or three separate tokens.  The upper edge is z1, not
+        # the z0 of the next row: a discrete CPT ending ``14 c 15 c`` spans
+        # 0..15, and reading only z0 made every last interval look saturated.
+        # One-token colour ("r/g/b", "h-s-v", gray) keeps z1 at index 2;
+        # three-token "r g b" moves it to index 4.  Eight or more fields is
+        # always the three-token form (optionally plus a trailing L/U/B label).
+        z1 = None
+        if len(fields) >= 8:
+            z1 = _float_or_none(fields[4])
+        elif len(fields) >= 3:
+            z1 = _float_or_none(fields[2])
+            if z1 is None and len(fields) >= 5:
+                z1 = _float_or_none(fields[4])
+        values.extend(v for v in (z0, z1) if v is not None)
     return (min(values), max(values)) if len(values) >= 2 else None
 
 
@@ -378,13 +393,18 @@ def _audit_grid(layer, map_region, base, result):
         cpt = _cpt_range(layer.get("cmap"))
         if cpt:
             span = max(cpt[1] - cpt[0], 1e-12)
-            eps = span * 1e-9
+            # float32 grids can exceed a CPT edge by ~1e-7 (e.g. a normalized
+            # field storing 3.0000002); that is rounding, not saturation.
+            eps = max(span * 1e-5, 1e-6)
             entry["cpt_range"] = list(cpt)
             if display["zmin"] < cpt[0] - eps or display["zmax"] > cpt[1] + eps:
                 _add_warning(result, lid,
-                             f"数据范围 {display['zmin']:g}..{display['zmax']:g} "
-                             f"超出 CPT {cpt[0]:g}..{cpt[1]:g}，会出现饱和色",
-                             f"CPT 覆盖数据范围", list(cpt))
+                             f"数据范围 {display['zmin']:.6g}..{display['zmax']:.6g} "
+                             f"超出 CPT {cpt[0]:.6g}..{cpt[1]:.6g}，会出现饱和色；"
+                             f"扩 CPT 覆盖数据，或在色标上声明 triangles=true "
+                             f"显式表达 under/over",
+                             "CPT 覆盖数据范围，或 colorbar.triangles 标注端点",
+                             list(cpt))
     result["layers"].append(entry)
 
 

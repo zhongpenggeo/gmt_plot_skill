@@ -28,7 +28,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py \
 - **G1–G7 几何**：页面、图框/面板、色标 bbox、元素锚点与宽高、`relations` 间隙、
   raw `bbox_cm`；容差 0.15–0.25cm，超差 FAIL
 - **G8 数据域**：网格覆盖/显示区 NaN/CPT 饱和、表格/震源机制落在 region；WARN
-- **G9–G13 语义**：投影命令绑定+mapproject 探针、CPT 范围/分段/标签/哈希、legend
+- **G9–G13 语义**：投影命令绑定+mapproject 探针、CPT 范围/分段/标签/哈希/端点三角、legend
   实际新增文字、比例尺 `-L` 命令；不一致 FAIL。**审计器不导入渲染器**
 - **L1–L4 日志**：GMT warning、error、psconvert 警告、实际命令与 plan 不一致
 - **3D/T1–T4/D1 版面**：3D ink bbox、字号偏差、文字重叠、图例内部压字、标签压点、

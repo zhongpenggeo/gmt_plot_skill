@@ -42,7 +42,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
 | G7 | raw 图层声明 `geometry.bbox_cm` 时，用该步墨迹 bbox 核对四边 | `tolerance_cm`，默认 0.20cm | FAIL |
 | G8 | 数据域：网格覆盖/显示区 NaN/CPT 饱和、表格与震源机制是否落在 region | 覆盖 <90%、NaN >20%、表外 >10% | WARN |
 | G9 | 投影：实际 `-R/-J` 绑定到主图/图层/inset；`gmt mapproject -Ww/-Wh` 独立探针 | 命令完全绑定；宽高偏差 >15% | FAIL |
-| G10 | 色标：`-C` 文件、CPT 范围/分段/方向、标签、同 spec 图层 CPT 哈希 | 与 plan 完全一致 | FAIL |
+| G10 | 色标：`-C` 文件、CPT 范围/分段/方向、标签、同 spec 图层 CPT 哈希、端点三角 `triangles` ↔ `-D+e` | 与 plan 完全一致 | FAIL（三角不一致：缺 FAIL、多画 WARN） |
 | G11 | 图例：实际 step PDF 新增文字与 `items[].text` 的存在性/顺序；命令宽度/锚点 | 逐项一致 | FAIL |
 | G12 | 比例尺：实际 `-L` 长度、锚点、偏移、fancy 与 plan；**只查命令** | 与 plan 一致 | FAIL |
 | G13 | 坐标注记：plan 要求经纬度/坐标标注时，最终 PDF 文本层必须真有坐标标签；`-B` 里 `f` 无 `a` 会关掉全部注记 | 至少 2 个坐标标签 | FAIL |
@@ -78,13 +78,16 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
   raw/histogram/plot3d 标为 `unverified`，不猜。斜轴网格跳过显示矩形 NaN 检查。
   渲染前先由 preflight R31 做零 GMT 本地门（文件存在/非空、表格前两列数值坐标）；
   `preflight.py --domain` 或 closeout 默认再跑完整 G8，避免“图框完美但地图是空的”进入渲染。
+  数据超出 CPT 时，G8 提示两条收尾：扩 CPT 覆盖数据，或 `colorbar.triangles` 声明端点。
 - **G9**：不导入 `render_figure.py`。先按 step 窗口把实际 GMT 命令绑定到图层、inset 或
   页面坐标；再用 `gmt mapproject -Ww/-Wh` 独立比较 `frame_cm`。斜轴原生只核对投影族和
   `w/s/e/n+r` 区域（渲染器可在 ±10° 内调方位角），重采样斜轴标为 `visual_only`；3D 也
   交给视觉，不猜。探针无法执行时写 `unverified`。
 - **G10**：色标必须指向计划元素自己的 CPT；dict spec 还会核对生成 CPT 的起止值/分段数、
   `makecpt` 的 `-C/-T/-I`、标签和 `-D+w` 尺寸。若同一 CPT spec 的数据层 CPT 已存在，
-  两者哈希必须一致，用来抓“色标画的是 B 图层、地图用的是 A 图层”。
+  两者哈希必须一致，用来抓“色标画的是 B 图层、地图用的是 A 图层”。端点三角按
+  `plan.colorbar.triangles`（false/true/'b'/'f'）核对 `-D+e`：计划要而实际没有是 FAIL，
+  计划没声明却多画是 WARN。
 - **G11**：用 legend step 与前一 step PDF 的差集提取实际新增文字；缺项、多项、顺序不符
   是 FAIL。PDF 提取不到文字（字体/矢量问题）时写 `unverified`，不伪造 PASS；视觉检查仍
   需要看 crop。命令层同时核对 `-D+w` 宽度和锚点。

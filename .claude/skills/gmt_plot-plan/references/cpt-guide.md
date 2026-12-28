@@ -57,7 +57,37 @@ Crameri SCM。文中出现的 CPT 名字都在本机 GMT 6.7 上 `gmt makecpt -C
   CPT；只有在需要 `cpt_aliases` 等 Python 回退选项时才写 `"render": "preprocess"`。
   见 `../../gmt_plot-plot/references/categorical-ogr-gmt.md`。
 
-## 4. preflight R22 能提醒什么
+## 4. 色标端点三角（under/over）
+
+GMT **不会**因为数据超出 CPT 范围自动加三角。三角是显式显示选项：
+
+- `gmt colorbar -D...+e`（`+eb` 只画背景端、`+ef` 只画前景端；高度默认半条宽）；
+- PyGMT `fig.colorbar(..., bg_triangle=True, fg_triangle=True)`，两者默认 `False`；
+- 颜色取 CPT 的 `B`/`F` 行；没有 B/F 时用系统默认色。
+
+语义：三角表示“这一端还有 under/over 颜色”，超出 CPT 的数值会被涂成 B/F 色。
+所以只有当**数据确实越界**或**需求/参考明确要显示 under/over** 时才打开；
+“参考图里有”不算需求，先看请求文字。
+
+plan 写法（`false` 是默认，可省略）：
+
+```json
+{"id": "cbar", "type": "colorbar", "cpt": {"base": "geo", "range": [0, 1700, 100]},
+ "triangles": true, "label": "Elevation (m)"}
+```
+
+| `triangles` | 效果 |
+|---|---|
+| `false` / 省略 | 方头色标（默认） |
+| `true` / `"both"` | 两端都画（颜色取 CPT 的 B/F） |
+| `"b"` | 只画低值端（background） |
+| `"f"` | 只画高值端（foreground） |
+
+G8 报“数据范围超出 CPT”时有两个合法收尾：扩 CPT 覆盖数据，或声明
+`triangles=true` 把越界色显式表达出来。G10 会核对 plan 与实际命令
+（`+e` / `bg_triangle`）是否一致。
+
+## 5. preflight R22 能提醒什么
 
 R22 只查可判定的部分（WARN）：
 
@@ -75,7 +105,7 @@ R22 只查可判定的部分（WARN）：
 它判断不了：色标与数据分布是否匹配、分类色板是否够区分、是否该用循环色标
 （需要数据语义）。这些靠需求描述和视觉复核。
 
-## 5. 来源
+## 6. 来源
 
 - GMT 中文手册·内置 CPT: https://docs.gmt-china.org/latest/cpt/builtin-cpt/
 - GMT 中文手册·CPT 类型: https://docs.gmt-china.org/latest/cpt/
