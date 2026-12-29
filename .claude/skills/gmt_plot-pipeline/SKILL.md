@@ -123,6 +123,7 @@ python3 -c "import pygmt, fitz; print(pygmt.__version__)"
    `plan.md`。有参考图时写 `meta.style_reference` 与
    `meta.style_reference_notes`，让计划确认稿保留对照依据。手写/3D/组合图也要写
    最小 plan（`render_mode` + 图框/视角 + 验收项），R20 会拒绝只有说明文字的 plan。
+   比例尺写 `length_km` + `unit: true`，否则 GMT 默认刻度不带单位。
    **交付脚本运行时不得读 plan.json**（§重要原则 7）
 4. **preflight 硬门**（退出码必须 0）：
    ```bash
@@ -209,7 +210,7 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-verify/scripts/measure.py \
 ### 4.1 视觉自检（必做）
 
 measure 只判几何，不判内容。0 FAIL 后仍要自己看图：内容（范围/数据/色标范围）、
-完整性（标题/图例/色标/比例尺/指北针/插图/面板）、可读性（压字/遮挡/纹理）、
+完整性（标题/图例/色标/带单位的比例尺/指北针/插图/面板）、可读性（压字/遮挡/纹理）、
 版式（留白/边框/刻度）、输出（裁边/分辨率/可打开）。用 `--approve` 逐项销号，
 **不要手改 JSON**：
 

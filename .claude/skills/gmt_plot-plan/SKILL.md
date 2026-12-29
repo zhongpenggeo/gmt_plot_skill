@@ -46,7 +46,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/plan_review.py record plan.json \
   配色、排版、字体、边框、组件位置等要点；参考图只约束风格与版式
 - `map`：region、projection、frame_cm（或 3D 的 perspective）
 - `layers` / `elements`：数据层、色标、图例、比例尺、文字、插图；位置用 anchor +
-  `offset_cm`/`size_cm`，字号显式；紧贴或堆叠的写 `relations`
+  `offset_cm`/`size_cm`，字号显式；紧贴或堆叠的写 `relations`。比例尺必须写
+  `length_km` + `unit: true`（生成 GMT `+u`；`label` 只是 `+l`，不是单位开关）
 - `acceptance`：用户要求的验收项。每项必须有 `check.type`：
   `visual`（默认，需 text）、`relation`（需有效 ref）、`containment`（需元素 id）
 - 中文绘制字段（frame/label/title/text 等）需 `figure.cjk_ready` + `cjk_font`

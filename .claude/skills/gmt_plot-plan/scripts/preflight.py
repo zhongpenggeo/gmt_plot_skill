@@ -33,7 +33,7 @@ plan.json 的最小结构（单位：cm / pt）
         {"id":"legend_events","type":"legend","on":true,"anchor":"TR",
          "offset_cm":[-0.4,-0.4],"size_cm":[4.0,3.0],"cells":[[0,3],[1,3]]},
         {"id":"scalebar","type":"scalebar","on":true,"anchor":"BL",
-         "offset_cm":[0.6,0.6],"size_cm":[4.0,0.4],"length_km":600},
+         "offset_cm":[0.6,0.6],"size_cm":[4.0,0.4],"length_km":600,"unit":true},
         {"id":"northarrow","type":"northarrow","on":true,"anchor":"TL",
          "offset_cm":[0.6,-0.6],"size_cm":[1.2,1.2]},
         {"id":"inset_scs","type":"inset","on":false,"anchor":"BR",
@@ -59,7 +59,8 @@ Severity policy（这是契约检查器，不是美术指导）
   R4  图例必须放得下（FAIL）；宽 3.0~5.0cm、高 <= 30% 图框高 [WARN]
   R5  无关系的元素不得 bbox 相交（FAIL）；同锚点 [WARN]；
       有 relations 声明的相贴/同锚点允许
-  R6  比例尺长度 = 图幅跨度 × 0.25~0.35，且为 1/2/5 × 10^n   [WARN]
+  R6  比例尺 length_km 需配 unit=true；长度 = 图幅跨度 × 0.25~0.35，
+      且为 1/2/5 × 10^n                                    [WARN]
   R7  指北针 0.8~2.0 cm [WARN]；斜轴/极射投影必须开 [FAIL]
   R8  插图面积 = 图框面积 × 0.08~0.15                   [WARN]
   R9  元素越出图框/压框 FAIL；框内推荐边距 [WARN]；框外元素不得贴框
@@ -1656,6 +1657,10 @@ def run(plan, plan_dir=None):
 
         elif etype == "scalebar":
             km, span = el.get("length_km"), m.get("span_km")
+            if not el.get("unit", False):
+                r.add("WARN", "R6", eid,
+                      "比例尺未声明 unit=true；GMT 默认刻度不带单位",
+                      "unit=true（生成 -L...+u）", el.get("unit", False))
             if km and span:
                 ratio = float(km) / float(span)
                 # 0.20–0.40 is the hard range; the 0.25–0.35 sweet spot is a WARN

@@ -12,7 +12,7 @@ COVERAGE_OBSERVATIONS = {
     "DATA_DOMAIN": "确认数据铺满显示区，没有大片 NaN、掩膜错位或空图",
     "CPT_COLORBAR": "核对色标上下限、方向、标签与对应数据图层 CPT 一致",
     "LEGEND_CONTENT": "核对图例条目文字、顺序、符号/颜色与 plan.items 一致",
-    "SCALEBAR": "核对比例尺标注长度、位置与 plan 一致；不要反算单一物理公里真值",
+    "SCALEBAR": "核对比例尺标注长度、位置与 plan 一致；plan.unit=true 时刻度必须带 km 等单位；不要反算单一物理公里真值",
     "RENDER_LOG": "确认 L1/L2/L3/L4 没有未解释的渲染期告警或命令偏差",
 }
 

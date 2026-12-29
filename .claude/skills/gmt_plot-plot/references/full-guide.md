@@ -67,6 +67,8 @@ FAIL 直接停止；需要真实 GMT 语法探针时加 `--smoke`。
 - 目前支持 layer：grdimage / coast / plot / meca / histogram / text / frame / raw / categorical /
   **subplot** / **grdview** / **plot3d**；element：colorbar / legend / scalebar / northarrow /
   inset / text / panel_label（`frame` 元素仍只走手写/模板路线）
+- 结构化 `scalebar` 的 `unit: true` 会生成 GMT `-L...+u`，给每个距离刻度加单位；
+  `label` 对应 `+l`，不是单位开关。`--list-support` 会同时列出 `unit` 和 `label`。
 - `subplot` 图层按 `layout.panels`（rows/cols/gap_cm，行优先）逐面板 `shift_origin`，每个面板
   自己画 layer + frame + 快照；`layout.panels` 同时是 measure G2 校验面板数/尺寸/间距的契约。
   面板内元素写 `panel: N`（1-based，行优先），跨面板色标/图例写 `shared: true`。

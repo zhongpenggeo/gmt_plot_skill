@@ -97,7 +97,7 @@ COMMON_ELEMENT_KEYS = {"id", "type", "anchor", "offset_cm", "size_cm",
 ELEMENT_KEYS = {
     "colorbar": {"cpt", "label", "frame", "triangles"},
     "legend": {"items", "box", "symbol_gap_cm", "text_gap_cm"},
-    "scalebar": {"length", "length_km", "fancy", "box", "label"},
+    "scalebar": {"length", "length_km", "fancy", "box", "label", "unit"},
     "northarrow": {"fancy", "labels"},
     "inset": {"region", "projection", "layers", "box"},
     "text": {"x", "y", "text", "font", "justify", "dense_ok"},
@@ -1508,7 +1508,9 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
         out.append(f"{indent}# length={el.get('length', el.get('length_km'))!r}: "
                    "GMT -L length (e.g. '500k' = 500 km); "
                    f"fancy={el.get('fancy', True)!r}: alternate blocks; "
-                   f"box={el.get('box', True)!r}; label={el.get('label', False)!r}")
+                   f"box={el.get('box', True)!r}; "
+                   f"unit={el.get('unit', False)!r}: append +u to annotations; "
+                   f"label={el.get('label', False)!r}: +l text, not the unit switch")
     elif kind == "northarrow":
         out.append(f"{indent}# fancy={el.get('fancy', 1)!r}: rose style; "
                    f"labels={el.get('labels', False)!r}: N/E/S/W text")
@@ -1603,7 +1605,8 @@ def emit_element(el, region, projection, fw, fh, out, indent="", base=None,
             f"{indent}fig.scalebar(length={length!r}, "
             f"position={_pos_expr(el, fw, fh)}, "
             f"fancy={el.get('fancy', True)!r}, box={el.get('box', True)!r}, "
-            f"label={el.get('label', False)!r})")
+            f"label={el.get('label', False)!r}, "
+            f"unit={el.get('unit', False)!r})")
     elif kind == "northarrow":
         out.append(
             f"{indent}fig.directional_rose(position={_pos_expr(el, fw, fh)}, "

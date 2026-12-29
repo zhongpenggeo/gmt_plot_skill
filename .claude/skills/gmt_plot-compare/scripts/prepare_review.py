@@ -92,7 +92,8 @@ def element_note(el):
     if kind == "colorbar":
         return f"cpt={_cell(el.get('cpt'))}, label={_cell(el.get('label'))}"
     if kind == "scalebar":
-        return f"{el.get('length_km', '?')} km"
+        unit = "unit=+u" if el.get("unit") else "unit=off"
+        return f"{el.get('length_km', '?')} km, {unit}"
     if kind == "text":
         return _cell(el.get("text"))
     return ""

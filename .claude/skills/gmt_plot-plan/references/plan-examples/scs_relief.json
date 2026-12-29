@@ -90,7 +90,8 @@
         3.4,
         0.4
       ],
-      "length_km": 500
+      "length_km": 500,
+      "unit": true
     }
   ],
   "_demo": "完整示例：带标题的 frame（+t 必须并入轴项）、海岸线/国界/陆地掩膜、框外竖色标 + 框内比例尺。示例里 grid 写 @earth_relief_05m，实际按 region grdcut 裁剪后传入。"

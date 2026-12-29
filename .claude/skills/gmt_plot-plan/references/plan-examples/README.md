@@ -11,12 +11,12 @@
 | `single_map.json` | 最小单图：Mercator 图框 + 海岸线 + 页面级标题 |
 | `panels_1x2.json` | 结构化 1×2 双图：`layout.panels` + `subplot` + 面板标签 |
 | `inset_map.json` | 图中图：`inset` 元素的固定尺寸、锚点和内层图层 |
-| `regional_relief.json` | 栅格地形 + 光照 + 自定义 CPT 区间；色标/比例尺/指北针三种修饰同图 |
+| `regional_relief.json` | 栅格地形 + 光照 + 自定义 CPT 区间；色标/带单位比例尺/指北针三种修饰同图 |
 | `global_seismicity.json` | 罗宾逊曲线投影、震中散点、框外图例（offset 要减自身高度） |
 | `horizontal_colorbar.json` | 横置色标放图框下方：`+h` + 标注翻面，`size_cm` 宽>高 |
 | `left_colorbar.json` | 竖置色标放图框左侧：标注默认压图，要靠 `+mal` 翻面 |
 | `profile_section.json` | 非地图投影 `X12c/6c` 的剖面线，frame 分 x/y 轴项写标签 |
-| `scs_relief.json` | 完整示例：带标题 frame、海岸线/国界/陆地掩膜、框外竖色标 + 框内比例尺 |
+| `scs_relief.json` | 完整示例：带标题 frame、海岸线/国界/陆地掩膜、框外竖色标 + 框内带单位比例尺 |
 | `subplot_title.json` | 结构化 2×2 + 页面级共享标题：`figure.title`/`subtitle`、`gmt_config`，不需要 raw |
 
 不规则多面板、共享色标、XY 多面板、3D、掩膜和纹理不在本目录复制第二份模板；

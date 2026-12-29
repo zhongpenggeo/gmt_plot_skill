@@ -133,6 +133,7 @@
         0.4
       ],
       "length_km": 500,
+      "unit": true,
       "cells": [
         [
           3,

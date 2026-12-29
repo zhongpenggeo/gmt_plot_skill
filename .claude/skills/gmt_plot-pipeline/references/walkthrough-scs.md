@@ -30,7 +30,7 @@ pygmt grdinfo relief_scs_05m.grd   # 或用 gmt grdinfo，确认范围与单位
    "size_cm":[0.3,11.0],"cpt":{"base":"etopo1","range":[-8000,9000,500]},
    "label":"Elevation (m)","frame":"af+lElevation (m)"},
   {"id":"scalebar","type":"scalebar","anchor":"BL","offset_cm":[0.8,0.8],
-   "size_cm":[3.4,0.4],"length_km":500}
+   "size_cm":[3.4,0.4],"length_km":500,"unit":true}
 ]
 ```
 

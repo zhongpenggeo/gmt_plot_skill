@@ -324,6 +324,7 @@ def element_content(el):
         return f"{len(items)} 项：{text or '-'}"
     if kind == "scalebar":
         return (f"长度 {value_text(el.get('length_km', el.get('length')))} km；"
+                f"unit={value_text(el.get('unit', False))}（true 时生成 +u）；"
                 f"fancy={value_text(el.get('fancy', True))}")
     if kind == "northarrow":
         return (f"fancy={value_text(el.get('fancy', 1))}；"

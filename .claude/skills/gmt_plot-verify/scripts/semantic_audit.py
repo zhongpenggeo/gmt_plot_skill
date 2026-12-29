@@ -1157,6 +1157,24 @@ def audit_scalebars(plan, commands):
                 "expected": expected_length, "observed": actual_length,
                 "step": element_id, "line": command["line"],
             })
+        expected_unit = bool(element.get("unit", False))
+        actual_unit = "+u" in token
+        item["expected_unit"] = expected_unit
+        item["actual_unit"] = actual_unit
+        if expected_unit != actual_unit:
+            defects.append({
+                "severity": "FAIL", "rule": "G12", "element": element_id,
+                "message": "比例尺命令的 +u 与 plan.unit 不一致",
+                "expected": expected_unit, "observed": actual_unit,
+                "step": element_id, "line": command["line"],
+            })
+        elif element.get("length_km") is not None and not expected_unit:
+            defects.append({
+                "severity": "WARN", "rule": "G12", "element": element_id,
+                "message": "比例尺有 length_km 但未开启 unit；图面刻度和标注可能不带单位",
+                "expected": "unit=true (+u)", "observed": "unit=false",
+                "step": element_id, "line": command["line"],
+            })
         anchor = element.get("anchor")
         match_j = re.search(r"j([A-Za-z]{2})", token)
         if anchor and (not match_j or match_j.group(1).upper() != str(anchor).upper()):
@@ -1187,16 +1205,19 @@ def audit_scalebars(plan, commands):
                 "expected": fancy, "observed": "+f" in token,
                 "step": element_id, "line": command["line"],
             })
-        item["status"] = ("FAIL" if any(d.get("rule") == "G12"
-                                        and d.get("element") == element_id
-                                        for d in defects) else "PASS")
-        if item["status"] == "PASS":
+        related = [d for d in defects if d.get("rule") == "G12"
+                   and d.get("element") == element_id]
+        item["status"] = ("FAIL" if any(d.get("severity") == "FAIL"
+                                        for d in related)
+                          else "WARN" if related else "PASS")
+        if item["status"] in {"PASS", "WARN"}:
             checked += 1
         items.append(item)
     if checked == len(elements):
         coverage.append({"kind": "SCALEBAR", "status": "checked",
                          "elements": len(elements),
-                         "policy": "command-only; no physical-km inference"})
+                         "policy": "command-only; no physical-km inference; "
+                                   "unit/+u presence checked"})
     else:
         coverage.append({"kind": "SCALEBAR", "status": "unverified",
                          "checked": checked, "elements": len(elements),

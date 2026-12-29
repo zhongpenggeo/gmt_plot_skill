@@ -86,7 +86,8 @@
         3.4,
         0.4
       ],
-      "length_km": 500
+      "length_km": 500,
+      "unit": true
     },
     {
       "id": "northarrow",

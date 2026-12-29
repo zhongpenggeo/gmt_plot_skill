@@ -44,7 +44,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/measure.py --manifest build/manifest.json --
 | G9 | 投影：实际 `-R/-J` 绑定到主图/图层/inset；`gmt mapproject -Ww/-Wh` 独立探针 | 命令完全绑定；宽高偏差 >15% | FAIL |
 | G10 | 色标：`-C` 文件、CPT 范围/分段/方向、标签、同 spec 图层 CPT 哈希、端点三角 `triangles` ↔ `-D+e` | 与 plan 完全一致 | FAIL（三角不一致：缺 FAIL、多画 WARN） |
 | G11 | 图例：实际 step PDF 新增文字与 `items[].text` 的存在性/顺序；命令宽度/锚点 | 逐项一致 | FAIL |
-| G12 | 比例尺：实际 `-L` 长度、锚点、偏移、fancy 与 plan；**只查命令** | 与 plan 一致 | FAIL |
+| G12 | 比例尺：实际 `-L` 长度、锚点、偏移、fancy、`unit` ↔ `+u`；有 `length_km` 但未开 `unit` | 与 plan 一致；漏单位告警 | FAIL（unit 不一致）；WARN（未开 unit） |
 | G13 | 坐标注记：plan 要求经纬度/坐标标注时，最终 PDF 文本层必须真有坐标标签；`-B` 里 `f` 无 `a` 会关掉全部注记 | 至少 2 个坐标标签 | FAIL |
 | L1 | 渲染 stderr 中的 GMT warning | 无 warning | WARN |
 | L2 | 渲染 stderr / GMT API 返回的 error | 无 error | FAIL |

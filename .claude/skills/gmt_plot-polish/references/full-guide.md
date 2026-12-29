@@ -49,6 +49,7 @@
 | 色标数值范围不对 | `elements[<id>].cpt` → `{"base": ..., "range": [min,max,step]}` |
 | 图例/比例尺/指北针位置偏（G4） | `anchor` / `offset_cm`（注意 offset 是锚点角相对图框角，放框外要减元素尺寸） |
 | 图例/比例尺尺寸不对（G5） | `size_cm`、`items`、`length_km` |
+| 比例尺刻度没单位（G12/R6） | `unit: true`；它会生成 GMT `+u`，不要用 `label` 代替 |
 | 字号不对（T1） | `figure.base_font_pt` 与各 `font_pt` 字段 |
 | 文字压数据（D1） | 挪 `elements[].anchor/offset_cm`，或加 `dense_ok: true` 并说明理由 |
 | 文字互相重叠（T2） | 缩小字号、挪位置、删冗余标注 |
@@ -83,7 +84,7 @@ workspace 里的技能副本改了不会回流。
 }]
 
 // 用户："标题太大" → figure.title_font_pt: 10 → 9
-// 用户："比例尺改 500km" → elements[].length_km: 500，然后跑 preflight 确认 R6 仍通过
+// 用户："比例尺改 500km" → elements[].length_km: 500，保留 unit:true，再跑 preflight 确认 R6 通过
 ```
 
 ## 第二通道：直接改生成脚本
