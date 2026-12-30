@@ -60,9 +60,10 @@ not read `plan.json` at runtime. Implementation details: `.claude/skills/gmt_plo
 [图型与版式目录](.claude/skills/gmt_plot-plan/references/pattern-catalog.md)选路线，
 再到同目录下的 `plan-examples/` 抄已验证结构；目录只做索引，投影/CPT/布局参数仍查各自指南。
 
-四类可检索知识资产：
+五类可检索知识资产：
 
 - 领域/案例：`gmt_plot-plan/scripts/case_search.py` 查一级领域、二级图型和 `case-index.json`。
+- CPT/配色：`gmt_plot-plan/scripts/cpt_lookup.py` 查常用地形、波形、大地电磁、中性、地质图等 CPT 推荐，并验证本机可用性。
 - 数据格式：`gmt_plot-plot/scripts/detect_format.py` 查 CSV/OGR/GMT/NetCDF/矢量等读取契约。
 - 错误修复：`gmt_plot-pipeline/scripts/error_lookup.py` 查已观测错误族和修复动作。
 - API：`gmt_plot-pipeline/scripts/api_probe.py` 查实时签名，或读按 PyGMT/GMT 版本生成的签名快照。

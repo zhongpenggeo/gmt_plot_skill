@@ -27,6 +27,10 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/route.py --show <pattern>
 python3 ${CLAUDE_SKILL_DIR}/scripts/case_search.py --query "<图件关键词>" --limit 3
 python3 ${CLAUDE_SKILL_DIR}/scripts/case_search.py --domain <domain> --subtype <subtype>
 
+# 配色/CPT 检索：有颜色映射图层时先查推荐，再按实际数据改 range
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --query "<数据/图件关键词>" --limit 3
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --show <cpt_id> --json
+
 # 2. 写 plan.json（先抄 skeleton，再改 region/layers/elements；有参考图时记录
 #    meta.style_reference / meta.style_reference_notes）
 # 3. 结构检查 + 计划可渲染性

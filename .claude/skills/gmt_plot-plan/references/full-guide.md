@@ -100,7 +100,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/extract_style.py <style_image> --output STYL
 5. **先验决策表**（选投影/色标/坐标轴时必看，都是实测过的表）：
    - `references/projection-guide.md`：范围/纬度 → 投影族与具体 `projection` 字符串，
      含常见区域（全球、东亚、中国、南海、青藏、极区、斜向海岭）的已渲染示例
-   - `references/cpt-guide.md`：场景 → CPT 名，发散/循环/分类三类色标规则
+   - `references/cpt-guide.md`：场景 → CPT 名，发散/循环/分类三类色标规则；
+     机器可读推荐表见 `references/cpt-catalog.json`
    - `references/xy-axes-guide.md`：频谱/时间序列的对数轴判断、保方差画法、`-JX..l` 语法
 6. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
 7. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
@@ -225,13 +226,22 @@ EOF
 
 ### 第五步：确定色标方案
 
-**先查 `references/cpt-guide.md`**：场景 → CPT 表、三条硬规则（发散对称于 0、
-循环只用于相位、分类不插值）和 `cmap`/`cpt` 写法都在那里，本文件不再列 CPT 名单。
+**先查机器目录，再查指南**：
 
-1. 按数据场景在表里选 CPT；有明确物理量程时写 `{"base": ..., "range": [...]}`
-2. 有风格参考（第零步）时优先匹配 `STYLE.md` 的 CPT 建议
-3. 参考第二步博客里的色标用法，但不照抄彩虹系/`jet` 作定量场
-4. 自定义色标也写 `{"base": ..., "range": [...]}`，渲染器会落成 CPT 文件
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --query "<数据/图件关键词>" --limit 3
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --show <cpt_id> --json
+```
+
+`references/cpt-catalog.json` 是人工维护、已做 GMT 验证的常用 CPT 注册表；返回的
+`plan_spec` 是可直接抄进图层的起点，但 `range` 必须按实际数据改。`references/cpt-guide.md`
+解释三条硬规则（发散对称于 0、循环只用于相位、分类不插值）和 `cmap`/`cpt` 写法。
+
+1. 按数据场景先检索推荐 CPT；同一图层的 `cmap` 与色标 `cpt` 必须使用同一 spec
+2. 有明确物理量程时写 `{"base": ..., "range": [...]}`，并把推荐 range 当起点而非答案
+3. 有风格参考（第零步）时优先匹配 `STYLE.md` 的 CPT 建议
+4. 参考第二步博客里的色标用法，但不照抄彩虹系/`jet` 作定量场
+5. 自定义色标也写 `{"base": ..., "range": [...]}`，渲染器会落成 CPT 文件
 
 ### 第六步：图件内容分析与组件需求判断
 

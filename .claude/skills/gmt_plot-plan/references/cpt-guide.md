@@ -1,9 +1,24 @@
 # CPT / 配色速查（写 `cmap` / `cpt` 前先看）
 
+机器可读的常用 CPT 注册表：`references/cpt-catalog.json`。它是“范例/查找表”，
+不是 GMT 全部 CPT 的清单；每条都带有 `plan_spec`、适用/避免场景和验证状态。
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --query "地形" --limit 3
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --query "大地电磁"
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --show terrain_global_geo --json
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --validate
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --self-test
+# GMT 环境内再跑一次真实 makecpt 验证；外部 CPT 会标记为 skipped
+python3 ${CLAUDE_SKILL_DIR}/scripts/cpt_lookup.py --verify --verbose
+```
+
+先查推荐，再按实际数据改 `range`；不要因为查到了名字就跳过数据范围检查。
+
 来源：GMT 6.7 内置 CPT 列表、GMT 中文手册「内置 CPT」「CPT 类型」、
 Thyng et al. (2016) *True Colors of Oceanography*、Matplotlib「Choosing Colormaps」、
 Crameri SCM。文中出现的 CPT 名字都在本机 GMT 6.7 上 `gmt makecpt -C<name>` 验证过
-（2026-12-24）。
+（2026-12-30；注册表中的内置/geological 条目再次验证）。
 
 ## 1. 场景 → CPT
 
@@ -14,7 +29,14 @@ Crameri SCM。文中出现的 CPT 名字都在本机 GMT 6.7 上 `gmt makecpt -C
 | 全球地形 | `geo`、`earth`、`etopo1`、`topo`、`globe`、`world` | `geo` 是海陆合并的默认选择 |
 | 地震成像/速度异常 | `seis` | 发散：蓝—白—红 |
 | 极化/正负异常（非地震） | `polar` | 发散，端色比 `seis` 更饱和 |
+| 大地电磁视电阻率 | `turbo`（跨数量级时先 log10），或 `viridis`/`batlow` | 优先保持可读性；不要用彩虹色带表达正负异常 |
+| MT 相位/角度 | `phase` | **循环色标**，0° 与 360° 同色；range 通常 `[0, 360, …]` |
+| MT 阻抗实部/虚部/残差 | `seis` | 正负异常，range 必须关于 0 对称 |
+| 中性/不确定度/掩膜 | `gray`、`batlow` | 辅助量优先中性顺序型；不要用语义色标抢主信息 |
 | 分类数据（岩性/土地利用） | `categorical` + `cpt_aliases` | 离散色块，**不能插值** |
+| 地质年代（纪/代/宙） | `GTS2012_periods`、`GTS2012_eras`、`GTS2012_eons` | 从 GMT sharedir 的 `cpt/geological/` 解析；不能只写短名 |
+| Exxon 年代/层序 | `Exxon88` | 同样从 sharedir 复制到 `data/` 后使用 |
+| 中国地质图岩性 | `geoage` | 外部依赖；需用户同意后从 GMT 中文社区下载，不能伪造路径 |
 | 通用顺序型 | `batlow`、`oleron`、`hawaii` | 前两个是 SCM，感知均匀、灰度友好 |
 
 `gmt makecpt -C<name>` 对 SCM 名字（`batlow`、`vik`、`roma`…）直接可用，不需要写
