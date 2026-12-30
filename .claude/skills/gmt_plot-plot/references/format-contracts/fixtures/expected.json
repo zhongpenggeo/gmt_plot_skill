@@ -1,0 +1,12 @@
+{
+  "multisegment.gmt": "gmt-segments",
+  "categorical.gmt": "ogr-gmt",
+  "plain_points.txt": "tabular",
+  "events.csv": "seismicity",
+  "meca.csv": "meca",
+  "gnss_velocity.csv": "gnss",
+  "waveform.csv": "waveform-phase",
+  "tiny_grid.nc": "netcdf",
+  "tiny.png": "raster",
+  "points.geojson": "vector"
+}

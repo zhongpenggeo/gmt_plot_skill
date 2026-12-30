@@ -14,6 +14,8 @@
    `pattern-catalog.json` 是脚本的注册表，本文件是人读索引；两者由测试同步。
    选型后至少 Read `route.reference`；若走 fallback，还必须 Read 对应的
    `fallback.reference`。只运行 `route.py --list/--show` 只证明查了索引，不证明读过细文档。
+   领域/案例检索另跑 `scripts/case_search.py`；它按一级领域、二级图型和数据格式
+   过滤 `case-index.json`，不替代 pattern 路由。
 2. 在需求分析里先确定图型，再查下面的「图型索引」。
 3. 默认先走 `structured`：从同类 plan 范例复制结构，只改 `region`、数据路径和元素数值。
 4. 结构化字段不够用时，读「参数入口」找到该领域的详细指南，不要从旧博客或 Bash 脚本猜。

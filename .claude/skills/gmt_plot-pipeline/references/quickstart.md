@@ -149,4 +149,4 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/closeout.py --workdir .
 | 色标文字明显偏小 | 是否用了 `H=True`（原理见 `pygmt-gotchas.md` §3.1） |
 | 多面板色标被量到页外/另一个面板 | plan 元素写 `panel: N`；跨面板写 `shared: true` |
 | 手写脚本 clean-copy 重跑失败 | 脚本是否读了 `plan.json`；把页面/图框/字号抄进 CONFIG |
-| GMT/PyGMT 参数不确定/报错 | 按 `help-lookup.md`：先跑 `scripts/api_doc.py pygmt.Figure.<method>` 看 docstring，再用 `gmt <module> -?` 读整节；不要先读源码，也不要跑参数矩阵 |
+| GMT/PyGMT 参数不确定/报错 | 先跑 `scripts/error_lookup.py` 查 `error-playbook.json`；未命中再按 `help-lookup.md` 用 `api_probe.py`/`api_doc.py` 和 `gmt <module> -?`；不要先读源码，也不要跑参数矩阵 |

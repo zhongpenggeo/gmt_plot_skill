@@ -86,19 +86,24 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/extract_style.py <style_image> --output STYL
    已验证范例。目录只做索引，具体参数仍回下面的领域指南查。`plan.route` 必须记录
    pattern、reference 和 fallbacks；R27 会校验。选定后必须实际 Read
    `route.reference`；声明 fallback 时还要 Read 对应 `fallback.reference`。
-2. **本技能范例**：`references/plan-examples/` 下逐一跑过 preflight + 渲染 + 测量的
+2. **领域/案例检索**：先跑 `python3 ${CLAUDE_SKILL_DIR}/scripts/case_search.py
+   --query "<关键词>"`，按一级领域、二级图型、`pattern_id` 和 `formats` 过滤。
+   `references/case-index.json` 是检索元数据，`references/domain-taxonomy.json`
+   是两级领域表；案例可多标签，不要用单一目录树代替。检索无命中时回到
+   `route.py` 的 pattern skeleton，不编造案例。
+3. **本技能范例**：`references/plan-examples/` 下逐一跑过 preflight + 渲染 + 测量的
    plan.json，覆盖单图、1×2/2×2 多面板、图中图、地形图、全球震中、横/竖色标、
    剖面图、多面板共享标题和南海完整示例。
    先读 `references/plan-examples/README.md` 的索引，挑同类图件抄结构。
-3. **字段定义**：`references/plan.example.json`（核心字段结构示例；受控键以 preflight 为准），
+4. **字段定义**：`references/plan.example.json`（核心字段结构示例；受控键以 preflight 为准），
    `references/layout-guide.md`（区域/投影/空白区速查与组件位置公式）
-4. **先验决策表**（选投影/色标/坐标轴时必看，都是实测过的表）：
+5. **先验决策表**（选投影/色标/坐标轴时必看，都是实测过的表）：
    - `references/projection-guide.md`：范围/纬度 → 投影族与具体 `projection` 字符串，
      含常见区域（全球、东亚、中国、南海、青藏、极区、斜向海岭）的已渲染示例
    - `references/cpt-guide.md`：场景 → CPT 名，发散/循环/分类三类色标规则
    - `references/xy-axes-guide.md`：频谱/时间序列的对数轴判断、保方差画法、`-JX..l` 语法
-5. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
-6. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
+6. **文档**：`../gmt_plot-pipeline/references/gmt-resources.md`、`../gmt_plot-download/references/datasets.md`
+7. **网络**（上面都覆盖不到时）：搜索博客/教程，抽取其中的绘图脚本。
 
 > 注意：网上能搜到的 GMT 脚本绝大多数是 **Bash** 写法，而本流水线落笔是 PyGMT + plan.json。
 > 参考脚本只作**技法参考**（模块组合、参数取值、色标用法），不要直接沿用其 bash 写法或位置字符串；

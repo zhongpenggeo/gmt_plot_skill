@@ -1,0 +1,16 @@
+{
+  "type": "FeatureCollection",
+  "name": "fixture_points",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"name": "A", "category": 1},
+      "geometry": {"type": "Point", "coordinates": [120.0, 30.0]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"name": "B", "category": 2},
+      "geometry": {"type": "Point", "coordinates": [121.0, 31.0]}
+    }
+  ]
+}

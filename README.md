@@ -60,6 +60,19 @@ not read `plan.json` at runtime. Implementation details: `.claude/skills/gmt_plo
 [图型与版式目录](.claude/skills/gmt_plot-plan/references/pattern-catalog.md)选路线，
 再到同目录下的 `plan-examples/` 抄已验证结构；目录只做索引，投影/CPT/布局参数仍查各自指南。
 
+四类可检索知识资产：
+
+- 领域/案例：`gmt_plot-plan/scripts/case_search.py` 查一级领域、二级图型和 `case-index.json`。
+- 数据格式：`gmt_plot-plot/scripts/detect_format.py` 查 CSV/OGR/GMT/NetCDF/矢量等读取契约。
+- 错误修复：`gmt_plot-pipeline/scripts/error_lookup.py` 查已观测错误族和修复动作。
+- API：`gmt_plot-pipeline/scripts/api_probe.py` 查实时签名，或读按 PyGMT/GMT 版本生成的签名快照。
+
+统一自检：
+
+```bash
+python3 .claude/skills/gmt_plot-pipeline/scripts/check_knowledge_assets.py
+```
+
 ## 快速开始
 
 ```bash
@@ -111,9 +124,9 @@ GMT 6.0–6.7 没有原生中文支持；图上要写中文，需要先配好 Gh
 gmt_plot_skill/
 ├── .claude/skills/                  # ← 自包含：agent 运行时要读的东西都在这里
 │   ├── gmt_plot-pipeline/{SKILL.md,references/,scripts/}
-│   ├── gmt_plot-plan/{SKILL.md,references/,scripts/}
+│   ├── gmt_plot-plan/{SKILL.md,references/,scripts/}   # 含 domain-taxonomy / case-index
 │   ├── gmt_plot-download/{SKILL.md,references/}
-│   ├── gmt_plot-plot/{SKILL.md,references/,scripts/}
+│   ├── gmt_plot-plot/{SKILL.md,references/,scripts/}   # 含 format-contracts + fixtures
 │   ├── gmt_plot-verify/{SKILL.md,references/,scripts/}
 │   ├── gmt_plot-polish/{SKILL.md,references/,agents/}
 │   └── gmt_plot-compare/{SKILL.md,references/,scripts/,agents/}

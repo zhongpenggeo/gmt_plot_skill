@@ -11,6 +11,7 @@
 
 | 问题 | 例子 | 首选来源 |
 |---|---|---|
+| 已出现 traceback/报错 | `unexpected keyword argument 'no_clip'` | `scripts/error_lookup.py --message ... --module ...` |
 | 选项是否存在、取值、修饰符 | `-B` 能否写 `+t`；`grdtrack` 有没有 `-N` | `gmt <module> -?` |
 | 两个选项的组合语义 | `-JOa` + `-R...+r`；区域是经纬度还是斜坐标 | 同一份帮助的 `-J` **和** `-R` 两节 |
 | PyGMT 参数名/类型/默认值 | `cmap=` 收 dict 还是文件；`series=` 怎么写 | `scripts/api_doc.py pygmt.Figure.<method>` |
@@ -18,6 +19,15 @@
 | 官方教程/图库示例 | 完整配方 | 联网时查官网；断网不要依赖 |
 
 ## 1. 模块帮助：落盘一次，分段读
+
+如果已经有报错，先查错误族，不要从参数矩阵重新开始：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/error_lookup.py \
+  --message "<traceback 最后一段>" --module pygmt.Figure.<method>
+```
+
+命中后按 `repair.instruction` 改一次；未命中再查下面的模块帮助/PyGMT docstring。
 
 `-?` 与 `--help` 输出相同（实测 `psbasemap` 426 行）。**不要每次重跑**，也不要
 把整份帮助塞进上下文：
@@ -47,6 +57,22 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/api_doc.py pygmt.Figure.grdimage
 python3 ${CLAUDE_SKILL_DIR}/scripts/api_doc.py pygmt.Figure.colorbar --section Parameters
 python3 ${CLAUDE_SKILL_DIR}/scripts/api_doc.py pygmt.Figure.grdimage \
   --max-chars 0 --out build/proto/api_grdimage.txt
+```
+
+需要同时看签名、参数名和版本，或环境里没有 PyGMT 时，走 `api_probe.py`：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/api_probe.py pygmt.Figure.grdimage --json
+python3 ${CLAUDE_SKILL_DIR}/scripts/api_probe.py --list-snapshots
+python3 ${CLAUDE_SKILL_DIR}/scripts/api_probe.py pygmt.Figure.grdimage \
+  --snapshot ${CLAUDE_SKILL_DIR}/references/api-snapshots/pygmt-v0.19.0-gmt-6.7.0.json
+```
+
+快照是**当前环境生成、按 PyGMT/GMT 版本绑定**的签名索引，不是手写 API 大全；
+版本变化后应重新生成：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/api_probe.py --write-snapshot
 ```
 
 它只输出 `signature`、`inspect.getdoc()` 和 PyGMT 版本。先看参数名、类型、默认值，

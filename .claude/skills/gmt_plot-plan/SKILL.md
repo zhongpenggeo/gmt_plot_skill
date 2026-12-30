@@ -23,6 +23,10 @@ description: >
 python3 ${CLAUDE_SKILL_DIR}/scripts/route.py --list
 python3 ${CLAUDE_SKILL_DIR}/scripts/route.py --show <pattern>
 
+# 领域/数据格式检索：先找同类案例，再选 pattern
+python3 ${CLAUDE_SKILL_DIR}/scripts/case_search.py --query "<图件关键词>" --limit 3
+python3 ${CLAUDE_SKILL_DIR}/scripts/case_search.py --domain <domain> --subtype <subtype>
+
 # 2. 写 plan.json（先抄 skeleton，再改 region/layers/elements；有参考图时记录
 #    meta.style_reference / meta.style_reference_notes）
 # 3. 结构检查 + 计划可渲染性
@@ -70,4 +74,5 @@ FAIL = 画不出来/用不了/违反已声明契约，必须改；版式类 WARN
 `第零步` 风格参考提取 → `第一步` 需求分析 → `第二步` 检索参考/网络搜索 →
 `第三步–第七步` 数据/模块/色标/组件/位置 → `第八步` plan 输出 → `第九步` preflight →
 `第十步` 完整确认。图型/投影/版式细节在 `references/pattern-catalog.md`、
-`projection-guide.md`、`layout-guide.md`、`cpt-guide.md`。
+`projection-guide.md`、`layout-guide.md`、`cpt-guide.md`；领域分类和案例检索见
+`references/case-retrieval.md`。

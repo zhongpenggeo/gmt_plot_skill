@@ -69,6 +69,10 @@
 
 如果用户已明确提到有输入文件，或用户要求搜索本地：
 1. 在当前工作目录搜索常见数据文件（`.grd`, `.nc`, `.xyz`, `.txt`, `.csv`, `.dat`, `.gmt`, `.shp`, `.geojson`, `.tif`, `.tiff`, `.img`）
+2. 对找到的本地数据先跑
+   `python3 ../gmt_plot-plot/scripts/detect_format.py <file> --json`，按
+   `../gmt_plot-plot/references/format-contracts/<id>.md` 读取列、分段、属性或
+   CRS；不要只凭扩展名判断
 
 #### 情况 D：参考文件中未覆盖的数据
 

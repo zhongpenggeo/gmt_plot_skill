@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "updated": "2026-12-30",
+  "contracts": [
+    {
+      "id": "gmt-segments",
+      "label": "GMT multisegment ASCII",
+      "extensions": [".gmt", ".txt", ".dat", ".xyz"],
+      "detect": {
+        "kind": "text",
+        "signals": ["line starting with '>'", "segment header with -Z/-G/-W"]
+      },
+      "reader": {
+        "preferred": "pygmt.Figure.plot(data=path, ...)",
+        "fallback": "gmt convert or pandas after explicit segment handling"
+      },
+      "required_checks": [
+        "保留 '>' 段头，不要用 np.loadtxt 当成普通二维表",
+        "段头属性（-Z/-G/-W）与图层样式一致",
+        "坐标列数在每段内一致"
+      ],
+      "failure_modes": [
+        "把 '>' 行读成 NaN 或字符串",
+        "丢失分段属性，所有线/面被画成同一颜色",
+        "把经纬度列顺序误当成 x/y"
+      ],
+      "plot_hint": "fig.plot(data=path, pen=..., fill=..., cmap=...)",
+      "doc": "format-contracts/gmt-segments.md",
+      "fixtures": ["fixtures/multisegment.gmt"]
+    },
+    {
+      "id": "ogr-gmt",
+      "label": "OGR/GMT polygons with aspatial attributes",
+      "extensions": [".gmt", ".txt"],
+      "detect": {
+        "kind": "text",
+        "signals": ["# @D attribute line", "# @H header line", "OGR/GMT segment headers"]
+      },
+      "reader": {
+        "preferred": "Pass the OGR/GMT file directly to pygmt.Figure.plot",
+        "fallback": "pygmt.Figure.plot(..., aspatial=..., fill='+z') or ogr_gmt.py audit"
+      },
+      "required_checks": [
+        "先确认 @D 列名和 @H 头行",
+        "分类字段必须与 CPT 或 fill='+z' 对齐",
+        "不要用普通 np.loadtxt 读取带 @D/@H 的文件"
+      ],
+      "failure_modes": [
+        "属性行被当成坐标数据",
+        "分类字段缺失导致所有多边形同色",
+        "洞/环拓扑在预处理时被破坏"
+      ],
+      "plot_hint": "fig.plot(data=path, aspatial='TYPE', fill='+z', cmap=cpt)",
+      "doc": "format-contracts/ogr-gmt.md",
+      "fixtures": ["fixtures/categorical.gmt"]
+    },
+    {
+      "id": "tabular",
+      "label": "Plain tabular text (CSV/TSV/TXT)",
+      "extensions": [".csv", ".tsv", ".txt", ".dat", ".xyz"],
+      "detect": {
+        "kind": "text",
+        "signals": ["non-numeric header row", "stable delimiter", "comment lines"]
+      },
+      "reader": {
+        "preferred": "pandas.read_csv(sep=..., comment=..., header=...)",
+        "fallback": "numpy.loadtxt(comments=..., skiprows=...) only for homogeneous numeric tables"
+      },
+      "required_checks": [
+        "先看注释行、表头和分隔符",
+        "站名/事件名等首列字符串不能直接交给 np.loadtxt",
+        "写图前显式选择 x/y/z 列，不依赖列号猜测"
+      ],
+      "failure_modes": [
+        "Delimiter/header 判断错误",
+        "站名列导致 loadtxt 失败",
+        "空行、注释行或缺失值造成列数漂移"
+      ],
+      "plot_hint": "fig.plot(x=df['lon'], y=df['lat'], ...)",
+      "doc": "format-contracts/tabular.md",
+      "fixtures": ["fixtures/plain_points.txt"]
+    },
+    {
+      "id": "netcdf",
+      "label": "NetCDF/GMT grid",
+      "extensions": [".nc", ".grd", ".cdf"],
+      "detect": {
+        "kind": "binary",
+        "signals": ["CDF\\x01/CDF\\x02 magic", "HDF5 magic"]
+      },
+      "reader": {
+        "preferred": "Pass the grid path directly to PyGMT",
+        "fallback": "pygmt.load_dataarray(path); do not assume xarray NetCDF backend exists"
+      },
+      "required_checks": [
+        "先用 pygmt.grdinfo 或 gmt grdinfo 检查网格",
+        "不要把裸 numpy 数组传给 grdimage",
+        "xarray 缺 NetCDF backend 时不要反复 open_dataset"
+      ],
+      "failure_modes": [
+        "xarray.open_dataset 报 backend/engine 缺失",
+        "grdimage 收到 numpy 数组",
+        "网格区域与 map.region 不一致"
+      ],
+      "plot_hint": "fig.grdimage(grid=path, region=..., projection=..., cmap=...)",
+      "doc": "format-contracts/netcdf.md",
+      "fixtures": ["fixtures/tiny_grid.nc"]
+    },
+    {
+      "id": "raster",
+      "label": "GeoTIFF/PNG/JPEG raster",
+      "extensions": [".tif", ".tiff", ".png", ".jpg", ".jpeg"],
+      "detect": {
+        "kind": "binary",
+        "signals": ["TIFF magic", "PNG magic", "JPEG magic"]
+      },
+      "reader": {
+        "preferred": "Pass image path to pygmt.Figure.grdimage with img_in or GDAL detection",
+        "fallback": "gdal_translate to a georeferenced grid, then use the grid path"
+      },
+      "required_checks": [
+        "确认是否有地理参考；裸图片必须显式提供 region",
+        "python 侧读像素用 PIL/rasterio，不要当网格直接算",
+        "GeoTIFF 与普通 PNG 的地理语义不同"
+      ],
+      "failure_modes": [
+        "把无地理参考 PNG 当 GeoTIFF",
+        "img_in/region 不一致",
+        "在 grdimage 中混用 numpy 像素数组"
+      ],
+      "plot_hint": "fig.grdimage(grid=path, img_in='r', region=..., projection=...)",
+      "doc": "format-contracts/raster.md",
+      "fixtures": ["fixtures/tiny.png"]
+    },
+    {
+      "id": "vector",
+      "label": "Shapefile/GeoJSON vector data",
+      "extensions": [".shp", ".geojson", ".json"],
+      "detect": {
+        "kind": "binary/text",
+        "signals": ["ESRI Shapefile magic 0000270a", "GeoJSON FeatureCollection"]
+      },
+      "reader": {
+        "preferred": "ogr2ogr -f OGR_GMT output.gmt input.shp|geojson, then plot OGR/GMT",
+        "fallback": "geopandas/fiona for attribute inspection before conversion"
+      },
+      "required_checks": [
+        "确认 CRS 与经纬度顺序",
+        "属性字段名在转换后仍可用",
+        "Shapefile 的 .shx/.dbf/.prj 必须齐全"
+      ],
+      "failure_modes": [
+        "只复制 .shp 导致读取失败",
+        "GeoJSON 坐标顺序与 GMT 不一致",
+        "CRS 未转换造成区域错位"
+      ],
+      "plot_hint": "ogr2ogr -f OGR_GMT out.gmt in.geojson && fig.plot(data='out.gmt', ...)",
+      "doc": "format-contracts/vector.md",
+      "fixtures": ["fixtures/points.geojson"]
+    },
+    {
+      "id": "seismicity",
+      "label": "Earthquake catalog table",
+      "extensions": [".csv", ".tsv", ".txt", ".dat"],
+      "detect": {
+        "kind": "text",
+        "signals": ["header has lon/lat/depth/magnitude/event", "time or origin column"]
+      },
+      "reader": {
+        "preferred": "pandas.read_csv with explicit column mapping",
+        "fallback": "numpy.loadtxt only after dropping names/header"
+      },
+      "required_checks": [
+        "区分经度/纬度/深度/震级的列名和单位",
+        "深度方向与 CPT 范围一致",
+        "事件目录可能含注释行、目录头和缺失值"
+      ],
+      "failure_modes": [
+        "把事件名首列传给 loadtxt",
+        "震级列误作深度",
+        "目录头被当作数据行"
+      ],
+      "plot_hint": "fig.plot(data=df[['lon','lat']], fill='+z', cmap=..., style='c0.2c')",
+      "doc": "format-contracts/seismology.md",
+      "fixtures": ["fixtures/events.csv"]
+    },
+    {
+      "id": "meca",
+      "label": "Focal mechanism table/spec",
+      "extensions": [".csv", ".tsv", ".txt", ".dat"],
+      "detect": {
+        "kind": "text",
+        "signals": ["strike/dip/rake", "moment tensor", "meca/beachball header"]
+      },
+      "reader": {
+        "preferred": "pandas DataFrame or one-row dict with longitude, latitude, depth, strike, dip, rake, magnitude",
+        "fallback": "GMT meca file",
+        "note": "A plain event-values string is interpreted as a filename by PyGMT."
+      },
+      "required_checks": [
+        "确认 convention（aki/gcmt/mt/partial/principal_axis）",
+        "确认 scale 与 magnitude 单位",
+        "单事件不要传裸字符串"
+      ],
+      "failure_modes": [
+        "字符串被当成文件路径",
+        "strike/dip/rake 与 convention 不匹配",
+        "海洋/陆地填充色或尺度不符合图例"
+      ],
+      "plot_hint": "fig.meca(spec=dict(...), scale='1c+m', convention='aki')",
+      "doc": "format-contracts/seismology.md",
+      "fixtures": ["fixtures/meca.csv"]
+    },
+    {
+      "id": "gnss",
+      "label": "GPS/GNSS velocity or time-series table",
+      "extensions": [".csv", ".tsv", ".txt", ".dat"],
+      "detect": {
+        "kind": "text",
+        "signals": ["station/site column", "ve/vn/vu or east/north/up", "velocity/error columns"]
+      },
+      "reader": {
+        "preferred": "pandas.read_csv with station column as index or explicit columns",
+        "fallback": "numpy.loadtxt(usecols=...) after dropping identifiers"
+      },
+      "required_checks": [
+        "站名列通常不是数值，不能直接 loadtxt",
+        "速度分量和误差列的单位一致",
+        "箭头方向由 ve/vn 计算，不要假设 heading 存在"
+      ],
+      "failure_modes": [
+        "BJFS 等站名导致 loadtxt 解析失败",
+        "东西/南北分量顺序颠倒",
+        "误差椭圆参数缺失却仍画 confidence ellipse"
+      ],
+      "plot_hint": "fig.plot(x=lon, y=lat, direction=(ve,vn), style='V0.3c+e', ...)",
+      "doc": "format-contracts/gnss.md",
+      "fixtures": ["fixtures/gnss_velocity.csv"]
+    },
+    {
+      "id": "waveform-phase",
+      "label": "Waveform and phase-pick table",
+      "extensions": [".csv", ".tsv", ".txt", ".dat", ".sac", ".mseed"],
+      "detect": {
+        "kind": "text/binary",
+        "signals": ["time/amplitude columns", "phase/pick header", "SAC/miniSEED extension"]
+      },
+      "reader": {
+        "preferred": "ObsPy read for SAC/miniSEED; pandas for exported time/amplitude tables",
+        "fallback": "Pre-export one CSV per trace with explicit time/amplitude columns"
+      },
+      "required_checks": [
+        "确认采样率、时间零点和单位",
+        "多道波形不要混在同一 x 轴而不做 offset",
+        "震相拾取用时间列映射，不要靠行号"
+      ],
+      "failure_modes": [
+        "把 SAC/miniSEED 当文本读",
+        "时间轴绝对值过大导致不可读",
+        "相位拾取与波形时间基准不一致"
+      ],
+      "plot_hint": "fig.plot(x=time, y=amplitude, pen=...) + fig.plot phase markers",
+      "doc": "format-contracts/waveform-phase.md",
+      "fixtures": ["fixtures/waveform.csv"]
+    }
+  ]
+}

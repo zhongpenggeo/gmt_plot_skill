@@ -1,0 +1,6 @@
+trace,time,amplitude,phase
+BHZ,0.0,0.01,
+BHZ,0.1,0.08,
+BHZ,0.2,0.30,P
+BHZ,0.3,0.12,
+BHZ,0.4,-0.05,

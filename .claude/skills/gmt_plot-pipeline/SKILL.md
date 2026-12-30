@@ -51,10 +51,11 @@ python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-plan/scripts/route.py --show <pattern>
 | 图例压图/堆叠 | layout-guide 的 relations 段 + gotchas §4 | 写 `relations`，不要靠 `offset_cm` 硬堆 |
 | 中文、上下标、图案、透明度 | gotchas §6；中文另见 preflight R16 | 声明 `cjk_ready`/`cjk_font`，或改英文 |
 | 数据源、远程网格、海岸线/DCW | `../gmt_plot-download/references/datasets.md` | 优先 `@` 远程数据，`grdinfo` 核对范围 |
+| 本地数据格式不明（CSV/OGR/GMT/NetCDF/矢量） | `../gmt_plot-plot/references/format-contracts/README.md`；先跑 `../gmt_plot-plot/scripts/detect_format.py <file>` | 按契约读列/分段/CRS，再写图层；不要先猜绘图参数 |
 | 3D/掩膜裁剪/纹理/XY 多面板 | `../gmt_plot-plot/references/templates/README.md`（整份） | `render_mode: template` + 最小 plan，照模板 CONFIG 抄 |
 | measure 报 G2/T1/T3/D1 | `../gmt_plot-verify/references/full-guide.md` 的检查项表 | 按缺陷 `diff` 定位图层，改 plan 数值 |
 | finalize 缺件/找不到 PDF | 本文件 §4.2 + `scripts/checkpoint.py` | 补产物；只有 proto PDF 时先出 `build/out.pdf` |
-| GMT/PyGMT 参数不确定 | `references/help-lookup.md`：`scripts/api_doc.py pygmt.Figure.<m>`、`gmt <m> -?` | 一次查文档 + 一次最小验证；禁止参数矩阵 |
+| GMT/PyGMT 参数不确定/报错 | `references/help-lookup.md`：先 `scripts/error_lookup.py` 查错误族，再 `scripts/api_probe.py`/`api_doc.py`、`gmt <m> -?` | 一次查文档 + 一次最小验证；禁止参数矩阵 |
 
 进入阶段三前至少 Read `../gmt_plot-plot/SKILL.md` 的分诊块（渲染器能力、斜轴/多面板入口）。
 
@@ -271,8 +272,10 @@ plan 或渲染新图。它检查：plan 存在且被 manifest 登记、`prefligh
    `build/semantic_audit.json`、`build/finalize.json`、`build/build_report.json`；
    人工确认另有 `plan_review.json`；独立复核另有 `build/review/`。不保留 PS
 3. **安全性优先**：互联网下载和本地目录搜索必须先获用户同意
-4. **文档查询**：参数不确定查 `api_doc.py`/`gmt -?`，不要猜，也不要先读源码
-5. **错误处理**：PyGMT 异常里有底层 GMT ERROR，读它；最多重试 2 次再升级
+4. **文档查询**：参数不确定查 `api_probe.py`/`api_doc.py`/`gmt -?`；快照只作版本绑定索引，不要手写大 API 表
+5. **错误处理**：PyGMT 异常里有底层 GMT ERROR，读它；先按
+   `references/error-playbook.md` / `scripts/error_lookup.py` 查已验证错误族，
+   未命中再回到 `api_probe.py`/`gmt -?`；最多重试 2 次再升级
 6. **改 json 不改图**：修正优先落在 plan.json 数值上，让渲染器重画
 7. **plan 是设计与测量记录，不是脚本的运行时配置**：`build/plot.py` 和模板脚本
    运行时不得读 plan.json，页面/图框/视角/字号必须抄进脚本 CONFIG，删除 plan 链后

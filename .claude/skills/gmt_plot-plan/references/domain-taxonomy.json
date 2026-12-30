@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "updated": "2026-12-30",
+  "level1": [
+    {
+      "id": "general",
+      "label": "通用图",
+      "description": "不依赖特定地学主题的基础地图、剖面、版式和多面板。",
+      "level2": [
+        {"id": "basic_map", "label": "基础地图", "aliases": ["map", "地图"], "patterns": ["single_map"], "formats": ["gmt-segments", "tabular"]},
+        {"id": "thematic_map", "label": "专题点线图", "aliases": ["thematic", "专题图"], "patterns": ["single_map"], "formats": ["tabular", "gmt-segments"]},
+        {"id": "profile", "label": "剖面/XY 单图", "aliases": ["section", "profile", "剖面"], "patterns": ["profile_single", "histogram"], "formats": ["tabular"]},
+        {"id": "multi_panel", "label": "多面板组合", "aliases": ["panel", "subplot", "多图"], "patterns": ["panels_1x2", "panels_grid", "panels_template"], "formats": ["tabular", "netcdf", "gmt-segments"]},
+        {"id": "layout_elements", "label": "色标/图例/版式组件", "aliases": ["colorbar", "legend", "版式"], "patterns": ["vertical_colorbar", "horizontal_colorbar"], "formats": ["netcdf", "tabular"]},
+        {"id": "inset_locator", "label": "图中图/定位图", "aliases": ["inset", "locator", "定位图"], "patterns": ["inset_map"], "formats": ["netcdf", "gmt-segments"]},
+        {"id": "three_d_view", "label": "三维视角图", "aliases": ["3d", "surface", "三维"], "patterns": ["3d_surface", "3d_bars", "drape_surface"], "formats": ["netcdf", "tabular"]},
+        {"id": "raster_clip", "label": "栅格裁剪/掩膜", "aliases": ["mask", "clip", "掩膜"], "patterns": ["clipped_image"], "formats": ["netcdf", "raster"]}
+      ]
+    },
+    {
+      "id": "geology",
+      "label": "地质图",
+      "description": "岩性、地层、断层、构造带和地质分类多边形。",
+      "level2": [
+        {"id": "geologic_map", "label": "地质图", "aliases": ["geology", "geologic", "地质"], "patterns": ["categorical_ogr", "single_map"], "formats": ["ogr-gmt"]},
+        {"id": "lithology_map", "label": "岩性图", "aliases": ["lithology", "岩性"], "patterns": ["categorical_ogr", "patterns"], "formats": ["ogr-gmt", "gmt-segments"]},
+        {"id": "stratigraphy", "label": "地层图", "aliases": ["stratigraphy", "地层"], "patterns": ["categorical_ogr", "patterns"], "formats": ["ogr-gmt"]},
+        {"id": "fault_map", "label": "断层图", "aliases": ["fault", "断层"], "patterns": ["single_map", "oblique_map"], "formats": ["gmt-segments"]},
+        {"id": "structural_belt", "label": "构造带/斜轴图", "aliases": ["belt", "oblique", "构造带"], "patterns": ["oblique_map", "single_map"], "formats": ["gmt-segments", "ogr-gmt"]},
+        {"id": "geological_3d", "label": "三维地质结构", "aliases": ["3d geology", "三维地质"], "patterns": ["3d_surface", "drape_surface"], "formats": ["netcdf", "ogr-gmt"]}
+      ]
+    },
+    {
+      "id": "seismology",
+      "label": "地震图",
+      "description": "地震活动性、震源机制、震相、波形、走时和地震剖面。",
+      "level2": [
+        {"id": "seismicity", "label": "地震活动性图", "aliases": ["earthquake", "seismicity", "震中"], "patterns": ["global_map", "single_map"], "formats": ["seismicity", "tabular"]},
+        {"id": "focal_mechanism", "label": "震源机制图", "aliases": ["meca", "beachball", "震源机制"], "patterns": ["focal_mecha"], "formats": ["meca", "seismicity"]},
+        {"id": "phase_pick", "label": "震相拾取图", "aliases": ["phase", "pick", "震相"], "patterns": ["xy_panels"], "formats": ["waveform-phase"]},
+        {"id": "waveform", "label": "波形图", "aliases": ["waveform", "trace", "波形"], "patterns": ["xy_panels"], "formats": ["waveform-phase"]},
+        {"id": "travel_time", "label": "走时图", "aliases": ["travel time", "走时"], "patterns": ["global_map", "single_map"], "formats": ["tabular", "seismicity"]},
+        {"id": "seismic_section", "label": "地震剖面", "aliases": ["seismic section", "地震剖面"], "patterns": ["map_profiles", "panels_template"], "formats": ["seismicity", "tabular"]},
+        {"id": "seismicity_stats", "label": "地震统计面板", "aliases": ["magnitude stats", "b value", "地震统计"], "patterns": ["map_stats"], "formats": ["seismicity"]},
+        {"id": "earthquake_3d", "label": "三维地震分布", "aliases": ["3d earthquakes", "三维地震"], "patterns": ["3d_bars", "3d_surface"], "formats": ["seismicity"]}
+      ]
+    },
+    {
+      "id": "geodesy",
+      "label": "大地测量图",
+      "description": "GNSS/GPS 速度场、时序和形变观测。",
+      "level2": [
+        {"id": "gps_velocity", "label": "GPS/GNSS 速度场", "aliases": ["gps", "gnss", "velocity", "速度场"], "patterns": ["velocity_field"], "formats": ["gnss"]},
+        {"id": "gnss_timeseries", "label": "GNSS 时序", "aliases": ["timeseries", "time series", "时序"], "patterns": ["xy_panels"], "formats": ["gnss", "tabular"]},
+        {"id": "geodetic_map", "label": "形变测量点位图", "aliases": ["geodetic", "站点"], "patterns": ["single_map", "map_relief"], "formats": ["gnss", "tabular"]},
+        {"id": "strain_field", "label": "应变/速度矢量场", "aliases": ["strain", "vector field", "应变"], "patterns": ["velocity_field", "single_map"], "formats": ["gnss", "tabular"]}
+      ]
+    },
+    {
+      "id": "geophysics",
+      "label": "地球物理图",
+      "description": "重力、磁力、热流、位场、网格化和频谱图。",
+      "level2": [
+        {"id": "gravity_map", "label": "重力异常图", "aliases": ["gravity", "重力"], "patterns": ["map_relief", "single_map"], "formats": ["netcdf"]},
+        {"id": "magnetic_map", "label": "磁异常图", "aliases": ["magnetic", "磁力"], "patterns": ["map_relief", "single_map"], "formats": ["netcdf"]},
+        {"id": "heatflow_map", "label": "热流图", "aliases": ["heat flow", "热流"], "patterns": ["single_map"], "formats": ["tabular", "netcdf"]},
+        {"id": "potential_field", "label": "位场图", "aliases": ["potential field", "位场"], "patterns": ["map_relief", "single_map"], "formats": ["netcdf"]},
+        {"id": "gridding_mask", "label": "网格化/掩膜对比", "aliases": ["gridding", "mask", "网格化"], "patterns": ["gridding_mask", "clipped_image"], "formats": ["tabular", "netcdf"]},
+        {"id": "spectrum", "label": "频谱/功率谱", "aliases": ["spectrum", "psd", "频谱"], "patterns": ["xy_panels"], "formats": ["tabular"]},
+        {"id": "geophysical_3d", "label": "三维位场/物性体", "aliases": ["3d field", "三维物性"], "patterns": ["3d_surface", "drape_surface"], "formats": ["netcdf"]}
+      ]
+    },
+    {
+      "id": "geography",
+      "label": "地理图",
+      "description": "地形、行政区划、土地利用、栅格和定位图。",
+      "level2": [
+        {"id": "relief_map", "label": "地形/地貌图", "aliases": ["relief", "topography", "地形"], "patterns": ["map_relief"], "formats": ["netcdf"]},
+        {"id": "admin_map", "label": "行政区划图", "aliases": ["admin", "boundary", "政区"], "patterns": ["single_map"], "formats": ["vector", "gmt-segments"]},
+        {"id": "landuse_map", "label": "土地利用/分类图", "aliases": ["landuse", "categorical", "土地利用"], "patterns": ["categorical_ogr", "patterns"], "formats": ["ogr-gmt", "vector"]},
+        {"id": "raster_clip", "label": "遥感/栅格裁剪", "aliases": ["raster", "clip", "遥感"], "patterns": ["clipped_image", "gridding_mask"], "formats": ["raster", "netcdf"]},
+        {"id": "location_map", "label": "定位/区域索引图", "aliases": ["locator", "inset", "定位"], "patterns": ["inset_map"], "formats": ["netcdf", "vector"]},
+        {"id": "global_map", "label": "全球地图", "aliases": ["global", "world", "全球"], "patterns": ["global_map"], "formats": ["gmt-segments", "netcdf"]},
+        {"id": "polar_map", "label": "极区/半球图", "aliases": ["polar", "hemisphere", "极区"], "patterns": ["polar_map"], "formats": ["gmt-segments", "netcdf"]}
+      ]
+    }
+  ]
+}

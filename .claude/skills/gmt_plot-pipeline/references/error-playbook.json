@@ -1,0 +1,247 @@
+{
+  "version": 1,
+  "updated": "2026-12-30",
+  "environment": {
+    "pygmt": "v0.19.0",
+    "gmt": "6.7.0"
+  },
+  "rules": [
+    {
+      "id": "legend_no_clip_unsupported",
+      "category": "api",
+      "module_any": ["legend", "pygmt.Figure.legend"],
+      "message_regex": [
+        "unexpected keyword argument ['\"]no_clip",
+        "(?:no_clip.*(?:not supported|unexpected|invalid|unknown|unrecognized)|(?:not supported|unexpected|invalid|unknown|unrecognized).*no_clip)"
+      ],
+      "diagnosis": "PyGMT 0.19 的 Figure.legend 没有 no_clip 参数；该参数属于 grdimage/meca 等模块。",
+      "repair": {
+        "kind": "remove_kwarg",
+        "instruction": "删除 fig.legend(...) 中的 no_clip；需要避免遮挡时调整 position、box 或 offset。",
+        "safe_example": "fig.legend(spec=spec, position='BR', box=True)"
+      },
+      "verification": {
+        "status": "signature_verified",
+        "evidence": "api_probe.py pygmt.Figure.legend --section Parameters"
+      },
+      "observed_in": ["structured plan legend wrapper", "raw stations map"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "grdcontour_zscale_unsupported",
+      "category": "api",
+      "module_any": ["grdcontour", "pygmt.Figure.grdcontour"],
+      "message_regex": [
+        "unexpected keyword argument ['\"]zscale",
+        "(?:zscale.*(?:not supported|unexpected|invalid|unknown|unrecognized)|(?:not supported|unexpected|invalid|unknown|unrecognized).*zscale)"
+      ],
+      "diagnosis": "zscale 是 grdview 的参数，不属于 grdcontour；等高线不应通过 zscale 控制。",
+      "repair": {
+        "kind": "remove_or_replace_kwarg",
+        "instruction": "从 fig.grdcontour 删除 zscale；若需要三维面高度缩放，改用 fig.grdview(zscale=...)；二维等高线用 levels/annotation/pen。",
+        "safe_example": "fig.grdcontour(grid=grid, levels=100, pen='0.4p,black')"
+      },
+      "verification": {
+        "status": "signature_verified",
+        "evidence": "api_probe.py pygmt.Figure.grdcontour --section Parameters"
+      },
+      "observed_in": ["raw contour maps"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "loadtxt_station_column",
+      "category": "data",
+      "module_any": ["numpy.loadtxt", "np.loadtxt"],
+      "message_regex": [
+        "could not convert string to float",
+        "invalid literal for.*(float|int)",
+        "wrong number of columns at line"
+      ],
+      "diagnosis": "表格包含站名、事件名、目录头或注释行，np.loadtxt 只能读同构数值列。",
+      "repair": {
+        "kind": "switch_reader",
+        "instruction": "改用 pandas.read_csv(sep=..., comment='#')；必须用 loadtxt 时，显式 comments/skiprows/usecols，并先打印前几行确认列契约。",
+        "safe_example": "df = pandas.read_csv(path, comment='#'); x=df['longitude']; y=df['latitude']"
+      },
+      "verification": {
+        "status": "documented",
+        "evidence": "BJFS station-column failure observed in eval; fixtures/gnss_velocity.csv reproduces the shape"
+      },
+      "observed_in": ["GPS/GNSS velocity tables", "earthquake catalogs"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "xarray_netcdf_backend_missing",
+      "category": "dependency",
+      "module_any": ["xarray.open_dataset", "xarray"],
+      "message_regex": [
+        "did not find a match in any of xarray's currently installed IO backends",
+        "(netCDF4|h5netcdf).*(not installed|missing|No module)",
+        "engine.*(not found|unsupported)"
+      ],
+      "diagnosis": "当前 Python 环境不一定安装 netCDF4/h5netcdf，xarray 不能把 .nc 当作普通数据集打开。",
+      "repair": {
+        "kind": "switch_reader",
+        "instruction": "直接把网格路径传给 PyGMT，或用 pygmt.load_dataarray(path)；不要反复尝试不同的 xarray engine。",
+        "safe_example": "grid = pygmt.load_dataarray('data/dem.nc'); fig.grdimage(grid=grid, ...)"
+      },
+      "verification": {
+        "status": "documented",
+        "evidence": "NetCDF backend absence observed in eval; netcdf.md records the fallback"
+      },
+      "observed_in": ["bundled NetCDF grids", "regional relief"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "grdimage_bare_ndarray",
+      "category": "type",
+      "module_any": ["grdimage", "pygmt.Figure.grdimage"],
+      "message_regex": [
+        "numpy.ndarray",
+        "grid.*(str|PathLike|DataArray).*(required|expected)",
+        "must be.*DataArray",
+        "unsupported type.*ndarray"
+      ],
+      "diagnosis": "grdimage 接收文件路径或 xarray.DataArray，不接收裸 numpy 数组。",
+      "repair": {
+        "kind": "wrap_or_save_grid",
+        "instruction": "保留网格路径，或构造带 x/y 坐标的 xarray.DataArray；不要直接把 numpy 像素/网格数组传给 grdimage。",
+        "safe_example": "da = xarray.DataArray(z, coords={'y': y, 'x': x}, dims=('y','x')); fig.grdimage(grid=da, ...)"
+      },
+      "verification": {
+        "status": "signature_verified",
+        "evidence": "api_probe.py pygmt.Figure.grdimage --section Parameters"
+      },
+      "observed_in": ["raw grid scripts"],
+      "regression_risk": "medium"
+    },
+    {
+      "id": "meca_plain_string_as_file",
+      "category": "data",
+      "module_any": ["meca", "pygmt.Figure.meca"],
+      "message_regex": [
+        "FileNotFoundError.*(meca|spec)",
+        "No such file or directory.*(meca|spec)",
+        "meca.*(file|filename).*(not found|missing)"
+      ],
+      "diagnosis": "fig.meca 的字符串 spec 会被解释为文件路径；单事件裸事件值字符串会触发文件找不到。",
+      "repair": {
+        "kind": "use_structured_spec",
+        "instruction": "单事件用 dict/DataFrame，或写成 GMT meca 文件；dict 至少含 longitude、latitude、depth、strike、dip、rake、magnitude。",
+        "safe_example": "fig.meca(spec={'longitude':103.2,'latitude':30.1,'depth':12,'strike':210,'dip':45,'rake':-90,'magnitude':5.4}, scale='1c+m')"
+      },
+      "verification": {
+        "status": "signature_verified",
+        "evidence": "api_probe.py pygmt.Figure.meca --section Parameters"
+      },
+      "observed_in": ["focal mechanism maps"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "histogram_xlabel_ylabel_unsupported",
+      "category": "api",
+      "module_any": ["histogram", "pygmt.Figure.histogram"],
+      "message_regex": [
+        "unexpected keyword argument ['\"](xlabel|ylabel)",
+        "(?:(?:xlabel|ylabel).*(?:not supported|unexpected|invalid|unknown|unrecognized)|(?:not supported|unexpected|invalid|unknown|unrecognized).*(?:xlabel|ylabel))"
+      ],
+      "diagnosis": "当前 PyGMT/GMT 的 histogram 不接受 xlabel/ylabel 关键字。",
+      "repair": {
+        "kind": "move_labels_to_frame",
+        "instruction": "把轴标签写进 frame：'x+lElevation (m)'、'y+lCounts'。",
+        "safe_example": "fig.histogram(data=values, series=5, frame=['af', 'WSne', 'x+lValue', 'y+lCounts'])"
+      },
+      "verification": {
+        "status": "documented",
+        "evidence": "seed planner prompt records this PyGMT 0.19 behavior"
+      },
+      "observed_in": ["histogram prototypes"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "coast_map_frame_kwarg",
+      "category": "api",
+      "module_any": ["coast", "pygmt.Figure.coast"],
+      "message_regex": [
+        "unexpected keyword argument ['\"]map_frame",
+        "(?:map_frame.*(?:not supported|unexpected|invalid|unknown|unrecognized)|(?:not supported|unexpected|invalid|unknown|unrecognized).*map_frame)"
+      ],
+      "diagnosis": "coast 的图框参数名是 frame，不是 map_frame。",
+      "repair": {
+        "kind": "rename_kwarg",
+        "instruction": "将 map_frame= 改为 frame=，并保持 frame 的列表/字符串写法不变。",
+        "safe_example": "fig.coast(region=[100,110,20,30], projection='M12c', frame=['af','WSne'])"
+      },
+      "verification": {
+        "status": "documented",
+        "evidence": "seed planner prompt records this PyGMT 0.19 behavior"
+      },
+      "observed_in": ["raw coast maps"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "inset_margin_offset_unsupported",
+      "category": "api",
+      "module_any": ["inset", "pygmt.Figure.inset"],
+      "message_regex": [
+        "unexpected keyword argument ['\"](margin|offset)",
+        "(?:(margin|offset).*(?:not supported|unexpected|invalid|unknown|unrecognized)|(?:not supported|unexpected|invalid|unknown|unrecognized).*(margin|offset))"
+      ],
+      "diagnosis": "inset 当前使用 clearance 和 Position/position；旧参数 margin/offset 可能已移除或不兼容。",
+      "repair": {
+        "kind": "replace_kwargs",
+        "instruction": "用 clearance= 代替 margin=；位置优先用 pygmt.params.Position 或 position= 明确锚点和偏移。",
+        "safe_example": "with fig.inset(position='TR', width='3.5c', height='3c', clearance='0.3c'): ..."
+      },
+      "verification": {
+        "status": "documented",
+        "evidence": "seed planner prompt records this PyGMT 0.19 behavior"
+      },
+      "observed_in": ["inset map prototypes"],
+      "regression_risk": "medium"
+    },
+    {
+      "id": "basemap_fill_unsupported",
+      "category": "api",
+      "module_any": ["basemap", "pygmt.Figure.basemap"],
+      "message_regex": [
+        "unexpected keyword argument ['\"]fill",
+        "(?:fill.*(?:not supported|unexpected|invalid|unknown|unrecognized)|(?:not supported|unexpected|invalid|unknown|unrecognized).*fill)"
+      ],
+      "diagnosis": "basemap 没有 fill 参数；背景填充应使用受支持的绘图模块或 frame 之外的手段。",
+      "repair": {
+        "kind": "remove_or_replace_kwarg",
+        "instruction": "删除 basemap(fill=...)；需要实心背景时用 plot/coast 的 fill 或专门图层，不要给 basemap 传 fill。",
+        "safe_example": "fig.basemap(region=region, projection='M12c', frame=['af','WSne'])"
+      },
+      "verification": {
+        "status": "documented",
+        "evidence": "seed planner prompt records this PyGMT 0.19 behavior"
+      },
+      "observed_in": ["raw map basemap prototypes"],
+      "regression_risk": "low"
+    },
+    {
+      "id": "gmt_oblique_region_outside_latitude",
+      "category": "gmt-option",
+      "module_any": ["mapproject", "psbasemap", "gmt"],
+      "message_regex": [
+        "South outside -90\\.\\.90",
+        "south.*outside.*90",
+        "oblique.*region.*latitude"
+      ],
+      "diagnosis": "Oblique Mercator 的区域被当成经纬度而不是斜坐标平面；+r 的语义与 -R 角点定义不匹配。",
+      "repair": {
+        "kind": "projection_region_fix",
+        "instruction": "先读 gmt module -? 的 -J 和 -R 整节；需要斜坐标矩形时用 -R...+r，需要地理区域时先 mapproject 求包围盒再给矩形区域。",
+        "safe_example": "先 mapproject 计算角点，再 fig.basemap(region=bbox, projection='Oa...')"
+      },
+      "verification": {
+        "status": "documented",
+        "evidence": "help-lookup.md records -R160/220/20/30+r -> South outside -90..90"
+      },
+      "observed_in": ["oblique Mercator maps"],
+      "regression_risk": "high"
+    }
+  ]
+}

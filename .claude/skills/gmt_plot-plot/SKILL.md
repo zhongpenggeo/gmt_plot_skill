@@ -20,6 +20,21 @@ projection 含 `Oa`（斜轴）或 plan 有 `map.oblique` / `layout.panels`：
 
 ## 入口
 
+写代码前先识别数据格式；读不对数据时不要靠试绘图参数：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/detect_format.py path/to/data --json
+```
+
+按输出的 `doc` 打开 `references/format-contracts/<id>.md`，核对读取器、列/分段规则和
+失败模式。批量检查契约与 fixtures：
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/check_format_contracts.py
+# 有 PyGMT/GMT 时，再把代表性 fixture 真正渲染一次
+python3 ${CLAUDE_SKILL_DIR}/scripts/check_format_contracts.py --smoke
+```
+
 ```bash
 # 常规入口（preflight + 渲染 + measure + inspect + finalize）
 python3 ${CLAUDE_SKILL_DIR}/../gmt_plot-pipeline/scripts/closeout.py \
@@ -58,8 +73,10 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/render_figure.py plan.json --check [--strict
 ## 错误处理
 
 PyGMT 异常里有底层 GMT ERROR，读它；同一选项/模块连续失败 2 次停手，按 pipeline
-§0.1 查文档或换路线。参数不确定先用 `scripts/api_doc.py pygmt.Figure.<method>`，
-再 `gmt <module> -?`；不要先读 site-packages 源码。
+§0.1 查文档或换路线。先用
+`../gmt_plot-pipeline/scripts/error_lookup.py --message ... --module ...` 查已验证错误族
+（例如 legend 的 `no_clip`、grdcontour 的 `zscale`、表头/站名读取错误），未命中再查
+`scripts/api_doc.py` / `api_probe.py` 和 `gmt <module> -?`；不要先读 site-packages 源码。
 
 ## 中文与已知缺口
 
